@@ -35,22 +35,44 @@ def test_a_small_proven_claim_of_a_low_risk_customer_is_done_alone():
 
 
 @pytest.mark.parametrize("change, why", [
-    ({"band": "elevated"}, "risk band elevated"),
+    ({"band": "elevated"}, "review: risk band elevated"),
+    ({"several": True}, "review: several issues in one message"),
+    ({"settled": [{"finding_ids": ["a", "b"], "why": "x", "rule": "record_wins", "kept": "a"}]},
+     "review: the records disagreed"),
+    ({"disputed": True}, "review: the customer disputes an earlier outcome"),
+])
+def test_a_claim_the_rules_allow_alone_on_a_risky_case_is_reviewed_first(change, why):
+    a = answer(part(), band=change.get("band", "low"))
+    s = sheet()
+    s.settled = change.get("settled", [])
+    route, reasons = approval_router.route(a, s, change.get("several", False), disputed=change.get("disputed", False))
+    assert (route, reasons) == ("review", [why])
+
+
+@pytest.mark.parametrize("change, why", [
+    ({"band": "high"}, "risk band high"),
     ({"band": None}, "risk band unknown"),
     ({"amount": 50_100}, "over the case limit"),
-    ({"several": True}, "several issues"),
-    ({"contradictions": [{"finding_ids": ["a", "b"], "why": "x"}]}, "contradict"),
 ])
-def test_a_claim_the_reviewer_would_check_waits_for_a_person(change, why):
+def test_a_claim_a_review_could_not_change_goes_straight_to_a_person(change, why):
+    """blueprint 4.5: high risk blocks automation (a person decides, never a refusal); over the case limit the rules
+    want a person anyway."""
     a = answer(part(amount=change.get("amount", 6200)), band=change.get("band", "low"))
-    route, reasons = approval_router.route(a, sheet(change.get("contradictions", ())), change.get("several", False))
-    assert route == "person" and any(why in r for r in reasons), reasons
+    route, reasons = approval_router.route(a, sheet(), True, disputed=True)
+    assert route == "person" and why in reasons, reasons
 
 
-def test_a_payment_error_is_put_right_whatever_its_size_or_the_risk():
+def test_benefit_of_doubt_is_reviewed_like_proven_money():
+    a = answer(part(basis="benefit_of_doubt", allowed=["wallet_credit"]))
+    assert approval_router.route(a, sheet(), True)[0] == "review"
+
+
+def test_a_payment_error_is_put_right_whatever_its_size_or_the_risk_and_is_not_reviewed():
     a = answer(part("capture:CAP-000366", basis="payment_error", amount=57_200, allowed=["refund_to_source"]),
                band="high")
-    assert approval_router.route(a, sheet(), True)[0] == "auto"
+    s = sheet()
+    s.settled = [{"finding_ids": ["a", "b"], "why": "x", "rule": "record_wins", "kept": "a"}]
+    assert approval_router.route(a, s, True, disputed=True)[0] == "auto"
 
 
 @pytest.mark.parametrize("money_to, route", [(None, "person"), ("card_or_bank", "person"), ("wallet", "auto")])

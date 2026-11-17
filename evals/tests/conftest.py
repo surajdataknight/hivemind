@@ -29,7 +29,9 @@ def shop(test_db, test_db_name):
 
 @pytest.fixture
 def service(clean_chat_state, shop, llm):
-    return harness.make_service(shop, llm)
+    made = harness.make_service(shop, llm)
+    yield made
+    harness.close_service(made)
 
 
 @pytest.fixture(scope="session")
@@ -53,3 +55,9 @@ def records(test_db_name):
 def hard_set(test_db, test_db_name):
     with db.connect("eval", dbname=test_db_name, row_factory=dict_row) as conn:
         return {s.scenario_id: s for s in scenarios.load_hard(conn)}
+
+
+@pytest.fixture(scope="session")
+def photo_set(test_db, test_db_name):
+    with db.connect("eval", dbname=test_db_name, row_factory=dict_row) as conn:
+        return {s.scenario_id: s for s in scenarios.load(conn, scenarios.PHOTOS)}

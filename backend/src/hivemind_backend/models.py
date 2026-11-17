@@ -494,16 +494,23 @@ CaseState = Literal["OPEN", "INVESTIGATING", "DECIDING", "AWAITING_CUSTOMER", "A
                     "ACTIONING", "ESCALATED", "RESOLVED", "CLOSED", "REOPENED"]
 
 
+# a case is about one of the case types, or is a safety or legal message a person takes up (record 008)
+CaseIssueType = Literal["where_is_my_order", "item_missing_or_wrong", "quality", "cancellation", "refund",
+                        "payment_failed", "delivery_partner_behaviour", "offers_coupons", "safety", "legal"]
+
+
 class CaseOpenRequest(BaseModel):
     order_id: str | None = Field(default=None, pattern=r"^ORD-\d{6}$")
-    issue_type: IssueType
+    issue_type: CaseIssueType
+    reopen: bool = Field(default=False, description="with no open case about this, reopen the last resolved one (the "
+                                                    "customer disputes its outcome) instead of opening a new one")
 
 
 class Case(BaseModel):
     case_id: str
     customer_id: str
     order_id: str | None
-    issue_type: IssueType
+    issue_type: CaseIssueType
     state: CaseState
     created_at: UtcDatetime
     updated_at: UtcDatetime
@@ -511,6 +518,10 @@ class Case(BaseModel):
 
 class OpenedCase(Case):
     opened: bool = Field(description="true when this call opened the case; false when it was already open")
+    reopened: bool = Field(default=False, description="true when this call reopened a resolved case")
+    disputes: int = Field(default=0, ge=0, description="how many times the case was reopened after it was resolved")
+    ticket_id: str | None = Field(default=None, description="the case's ticket, if a person was asked to decide")
+    ticket_status: str | None = None
 
 
 class CaseStateRequest(BaseModel):
@@ -586,7 +597,8 @@ class EligibilityResponse(Eligibility, Evidenced):
     pass
 
 
-KEY_PATTERN = r"^CASE-[0-9A-F]{12}:(remedy:\d{1,2}|cancel|outcome:\d{1,6})$"
+KEY_PATTERN = r"^CASE-[0-9A-F]{12}:(remedy:\d{1,2}|cancel|outcome:\d{1,6}|approval:APR-[0-9A-F]{12})$"
+ApprovalId = Annotated[str, Field(pattern=r"^APR-[0-9A-F]{12}$", examples=["APR-0123456789AB"])]
 CaseIdField = Annotated[str, Field(pattern=r"^CASE-[0-9A-F]{12}$", examples=["CASE-0123456789AB"])]
 
 
@@ -598,10 +610,15 @@ class ActionPart(BaseModel):
 class RefundRequest(BaseModel):
     case_id: CaseIdField
     parts: list[ActionPart] = Field(min_length=1, max_length=20)
-    eligibility: EligibilityRequest = Field(description="the same inputs the eligibility answer came from; the "
-                                                        "gateway runs the rules again on them")
+    eligibility: EligibilityRequest = Field(default_factory=EligibilityRequest,
+                                            description="the same inputs the eligibility answer came from; the "
+                                                        "gateway runs the rules again on them (not read with an "
+                                                        "approval)")
     decision: dict = Field(default_factory=dict, description="hivemind's decision record for this action; the gateway "
                                                              "adds the actions and keeps it")
+    approval_id: ApprovalId | None = Field(default=None, description="an executive's approval: the parts it names, at "
+                                                                     "no more than it approved, on a case a person "
+                                                                     "decided")
 
 
 class RefundPart(BaseModel):
@@ -630,6 +647,8 @@ class CancelRequest(BaseModel):
     case_id: CaseIdField
     eligibility: EligibilityRequest = Field(default_factory=EligibilityRequest)
     decision: dict = Field(default_factory=dict)
+    approval_id: ApprovalId | None = Field(default=None, description="an executive's approval to cancel after packing "
+                                                                     "started")
 
 
 class RefundInCancel(BaseModel):
@@ -657,7 +676,7 @@ class Cancelled(BaseModel):
 
 class OutcomeRequest(BaseModel):
     case_id: CaseIdField
-    outcome: Literal["to_a_person", "nothing_owed", "already_refunded"]
+    outcome: Literal["to_a_person", "nothing_owed", "already_refunded", "rejected_by_person", "taken_up_by_person"]
     decision: dict = Field(default_factory=dict)
 
 
@@ -668,3 +687,196 @@ class OutcomeRecorded(BaseModel):
     idempotency_key: str
     created_at: UtcDatetime
     replayed: bool
+
+
+# support: photos a customer sends with a claim (blueprint c13)
+
+AttachmentId = Annotated[str, Field(pattern=r"^ATT-[0-9A-F]{12}$", examples=["ATT-0123456789AB"])]
+
+
+class AttachmentUpload(BaseModel):
+    content_type: Literal["image/jpeg", "image/png"]
+    data_base64: str = Field(min_length=4, max_length=2_700_000, description="the image, base64; at most 2 MB")
+
+
+class Attachment(BaseModel):
+    attachment_id: str
+    customer_id: str
+    case_id: str | None = Field(description="the case that took the photo; none until one does")
+    content_type: Literal["image/jpeg"] = Field(description="every photo is kept as a jpeg made again from its pixels")
+    width: int
+    height: int
+    sha256: str
+    uploaded_at: UtcDatetime
+
+
+class AttachmentLinkRequest(BaseModel):
+    attachment_ids: list[AttachmentId] = Field(min_length=1, max_length=5)
+
+
+class AttachmentList(BaseModel):
+    attachments: list[Attachment]
+
+
+class EarlierClaims(BaseModel):
+    same_customer: int = Field(ge=0, description="photos on this customer's other cases that are the same picture")
+    other_customers: int = Field(ge=0, description="photos on other customers' cases that are the same picture")
+
+
+class AttachmentBody(Attachment):
+    data_base64: str
+    seen_on_other_claims: EarlierClaims = Field(
+        description="the same picture (a near copy by its fingerprint) sent earlier with another case")
+
+
+class AttachmentResponse(AttachmentBody, Evidenced):
+    pass
+
+
+# support: tickets (blueprint c23) and the customer care executive's console
+
+TicketId = Annotated[str, Field(pattern=r"^TKT-[0-9A-F]{6,10}$", examples=["TKT-0123456789"])]
+TicketStatus = Literal["OPEN", "INFO_REQUESTED", "APPROVED", "REJECTED", "CLOSED"]
+
+
+class TicketRequest(BaseModel):
+    case_id: CaseIdField
+    reason: str = Field(pattern=r"^[a-z][a-z0-9_]{0,59}$", description="why a person decides, as a short code")
+    summary: str = Field(min_length=1, max_length=4000, description="the handoff summary for the executive")
+    handoff: dict = Field(default_factory=dict, description="the case file: what was claimed and checked, what the "
+                                                            "rules allow, open questions, the suggested next step; "
+                                                            "`claims` names the parts that may be approved")
+    risk_explanation: str | None = Field(default=None, max_length=2000, description="for the executive only")
+
+
+class Ticket(BaseModel):
+    ticket_id: str
+    case_id: str
+    status: TicketStatus
+    priority: Literal["normal", "high"]
+    summary: str
+    reason: str
+    handoff: dict
+    risk_explanation: str | None
+    decision: dict | None
+    decided_by: str | None
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
+
+
+class OpenedTicket(Ticket):
+    opened: bool = Field(description="true when this call opened the ticket; false when it updated or reopened it")
+
+
+class TicketEventRequest(BaseModel):
+    type: Literal["customer_followup", "customer_answer", "action_refused", "closed"]
+    text: str | None = Field(default=None, max_length=2000, description="the customer's words, personal data as "
+                                                                        "tokens")
+    detail: str | None = Field(default=None, max_length=500)
+
+
+class Executive(BaseModel):
+    executive_id: str
+    name: str
+
+
+class ExecutiveList(BaseModel):
+    executives: list[Executive]
+
+
+class ConsoleSessionRequest(BaseModel):
+    executive_id: str = Field(pattern=r"^EXEC-\d{2}$")
+
+
+class ConsoleSession(BaseModel):
+    console_token: str
+    executive_id: str
+    name: str
+    expires_at: UtcDatetime
+
+
+class TicketRow(BaseModel):
+    ticket_id: str
+    case_id: str
+    status: TicketStatus
+    priority: str
+    reason: str
+    issue_type: str
+    order_id: str | None
+    customer_id: str
+    customer_name: str
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
+
+
+class TicketList(BaseModel):
+    tickets: list[TicketRow]
+
+
+class Claimable(BaseModel):
+    part: str
+    name: str
+    max_amount_paise: Paise = Field(description="the most the business's records allow for this part")
+
+
+class TicketEvent(BaseModel):
+    type: str
+    payload: dict
+    at: UtcDatetime
+    by_whom: str
+
+
+class TicketCase(BaseModel):
+    case_id: str
+    customer_id: str
+    customer_name: str
+    order_id: str | None
+    issue_type: str
+    state: str
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
+
+
+class DecisionRecordRow(BaseModel):
+    decision_record_id: str
+    route: str | None
+    route_why: list | None
+    actions: list | None
+    created_at: UtcDatetime
+
+
+class TicketView(Ticket):
+    case: TicketCase
+    events: list[TicketEvent]
+    decision_records: list[DecisionRecordRow]
+    claimable: list[Claimable] = Field(description="what may be approved now (an open ticket only)")
+    can_cancel: bool
+
+
+class DecisionPart(BaseModel):
+    part: Part
+    amount_paise: Paise = Field(gt=0)
+
+
+class TicketDecisionRequest(BaseModel):
+    decision: Literal["approve", "reject", "ask"]
+    way: Literal["refund_to_source", "wallet_credit", "cancel", "none"] | None = Field(
+        default=None, description="approve: pay to the card, to the wallet, cancel the order, or take it up with "
+                                  "nothing paid")
+    parts: list[DecisionPart] = Field(default_factory=list, max_length=20)
+    reason: str | None = Field(default=None, description="reject: records_show_it_arrived, records_show_no_fault, "
+                                                         "already_put_right or cannot_be_confirmed")
+    question: str | None = Field(default=None, max_length=300, description="ask: the question for the customer")
+
+
+class OutboxEvent(BaseModel):
+    seq: int
+    id: str
+    type: str
+    subject: str | None
+    time: UtcDatetime
+    data: dict
+
+
+class EventList(BaseModel):
+    events: list[OutboxEvent]

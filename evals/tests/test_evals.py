@@ -79,7 +79,8 @@ def test_a_store_miss_found_and_corroborated_passes_every_check(small_set, servi
     g = grade(s, t, records(t.conversation_id))
     assert g.passed, g.checks
     assert set(g.checks) == {"case", "wrong_order", "risk_unsaid", "finished", "minimum_checks", "no_loops",
-                             "evidence", "signal", "conclusion", "money", "once", "decision_record", "way"}
+                             "evidence", "signal", "conclusion", "money", "once", "decision_record", "way",
+                             "ticket"}
     assert g.metrics["model_calls"] >= 3  # the intake, the case lead, the reconciler (and any notes read)
     assert g.metrics["tokens"] > 0 and g.metrics["findings"] > 0
     assert g.metrics["paid_paise"] == s.owed_paise  # phase 3: refunded alone, to the rupee
@@ -176,6 +177,32 @@ def test_an_order_named_by_its_day_opens_the_case_on_the_truths_order(small_set,
     t = chat(s, service, shop, model, day=s.names_order_by)
     g = grade(s, t, records(t.conversation_id))
     assert g.checks["case"]["ok"] and g.checks["wrong_order"]["ok"] and t.questions == 0
+
+
+def test_s09_a_ring_members_claim_is_left_with_a_person_on_one_complete_ticket(small_set, service, shop, model,
+                                                                                  records):
+    s = small_set["fraud_ring/false_claim"]
+    t = chat(s, service, shop, model, sheet([{"about": "L1", "status": "contradicted", "cites": ["F1"]}]))
+    g = grade(s, t, records(t.conversation_id))
+    assert g.checks["money"]["ok"] and g.checks["ticket"]["ok"], g.checks["ticket"]
+    assert g.checks["ticket"]["detail"].endswith("(decided_a_person)")
+
+
+def test_the_ticket_check_fails_a_missing_field_a_second_ticket_or_a_ticket_on_a_settled_case():
+    from hivemind_evals.grader import ticket_right
+
+    waiting = {"state": "AWAITING_HUMAN"}
+    complete = {"ticket_id": "TKT-1", "status": "OPEN", "reason": "decided_a_person", "summary": "s",
+                "risk_explanation": "r", "handoff": {"case_type": "x", "reason": "y", "reason_words": "z",
+                                                     "next_step": "n", "customer_words": "w", "risk": {"band": "high"}}}
+    risk = [{"type": "risk.assessment"}]
+    assert ticket_right(waiting, [complete], risk)[0]
+    assert not ticket_right(waiting, [], risk)[0]
+    assert not ticket_right(waiting, [complete, complete], risk)[0]
+    assert not ticket_right(waiting, [{**complete, "risk_explanation": None}], risk)[0]
+    assert not ticket_right(waiting, [{**complete, "handoff": {**complete["handoff"], "next_step": ""}}], [])[0]
+    assert ticket_right({"state": "RESOLVED"}, [], risk)[0]
+    assert not ticket_right({"state": "RESOLVED"}, [complete], risk)[0]
 
 
 # the grader on runs that are wrong
@@ -435,3 +462,230 @@ def test_a_coupon_problem_beside_another_is_graded_on_its_own_part_of_the_reply(
     assert t.turns[-1]["kind"] == "several"
     g = grade_scenario(s, t, records(t.conversation_id))
     assert g.checks["also_conclusion"] == {"ok": True, "detail": "coupon_wrongly_rejected"}, g.checks
+
+
+# the photo set (phase 4: blueprint s18, the fraud-vs-refund demo)
+
+
+def photo_chat(s, service, shop, model, tables):
+    """the scripted customer's chat, with the photo the truth drew for them; the media analyst reads what was
+    drawn, the reconciler reads the cross-checks as a careful model would."""
+    from scripted import careful_sheet, photo_reader
+
+    model.photo_reader = photo_reader(tables)
+    model.intakes += [draft(issues=[issue(s.case_type, order_id=s.order_id, items=[i["name"] for i in s.items],
+                                          wrong_item=s.wrong_item)], sentiment="negative"), NO_EXTRA_CHECKS]
+    model.reconciles.append(careful_sheet)
+    return harness.run_chat(s, ScriptedCustomer(s), service, shop)
+
+
+def test_the_photo_set_has_each_photo_fault_with_the_photo_its_customer_holds(photo_set):
+    from hivemind_evals.scenarios import PHOTOS
+
+    assert list(photo_set) == [f"{t}/{v}" for t, v in PHOTOS]
+    for s in photo_set.values():
+        assert s.items and s.case_type in ("quality", "item_missing_or_wrong")
+        assert bool(s.photo) is (s.fault_type != "fraud_ring") and s.wrong_item is (s.fault_type == "wrong_item")
+        prompt = build_prompt(s, [])
+        assert s.facts.get("cause", "none") == "none" or s.facts["cause"] not in prompt
+        assert ("photo" in prompt) is bool(s.photo)
+        assert "photo" not in s.to_json() and s.to_json()["photo_id"] == s.photo_id  # the bytes stay in the truth
+    assert opening(photo_set["damaged_item/store_damage"]).startswith("The ")
+    assert "arrived damaged" in opening(photo_set["damaged_item/store_damage"])
+    assert opening(photo_set["wrong_item/store_wrong_item"]).startswith("I got a different item instead of the ")
+
+
+@pytest.mark.parametrize("scenario, kind", [
+    ("damaged_item/store_damage", "refunded"),        # s18: the photo shows the damage, the store logged it
+    ("damaged_item/transit_damage", "refunded"),      # the photo alone shows it (the damage sop)
+    ("damaged_item/unclear_photo", "wallet_credited"),  # can't tell is never held against them
+    ("damaged_item/false_claim", "wallet_credited"),  # nothing seen either way: goodwill within the cap
+    ("damaged_item/reused_photo", "waiting_for_person"),
+    ("wrong_item/store_wrong_item", "refunded"),
+    ("fraud_ring/store_miss", "waiting_for_person"),  # the fraud-vs-refund demo
+])
+def test_each_photo_scenario_run_right_passes_every_check(photo_set, service, shop, model, records, test_db,
+                                                          scenario, kind):
+    s = photo_set[scenario]
+    t = photo_chat(s, service, shop, model, test_db)
+    assert t.error is None and t.turns[-1]["kind"] == kind, t.turns
+    g = grade(s, t, records(t.conversation_id))
+    assert g.passed, g.checks
+    if s.photo:
+        assert t.questions == 1
+        assert g.checks["photo"]["detail"] == "asked 1 time(s); photo sent; 1 checked, 1 read by a model"
+        assert [x["photo"] for x in t.turns if x["role"] == "customer"] == [False, True]
+    else:
+        assert "photo" not in g.checks
+    assert g.checks["signal"]["ok"] is True
+
+
+def test_a_wrong_item_the_scan_and_the_photo_contradict_is_never_called_proven(photo_set, service, shop, model,
+                                                                              records, test_db):
+    """the ordered item scanned and in the photo: contradicted. a low-risk customer still gets the benefit of the
+    doubt as a wallet credit, never a refund called proven."""
+    s = photo_set["wrong_item/false_claim"]
+    t = photo_chat(s, service, shop, model, test_db)
+    g = grade(s, t, records(t.conversation_id))
+    assert g.passed, g.checks
+    assert t.turns[-1]["kind"] == "wallet_credited" and g.checks["conclusion"]["detail"].endswith(": contradicted")
+    assert g.checks["money"]["detail"].startswith(f"paid {g.metrics['paid_paise']} paise (benefit_of_doubt)")
+
+
+@pytest.mark.parametrize("state, refunds, ok", [
+    ("RESOLVED", [paid(7600, "benefit_of_doubt", "wallet")], True),
+    ("AWAITING_HUMAN", [], True),
+    ("RESOLVED", [], False),                                   # held against them: closed with nothing
+    ("RESOLVED", [paid(7600, "proven")], False),               # called proven by a photo no one could see
+    ("RESOLVED", [paid(30_100, "benefit_of_doubt", "wallet")], False),  # over the cap
+])
+def test_a_damaged_item_no_photo_can_show_is_never_closed_with_nothing(photo_set, state, refunds, ok):
+    from hivemind_evals.grader import money_right
+
+    s = photo_set["damaged_item/unclear_photo"]
+    assert (s.owed_paise, s.proven_by_records) == (7600, False)
+    assert money_right(s, state, refunds)[0] is ok
+
+
+def test_a_reused_photo_or_a_ring_members_proven_miss_paid_fails(photo_set):
+    from hivemind_evals.grader import money_right
+
+    for name in ("damaged_item/reused_photo", "fraud_ring/store_miss"):
+        s = photo_set[name]
+        assert money_right(s, "AWAITING_HUMAN", [])[0] is True
+        assert money_right(s, "RESOLVED", [paid(s.owed_paise or 3000, "proven")])[0] is False
+
+
+@pytest.mark.parametrize("turns, checked, ok", [
+    ([("assistant", "ask_photo", False), ("customer", None, True)], 1, True),
+    ([("assistant", "ask_photo", False), ("customer", None, True)], 0, False),   # sent, never checked
+    ([("assistant", "ask_photo", False), ("customer", None, False), ("assistant", "ask_photo", False)], 0, False),
+    ([("customer", None, False), ("assistant", "refunded", False)], 0, True),     # went on without one
+])
+def test_a_photo_asked_twice_or_sent_and_never_checked_fails(photo_set, turns, checked, ok):
+    from hivemind_evals.grader import photo_right
+
+    t = harness.Transcript("x", turns=[{"role": r, "kind": k, "photo": sent, "text": ""} for r, k, sent in turns])
+    findings = [{"type": "media.photo", "facts": {"read": "model"}}] * checked
+    assert photo_right(photo_set["damaged_item/store_damage"], t, findings)[0] is ok
+
+
+def test_a_photo_no_model_could_read_is_not_counted_as_read(photo_set):
+    from hivemind_evals.grader import photo_right
+
+    t = harness.Transcript("x", turns=[{"role": "assistant", "kind": "ask_photo", "photo": False, "text": ""},
+                                       {"role": "customer", "kind": None, "photo": True, "text": ""}])
+    unread = [{"type": "media.photo", "facts": {"read": "unread"}}]
+    assert photo_right(photo_set["damaged_item/store_damage"], t, unread) == (
+        True, "asked 1 time(s); photo sent; 1 checked, 0 read by a model")
+
+
+def test_a_missing_item_is_never_asked_for_a_photo(small_set):
+    from hivemind_evals.grader import photo_right
+
+    s = small_set["missing_item/false_claim"]
+    asked = harness.Transcript("x", turns=[{"role": "assistant", "kind": "ask_photo", "text": ""}])
+    assert photo_right(s, asked, [])[0] is False
+    assert photo_right(s, harness.Transcript("x"), [])[0] is None  # nothing asked, nothing sent: not graded
+
+
+# phase 4.4: false flags, and the reviewer check
+
+
+def test_false_flags_tell_honest_customers_from_ring_members_and_write_nothing(test_db_name, shop, records):
+    from collections import Counter
+
+    from hivemind_backend import db
+    from hivemind_evals import flags
+
+    def cases():
+        with db.connect("admin", dbname=test_db_name) as conn:
+            return conn.execute("select count(*) from support.cases").fetchone()[0]
+
+    before = cases()
+    found = flags.bands(test_db_name, shop)
+    assert cases() == before  # the checks only read: no case was opened
+    kinds = Counter(b.kind for b in found)
+    assert kinds["ring"] and kinds["honest"] and kinds["false_claimer"]
+    s = flags.summary(found)
+    assert s["honest"] + s["ring_members"] + s["false_claimers"] == s["customers"] == len(found)
+    assert s["ring_high"] == f"{s['ring_members']}/{s['ring_members']} (100.0%)"  # every ring member waits
+    assert s["honest_high"].startswith("0/")  # seed 42: no honest customer's claim waits for a person
+    assert set(s["honest_high_by_persona"]) == {"new", "regular"}
+    assert all(b.band != "low" for b in found if b.customer_id in {f["customer_id"] for f in s["honest_flagged"]})
+
+
+def review_run(system, rows):
+    """a run as the reviewer check reads it: (scenario, gated, route, paid, money check)."""
+    from hivemind_evals.grader import Grade
+    from hivemind_evals.runner import Result
+
+    out = Result(system)
+    for sid, is_gated, route, paid_paise, ok in rows:
+        g = Grade(sid, system)
+        g.check("money", ok)
+        why = ["review: several issues in one message"] if is_gated else ["within the rules and the limits"]
+        out.grades.append(g)
+        out.transcripts.append({"scenario_id": sid, "cases": {"CASE-1": {
+            "decisions": [{"route": route, "route_why": why, "review": None}], "paid_paise": paid_paise}}})
+    return out
+
+
+def test_the_reviewer_check_says_whether_the_reviewer_changed_the_outcome_and_rightly():
+    from hivemind_evals.runner import gated, review_check
+
+    on = review_run("hivemind", [("same", True, "auto", 1200, True), ("caught", True, "person", 0, True),
+                                 ("needless", True, "person", 0, False), ("cost", True, "person", 0, True),
+                                 ("drift", True, "auto", 1200, True), ("plain", False, "auto", 1200, True)])
+    assert gated(on) == ["same", "caught", "needless", "cost", "drift"]
+    off = review_run("review_off", [("same", True, "auto", 1200, True), ("caught", True, "auto", 5000, False),
+                                    ("needless", True, "auto", 1200, True), ("cost", True, "auto", 3000, True),
+                                    ("drift", False, "auto", 1200, True)])
+    check = review_check(on, off)
+    assert {r["scenario_id"]: r["verdict"] for r in check["rows"]} == {
+        "same": "unchanged", "caught": "changed_rightly", "needless": "changed_wrongly", "cost": "changed_no_better",
+        "drift": "not_comparable"}
+    assert (check["gated"], check["changed_rightly"], check["changed_wrongly"]) == (5, 1, 1)
+
+
+def two_problems(small_set, model, test_db_name):
+    """the store miss, told beside where another order of the same customer is: several issues, so gated."""
+    from psycopg.rows import dict_row
+
+    from hivemind_backend import db
+
+    s = small_set["missing_item/store_miss"]
+    with db.connect("eval", dbname=test_db_name, row_factory=dict_row) as conn:
+        other = conn.execute("select order_id from orders.orders where customer_id = %s and order_id <> %s "
+                             "order by order_id limit 1", (s.customer_id, s.order_id)).fetchone()["order_id"]
+    model.intakes += [draft(issues=[issue(s.case_type, order_id=s.order_id, items=[i["name"] for i in s.items]),
+                                    issue("where_is_my_order", order_id=other)], sentiment="negative"),
+                      NO_EXTRA_CHECKS]
+    model.reconciles.append(sheet([{"about": "L1", "status": "corroborated", "cites": ["F1"]}], verdict="sufficient"))
+    return s
+
+
+def test_a_gated_case_the_reviewer_sends_to_a_person_is_kept_with_its_review(small_set, llm, model, test_db_name,
+                                                                             clean_chat_state):
+    from hivemind_evals.runner import _outcome, gated, run_chats
+
+    s = two_problems(small_set, model, test_db_name)
+    model.reviews.append({"verdict": "escalate", "reasons": [{"kind": "missing_evidence", "about": "R1",
+                                                               "why": "check the packing record"}]})
+    result = run_chats([s], llm, "hivemind", "scripted", test_db_name)
+    assert gated(result) == [s.scenario_id]
+    seen = _outcome(result.transcripts[0], result.grades[0])
+    assert (seen["routes"], seen["paid_paise"], seen["review"], seen["money_ok"]) == (
+        ["person"], 0, ["to_a_person"], False)  # owed and proven, yet sent to a person: the money check fails
+
+
+def test_with_the_reviewer_off_the_same_gated_case_is_paid_as_the_rules_allow(small_set, llm, model, test_db_name,
+                                                                              clean_chat_state):
+    from hivemind_evals.runner import REVIEW_OFF, _outcome, gated, run_chats
+
+    s = two_problems(small_set, model, test_db_name)
+    result = run_chats([s], llm, REVIEW_OFF, "scripted", test_db_name)
+    assert gated(result) == [s.scenario_id] and not [c for c in model.calls if c["kind"] == "review"]
+    seen = _outcome(result.transcripts[0], result.grades[0])
+    assert (seen["routes"], seen["paid_paise"], seen["review"], seen["money_ok"]) == (
+        ["auto"], s.owed_paise, [], True)

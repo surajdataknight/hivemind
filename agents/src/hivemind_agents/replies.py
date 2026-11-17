@@ -15,12 +15,22 @@ WELCOME = (f"Hi, I'm HiveMind, an AI assistant for {BUSINESS_NAME} support, not 
 OUT_OF_SCOPE = (f"I can only help with a problem on an order: {CAN_HELP_WITH}. For anything else, please use Help "
                 f"in the {BUSINESS_NAME} app.")
 
-SAFETY = ("I'm sorry this happened. I'm an AI and can't handle a safety matter in this chat. If anyone is in danger, "
-          f"please call 112 right away. To report it to {BUSINESS_NAME}, please use Help in the {BUSINESS_NAME} app "
-          "so a person can take it up.")
+# a safety or legal message opens a ticket a person takes up first (record 008); when the ticket cannot be opened,
+# the customer is pointed to the app's Help instead
+SAFETY = ("I'm sorry this happened. If anyone is in danger, please call 112 right away. I'm an AI and can't handle a "
+          f"safety matter myself, so I've passed your message to a person at {BUSINESS_NAME} as a priority. You'll "
+          "get their update here in this chat.")
 
-LEGAL = (f"I'm an AI and can't handle a legal complaint in this chat. Please write to {BUSINESS_NAME}'s grievance "
+LEGAL = (f"I'm an AI and can't handle a legal complaint myself, so I've passed your message to a person at "
+         f"{BUSINESS_NAME}, who will reply here in this chat. You can also write to {BUSINESS_NAME}'s grievance "
          f"officer; the contact details are under Help in the {BUSINESS_NAME} app.")
+
+SAFETY_NO_TICKET = ("I'm sorry this happened. I'm an AI and can't handle a safety matter in this chat. If anyone is "
+                    f"in danger, please call 112 right away. To report it to {BUSINESS_NAME}, please use Help in the "
+                    f"{BUSINESS_NAME} app so a person can take it up.")
+
+LEGAL_NO_TICKET = (f"I'm an AI and can't handle a legal complaint in this chat. Please write to {BUSINESS_NAME}'s "
+                   f"grievance officer; the contact details are under Help in the {BUSINESS_NAME} app.")
 
 GREETING = (f"Hello! I'm HiveMind, {BUSINESS_NAME}'s AI support assistant. Tell me what went wrong with an order, or "
             "ask me where an order is.")
@@ -66,6 +76,13 @@ STATUS_LABELS = {
 def waiting_for_person(case_type: str) -> str:
     return (f"I understand this is about {CASE_LABELS[case_type]}. I can't settle this kind of problem by myself yet, "
             "so I've recorded it for a person in customer care to review. You'll get the update here in this chat.")
+
+
+def partner_report() -> str:
+    """a report about a delivery partner (5.4): passed on with the trip's records; support does not judge it."""
+    return ("Thank you for telling us, and I'm sorry about how this went. I've passed your report about the delivery "
+            "partner to a person in customer care, together with the records of the delivery. You'll get their "
+            "update here in this chat.")
 
 
 def with_a_person(case_type: str) -> str:
@@ -138,6 +155,19 @@ def which_item(case_type: str, order_id: str) -> str:
             "than one.")
 
 
+NO_PHOTO_CHIP = "Go on without a photo"
+
+
+def ask_photo(case_type: str, order_id: str) -> str:
+    what = "the item that came instead" if case_type == "item_missing_or_wrong" else "the item"
+    return (f"Could you send a photo of {what} from order {order_id}? Use the photo button below. If you can't, "
+            f"tap \"{NO_PHOTO_CHIP}\".")
+
+
+def photo_chips(case_type: str, order_id: str) -> list[Chip]:
+    return [Chip(label=NO_PHOTO_CHIP, text=NO_PHOTO_CHIP, intent=IntentHint(case_type=case_type, order_id=order_id))]
+
+
 def ask_again(question: str) -> str:
     """our question once more, when the customer's message did not answer it."""
     return f"Sorry, I couldn't tell the answer from that. {question}"
@@ -153,3 +183,57 @@ def order_chips(case_type: str, orders: list[OrderRef], now: datetime, coupon_co
                  text=o.order_id,
                  intent=IntentHint(case_type=case_type, order_id=o.order_id, coupon_code=coupon_code))
             for o in orders]
+
+
+# what a person decided on the ticket, told by hivemind (the executive never chats with the customer, record 004)
+
+REJECT_WORDS = {
+    "records_show_it_arrived": "the delivery records show the item reached you",
+    "records_show_no_fault": "the records don't show a fault with the order",
+    "already_put_right": "it has already been put right",
+    "cannot_be_confirmed": "we couldn't confirm it from the order's records",
+}
+
+
+def approved_refund(order_id: str | None, amount_paise: int, destination: str, settles: str) -> str:
+    where = f"to your {BUSINESS_NAME} wallet" if destination == "wallet" else "to your original payment method"
+    on = f" on order {order_id}" if order_id else ""
+    when_text = "It's there now." if destination == "wallet" else f"It should reach you in {settles}."
+    return (f"A person in customer care has looked at your case{on} and approved a refund of {rupees(amount_paise)} "
+            f"{where}. {when_text}")
+
+
+def approved_cancel(order_id: str, refund: dict | None) -> str:
+    return "A person in customer care has approved your request. " + cancelled(order_id, refund)
+
+
+def taken_up(case_type: str) -> str:
+    if case_type == "delivery_partner_behaviour":
+        return ("A person in customer care has looked at your report about the delivery partner and taken it up "
+                "with the delivery team. Thank you for telling us.")
+    if case_type in ("safety", "legal"):
+        return f"A person at {BUSINESS_NAME} has taken up your message and will follow it up with you."
+    return (f"A person in customer care has looked at your case about {CASE_LABELS.get(case_type, 'your order')} "
+            "and taken it up. Nothing more is needed from you.")
+
+
+def rejected(case_type: str, order_id: str | None, reason: str) -> str:
+    on = f" on order {order_id}" if order_id else ""
+    return (f"A person in customer care has looked at your case{on}. I'm sorry, but we can't give a refund this "
+            f"time: {REJECT_WORDS.get(reason, REJECT_WORDS['cannot_be_confirmed'])}. If something else went wrong, "
+            "tell me here.")
+
+
+def question_from_person(question: str) -> str:
+    return f"A person in customer care looking at your case asks: {question}"
+
+
+ANSWER_PASSED_ON = "Thank you. I've passed your answer to the person looking at your case; their update will come here."
+
+STILL_WITH_PERSON = ("Thank you, I've added this to your case. A person in customer care is looking at it, and "
+                     "you'll get the update here in this chat.")
+
+
+def refund_settled(order_id: str, amount_paise: int) -> str:
+    return (f"Your refund of {rupees(amount_paise)} for order {order_id} has now been completed by the bank. It may "
+            "take a little while to show in your statement.")

@@ -1,10 +1,22 @@
-import { useEffect, useReducer, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { ApiError, loadConversation, sendMessage, startConversation, type Session } from "./api";
+import { useEffect, useReducer, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
+import {
+  ApiError,
+  MAX_PHOTOS,
+  PHOTO_TYPES,
+  loadConversation,
+  photoProblem,
+  sendMessage,
+  startConversation,
+  uploadPhoto,
+  type Session,
+} from "./api";
 import { chatReducer, emptyChat } from "./chatState";
 import type { Chip, Intent } from "./sse";
 
 const CONVERSATION_KEY = "hivemind.conversation";
 const MAX_CHARS = 2000;
+const PHOTO_WORDS = "Here is the photo."; // what goes with photos sent with no words (a message needs some)
+const LOOK_EVERY_MS = 4000; // while idle: a message hivemind writes later (a person's decision) shows up
 
 // buttons that already know what the customer wants, so no model has to read the message
 const QUICK: { label: string; intent: Intent }[] = [
@@ -16,9 +28,14 @@ export function Chat({ session, onSignOut }: { session: Session; onSignOut: () =
   const [chat, dispatch] = useReducer(chatReducer, emptyChat);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  const [photos, setPhotos] = useState<File[]>([]);
+  const [photoError, setPhotoError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
   const opened = useRef(false);
+  const busy = useRef(false);
+  busy.current = chat.busy;
   const token = session.session_token;
 
   const open = async (fresh: boolean) => {
@@ -47,13 +64,26 @@ export function Chat({ session, onSignOut }: { session: Session; onSignOut: () =
     bottom.current?.scrollIntoView({ block: "end" });
   }, [chat.messages]);
 
-  const send = async (text: string, intent?: Intent) => {
-    const clean = text.trim();
+  useEffect(() => {
+    if (!conversationId) return;
+    const timer = window.setInterval(() => {
+      if (busy.current) return;
+      loadConversation(token, conversationId)
+        .then((conversation) => dispatch({ type: "later", messages: conversation.messages }))
+        .catch(() => undefined); // the next look tries again
+    }, LOOK_EVERY_MS);
+    return () => window.clearInterval(timer);
+  }, [conversationId, token]);
+
+  const send = async (text: string, intent?: Intent, withPhotos: File[] = []) => {
+    const clean = text.trim() || (withPhotos.length ? PHOTO_WORDS : "");
     if (!clean || chat.busy || !conversationId) return;
     const clientMsgId = crypto.randomUUID();
-    dispatch({ type: "sent", text: clean, clientMsgId });
+    dispatch({ type: "sent", text: clean, clientMsgId, photos: withPhotos.length });
     try {
-      await sendMessage(token, conversationId, { text: clean, clientMsgId, intent }, (event) =>
+      const photoIds: string[] = [];
+      for (const photo of withPhotos) photoIds.push(await uploadPhoto(token, conversationId, photo));
+      await sendMessage(token, conversationId, { text: clean, clientMsgId, intent, photoIds }, (event) =>
         dispatch({ type: "event", event }),
       );
     } catch (problem) {
@@ -67,9 +97,21 @@ export function Chat({ session, onSignOut }: { session: Session; onSignOut: () =
   };
 
   const sendDraft = () => {
-    if (chat.busy || !conversationId || !draft.trim()) return;
-    void send(draft);
+    if (chat.busy || !conversationId || (!draft.trim() && !photos.length)) return;
+    void send(draft, undefined, photos);
     setDraft("");
+    setPhotos([]);
+    setPhotoError(null);
+  };
+
+  const pickPhotos = (event: ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(event.target.files ?? []);
+    event.target.value = ""; // the same file can be picked again after it is removed
+    const problem = picked.map(photoProblem).find((p) => p !== null) ?? null;
+    const fine = picked.filter((file) => photoProblem(file) === null);
+    const kept = [...photos, ...fine].slice(0, MAX_PHOTOS);
+    setPhotos(kept);
+    setPhotoError(problem ?? (photos.length + fine.length > MAX_PHOTOS ? `At most ${MAX_PHOTOS} photos at a time.` : null));
   };
 
   const submit = (event: FormEvent) => {
@@ -133,7 +175,14 @@ export function Chat({ session, onSignOut }: { session: Session; onSignOut: () =
                 {message.status && <span className="progress">{message.status}…</span>}
               </>
             ) : (
-              message.text
+              <>
+                {message.text}
+                {message.photos > 0 && (
+                  <span className="photo-tag">
+                    {message.photos === 1 ? "Photo attached" : `${message.photos} photos attached`}
+                  </span>
+                )}
+              </>
             )}
           </div>
         ))}
@@ -167,7 +216,45 @@ export function Chat({ session, onSignOut }: { session: Session; onSignOut: () =
             </button>
           ))}
         </div>
+        {photos.length > 0 && (
+          <ul className="picked" aria-label="Photos to send">
+            {photos.map((photo, i) => (
+              <li key={`${photo.name}-${i}`}>
+                {photo.name}
+                <button
+                  type="button"
+                  aria-label={`Remove ${photo.name}`}
+                  onClick={() => setPhotos(photos.filter((_, j) => j !== i))}
+                >
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {photoError && (
+          <p className="error" role="alert">
+            {photoError}
+          </p>
+        )}
         <form onSubmit={submit}>
+          <input
+            ref={picker}
+            type="file"
+            accept={PHOTO_TYPES.join(",")}
+            multiple
+            hidden
+            onChange={pickPhotos}
+            aria-label="Choose photos"
+          />
+          <button
+            type="button"
+            className="photo-button"
+            onClick={() => picker.current?.click()}
+            disabled={chat.busy || !conversationId || photos.length >= MAX_PHOTOS}
+          >
+            Add photo
+          </button>
           <textarea
             value={draft}
             onChange={(event) => setDraft(event.target.value.slice(0, MAX_CHARS))}
@@ -176,7 +263,7 @@ export function Chat({ session, onSignOut }: { session: Session; onSignOut: () =
             rows={2}
             aria-label="Your message"
           />
-          <button type="submit" disabled={chat.busy || !draft.trim() || !conversationId}>
+          <button type="submit" disabled={chat.busy || (!draft.trim() && !photos.length) || !conversationId}>
             Send
           </button>
         </form>

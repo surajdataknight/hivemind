@@ -41,6 +41,11 @@ WALLET_WORDS = re.compile(r"(?i)\b(wallet|store credit|app credit|hivemart credi
 # a refund asked for alongside one of these, on the same order, is the remedy for that problem, not a problem of its
 # own (seen 2026-11-13: "did not come ... please give my money back" read as two issues)
 MONEY_TYPES = ("item_missing_or_wrong", "quality", "payment_failed", "cancellation")
+# the customer answering "could you send a photo?" with none to send
+NO_PHOTO = re.compile(r"(?i)\b(no\s+photos?|no\s+pic\w*|(?:don'?t|do\s+not|can'?t|cannot)\s+(?:have|take|send)|"
+                      r"without(?:\s+a)?\s+photo|threw\s+it|thrown|skip|go\s+on|carry\s+on|continue)\b")
+# the case types a photo is asked for (blueprint s18; a wrong item only, not a missing one: phase 5's open point)
+PHOTO_TYPES = ("quality", "item_missing_or_wrong")
 THANKS = re.compile(r"(?i)^\s*(?:thanks?(?:\s+a\s+lot|\s+you)?|thank\s+you(?:\s+so\s+much)?|thx|ok(?:ay)?|great|"
                      r"got\s+it|bye|goodbye)[\s!.,]*$")
 
@@ -54,6 +59,7 @@ class IssueDraft(BaseModel):
     about_latest_order: bool
     order_day: str | None
     money_to: Literal["card_or_bank", "wallet", "not_said"]
+    wrong_item: bool = False
 
 
 class IntakeDraft(BaseModel):
@@ -107,6 +113,8 @@ Otherwise null. Write the day the customer said; never work out which order it i
 - coupon_code: the code as the customer wrote it, in capitals, or null.
 - items_mentioned: the product words the customer used, or an empty list.
 - claimed_amount_rupees: an amount of money the customer says they are owed or were charged, or null.
+- wrong_item: true when, for item_missing_or_wrong, the customer says a different item came instead of one they \
+ordered (not only that an item is missing). Otherwise false.
 - money_to: where the customer says money owed should go: card_or_bank (their card, bank account, UPI or the \
 original payment method), wallet (the HiveMart wallet or app credit), or not_said. Asking for "a refund" or "my \
 money back" without saying where is not_said.
@@ -147,9 +155,12 @@ def waiting(pending: dict[str, Any] | None) -> list[Issue]:
 
 
 def _claim_words(pending: dict[str, Any]) -> dict:
-    """the items, amount and way to pay the customer named before our question, kept with it (graph._question)."""
+    """the items, amount and way to pay the customer named before our question, and the photos they sent (or that
+    we asked for one), kept with it (graph._question)."""
     return {"items_mentioned": list(pending.get("items_mentioned") or []),
-            "claimed_amount_paise": pending.get("claimed_amount_paise"), "money_to": pending.get("money_to")}
+            "claimed_amount_paise": pending.get("claimed_amount_paise"), "money_to": pending.get("money_to"),
+            "wrong_item": bool(pending.get("wrong_item")), "photo_ids": list(pending.get("photo_ids") or []),
+            "photo_asked": bool(pending.get("photo_asked"))}
 
 
 def answers_button(hint: IntentHint, pending: dict[str, Any] | None) -> bool:
@@ -166,10 +177,11 @@ def from_button(hint: IntentHint, pending: dict[str, Any] | None = None) -> Inta
     return IntakeV1(scope="in_scope", issues=[issue] + (waiting(pending) if answers else []), source="button")
 
 
-def from_pending(pending: dict[str, Any] | None, text: str) -> IntakeV1 | None:
-    """the customer answering our own question ("which order?", "which coupon?", "which item?"), when the rules
-    can read the answer: one order id; one code alone; or words that each name one line of the order. the issues
-    waiting behind the question come along. anything else is not a clean answer: None."""
+def from_pending(pending: dict[str, Any] | None, text: str, photos: list[str] | None = None) -> IntakeV1 | None:
+    """the customer answering our own question ("which order?", "which coupon?", "which item?", "a photo?"), when
+    the rules can read the answer: one order id; one code alone; words that each name one line of the order; a
+    photo, or words saying there is none. the issues waiting behind the question come along. anything else is not
+    a clean answer: None."""
     if not pending:
         return None
     issue = Issue(case_type=pending["case_type"], order_id=pending.get("order_id"),
@@ -183,6 +195,10 @@ def from_pending(pending: dict[str, Any] | None, text: str) -> IntakeV1 | None:
         issue.coupon_code = word
     elif asks == "items" and not orders and (named := items.named_in_answer(text, pending.get("lines") or [])):
         issue.items_mentioned = named
+    elif asks == "photo" and photos:
+        issue.photo_ids = list(photos)[:3]
+    elif asks == "photo" and NO_PHOTO.search(text) and not orders:
+        pass  # going on without one: the question is not asked again (photo_asked)
     else:
         return None
     return IntakeV1(scope="in_scope", issues=[issue] + waiting(pending), source="rule")
@@ -266,6 +282,19 @@ def fold_refunds(issues: list[Issue]) -> list[Issue]:
     return kept
 
 
+def with_photos(result: IntakeV1, photos: list[str] | None) -> IntakeV1:
+    """the photos sent with a message go with its first problem a photo is for (an item or a quality problem)."""
+    if not photos:
+        return result
+    issues = list(result.issues)
+    for i, issue in enumerate(issues):
+        if issue.case_type in PHOTO_TYPES:
+            kept = list(dict.fromkeys(issue.photo_ids + list(photos)))[:3]
+            issues[i] = issue.model_copy(update={"photo_ids": kept})
+            break
+    return result.model_copy(update={"issues": issues})
+
+
 def check_draft(draft: IntakeDraft, text: str, history: list[Turn]) -> IntakeV1:
     """code checks on what the model returned: an order id only if the customer wrote it, only well-formed codes.
     whether a written order id is really the customer's is settled in triage, against the business."""
@@ -286,7 +315,8 @@ def check_draft(draft: IntakeDraft, text: str, history: list[Turn]) -> IntakeV1:
             coupon_code=code if COUPON_CODE.match(code) else None,
             latest_order=item.about_latest_order and order_id is None,
             order_day=day_word(item.order_day) if order_id is None and not item.about_latest_order else None,
-            money_to=money_to(item.money_to, text, history)))
+            money_to=money_to(item.money_to, text, history),
+            wrong_item=item.wrong_item and item.case_type == "item_missing_or_wrong"))
     return IntakeV1(
         scope=draft.scope, issues=fold_refunds(issues), sentiment=draft.sentiment, urgency=draft.urgency,
         language=draft.language.strip().lower()[:8] or "en",
@@ -294,14 +324,16 @@ def check_draft(draft: IntakeDraft, text: str, history: list[Turn]) -> IntakeV1:
 
 
 def intake(text: str, hint: IntentHint | None, pending: dict[str, Any] | None, history: list[Turn],
-           recent_orders: list[OrderRef], llm: ModelRouter) -> IntakeV1:
+           recent_orders: list[OrderRef], llm: ModelRouter, photos: list[str] | None = None) -> IntakeV1:
     """while our question is open: a clean answer is read by the rules; anything else gets the question once more
     (no model reads it); after that, the message is read as a new one and the question's issues are kept. a
-    button for another problem is read at once, and the question's issues are kept too."""
+    button for another problem is read at once, and the question's issues are kept too. photos sent with the
+    message answer our photo question, or go with the first problem they can be for."""
     if hint is not None:
         pressed = from_button(hint, pending)
-        return keep_waiting(pressed, pending) if pending and not answers_button(hint, pending) else pressed
-    answer = from_pending(pending, text)
+        result = keep_waiting(pressed, pending) if pending and not answers_button(hint, pending) else pressed
+        return with_photos(result, photos)
+    answer = from_pending(pending, text, photos)
     if answer is not None:
         return answer
     if pending and not pending.get("asked_again"):
@@ -310,4 +342,4 @@ def intake(text: str, hint: IntentHint | None, pending: dict[str, Any] | None, h
     if result is None:
         draft = llm.structured("intake", SYSTEM, build_prompt(text, history, recent_orders), IntakeDraft)
         result = check_draft(draft, text, history)
-    return keep_waiting(result, pending) if pending else result
+    return with_photos(keep_waiting(result, pending) if pending else result, photos)

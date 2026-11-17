@@ -51,8 +51,10 @@ TABLES = [
     "support.cases",
     "support.case_events",
     "support.tickets",
+    "support.attachments",
     "truth.order_faults",
     "truth.fraud_rings",
+    "truth.photos",
     "truth.generation_runs",
 ]
 
@@ -131,6 +133,11 @@ def ordinal(n: int) -> str:
     return f"{n}{suffix}"
 
 
+def plain(value: datetime | bytes) -> str:
+    """a value json cannot write, as text for the hash: a time as iso, a photo's bytes as their sha-256."""
+    return hashlib.sha256(value).hexdigest() if isinstance(value, bytes) else iso(value)
+
+
 def dataset_sha256(tables: dict[str, list[dict]]) -> str:
     """hash of every table except the run record itself, in a fixed order."""
     h = hashlib.sha256()
@@ -138,7 +145,7 @@ def dataset_sha256(tables: dict[str, list[dict]]) -> str:
         if name == "truth.generation_runs":
             continue
         h.update(name.encode())
-        payload = json.dumps(tables[name], sort_keys=True, separators=(",", ":"), default=iso, ensure_ascii=False)
+        payload = json.dumps(tables[name], sort_keys=True, separators=(",", ":"), default=plain, ensure_ascii=False)
         h.update(payload.encode("utf-8"))
     return h.hexdigest()
 

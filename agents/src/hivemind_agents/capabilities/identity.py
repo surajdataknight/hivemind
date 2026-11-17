@@ -19,7 +19,11 @@ CASE_TOKEN_TTL = timedelta(minutes=10)
 # what this build's capabilities read and write; a capability can never use more than the token carries
 SCOPES = ["profile:read:self", "orders:read:self", "delivery:read:self", "payments:read:self", "inventory:read",
           "promotions:read:self", "cases:write:self", "policy:read", "history:read:self", "risk:read",
-          "eligibility:read", "actions:write:self"]
+          "eligibility:read", "actions:write:self", "attachments:read:self", "attachments:write:self",
+          "tickets:write:self"]
+# hivemind's own token, for what belongs to no one customer: reading the business's events (blueprint 5.9)
+SERVICE_SUBJECT = "hivemind"
+SERVICE_SCOPES = ["events:read"]
 
 
 class NotSignedIn(Exception):
@@ -50,3 +54,10 @@ class IdentityVerifier:
                   "conv": conversation_id, "scopes": SCOPES, "iat": now, "exp": now + CASE_TOKEN_TTL}
         token = jwt.encode(claims, self._case_key, algorithm=ALGORITHM)
         return Identity(customer_id=customer_id, session_id=session_id, scopes=SCOPES), token
+
+    def mint_service_token(self, now: datetime | None = None) -> str:
+        """names no customer and opens no customer's data."""
+        now = now or datetime.now(timezone.utc)
+        claims = {"iss": CASE_ISSUER, "aud": CASE_AUDIENCE, "sub": SERVICE_SUBJECT, "svc": True,
+                  "scopes": SERVICE_SCOPES, "iat": now, "exp": now + CASE_TOKEN_TTL}
+        return jwt.encode(claims, self._case_key, algorithm=ALGORITHM)

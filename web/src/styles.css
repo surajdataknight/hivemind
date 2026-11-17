@@ -303,6 +303,48 @@ textarea:focus-visible {
   padding: 10px 18px;
 }
 
+.chat form .photo-button {
+  background: transparent;
+  color: var(--brand);
+  padding: 10px 12px;
+}
+
+.photo-tag {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.8rem;
+  opacity: 0.8;
+}
+
+.picked {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+}
+
+.picked li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  font-size: 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 2px 4px 2px 10px;
+  overflow-wrap: anywhere;
+}
+
+.picked button {
+  border: none;
+  background: transparent;
+  padding: 0 6px;
+  font-size: 1rem;
+  line-height: 1;
+}
+
 /* scenario panel */
 
 .panel-key {
@@ -475,6 +517,118 @@ textarea:focus-visible {
 
 .reads {
   word-break: break-word;
+}
+
+/* the executive console: tickets on the left, the case file and the decision on the right */
+
+.which {
+  display: flex;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.which button[aria-pressed="true"],
+.which button[aria-checked="true"] {
+  border-color: var(--brand);
+  background: var(--customer);
+}
+
+.tag.open,
+.tag.info_requested {
+  background: #fdf3e1;
+  border-color: #b7791f;
+}
+
+.tag.approved,
+.tag.closed {
+  background: var(--customer);
+  border-color: var(--brand);
+}
+
+.tag.rejected,
+.tag.high {
+  background: #fbe9e7;
+  border-color: var(--warn);
+}
+
+.summary {
+  white-space: pre-wrap;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+blockquote {
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 4px solid var(--line);
+  background: var(--card);
+  white-space: pre-wrap;
+}
+
+.rules {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.9rem;
+}
+
+.rules th,
+.rules td {
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  padding: 4px 6px;
+  vertical-align: top;
+}
+
+.rules input {
+  width: 7em;
+  font: inherit;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.decide {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 16px;
+  padding: 12px;
+  border: 1px solid var(--brand);
+  border-radius: 8px;
+  background: var(--card);
+}
+
+.decide h3 {
+  margin: 0;
+}
+
+.decide label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.decide select,
+.decide textarea {
+  font: inherit;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.decide button[type="submit"] {
+  align-self: flex-start;
+}
+
+.decided {
+  font-weight: 600;
+}
+
+.events {
+  padding-left: 20px;
+  font-size: 0.9rem;
 }
 
 @media (max-width: 720px) {

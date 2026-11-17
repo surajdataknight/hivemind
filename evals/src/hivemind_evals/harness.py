@@ -16,12 +16,15 @@ from hivemind_agents.chat import ChatService, Deps
 from hivemind_agents.contracts import IntentHint
 from hivemind_agents.llm import ModelRouter
 from hivemind_agents.store import ChatStore
+from hivemind_agents.ticket_graph import TicketContext, Tickets, checkpoint_pool
 from hivemind_evals.customer import MAX_TURNS, Customer
 from hivemind_evals.scenarios import Scenario
 
 EVAL_DB = "hivemind_eval"
 SEED = 42
-ASKS = ("ask_order", "ask_coupon_code", "ask_items", "ask_again", "clarify")  # replies that ask the customer something
+# replies that ask the customer something
+ASKS = ("ask_order", "ask_coupon_code", "ask_items", "ask_photo", "ask_again", "clarify")
+PHOTO_WORDS = "Here is the photo."  # what goes with a photo sent with no words (a message needs some)
 
 
 def prepare(dbname: str = EVAL_DB, seed: int = SEED) -> None:
@@ -35,12 +38,23 @@ def prepare(dbname: str = EVAL_DB, seed: int = SEED) -> None:
     load(generate(seed, SMALL), dbname)
 
 
-def make_service(shop, llm: ModelRouter, case_lead: bool = True, tracer: tracing.Tracer | None = None) -> ChatService:
+def make_service(shop, llm: ModelRouter, case_lead: bool = True, tracer: tracing.Tracer | None = None,
+                 reviewer: bool = True) -> ChatService:
+    """hivemind as it runs, the paused cases included: a case for a person gets its ticket (phase 5). close it with
+    `close_service`."""
     tracer = tracer or tracing.Tracer(tracing.make_provider(None))
     verifier = IdentityVerifier(settings.signing_key("HM_SESSION_SECRET"),
                                 settings.signing_key("HM_CASE_TOKEN_SECRET"))
-    return ChatService(Deps(http=shop, llm=llm, store=ChatStore(settings.agent_conninfo()), tracer=tracer,
-                            verifier=verifier, case_lead=case_lead))
+    store = ChatStore(settings.agent_conninfo())
+    tickets = Tickets(TicketContext(http=shop, store=store, tracer=tracer, verifier=verifier, llm=llm),
+                      checkpoint_pool(settings.agent_conninfo()))
+    return ChatService(Deps(http=shop, llm=llm, store=store, tracer=tracer, verifier=verifier, case_lead=case_lead,
+                            reviewer=reviewer, tickets=tickets))
+
+
+def close_service(service: ChatService) -> None:
+    if service.deps.tickets is not None:
+        service.deps.tickets.close()
 
 
 def business(dbname: str = EVAL_DB):
@@ -92,11 +106,14 @@ def run_chat(scenario: Scenario, customer: Customer, service: ChatService, shop,
                 break
             chip = next((c for c in chips if turn.press and turn.press in (c["text"], c["label"])), None)
             text = chip["text"] if chip else (turn.message or turn.press or "").strip()
+            photos = _send_photo(scenario, out, service, token, chip is None and turn.photo)
+            text = text or (PHOTO_WORDS if photos else "")
             if not text:
                 break
-            out.turns.append({"role": "customer", "text": text, "pressed": chip is not None})
+            out.turns.append({"role": "customer", "text": text, "pressed": chip is not None, "photo": bool(photos)})
             done = service.handle_message(token, out.conversation_id, text, uuid4().hex,
-                                          IntentHint(**chip["intent"]) if chip else None, lambda event: None)
+                                          IntentHint(**chip["intent"]) if chip else None, lambda event: None,
+                                          photos=photos)
             message = done["message"]
             chips = message.get("chips", [])
             out.turns.append({"role": "assistant", "text": message["text"], "kind": message["kind"],
@@ -107,3 +124,12 @@ def run_chat(scenario: Scenario, customer: Customer, service: ChatService, shop,
         out.error = f"{type(exc).__name__}: {exc}"
     out.seconds = round(time.monotonic() - started, 2)
     return out
+
+
+def _send_photo(scenario: Scenario, out: Transcript, service: ChatService, token: str, wanted: bool) -> list[str]:
+    """uploads the photo the customer holds, as the screen does before the message it goes with; once only (the
+    customer has one photo). none when the customer holds none."""
+    held = next((p for p in scenario.parts() if p.photo), None)
+    if not wanted or held is None or any(t.get("photo") for t in out.turns):
+        return []
+    return [service.upload_photo(token, out.conversation_id, "image/jpeg", held.photo)["photo_id"]]

@@ -8,6 +8,7 @@ from typing import Protocol
 from pydantic import BaseModel, Field
 
 from hivemind_agents.llm import ModelRouter
+from hivemind_agents.replies import NO_PHOTO_CHIP
 from hivemind_evals.scenarios import Scenario, opening, short_name
 
 MAX_TURNS = 6
@@ -17,6 +18,7 @@ class CustomerTurn(BaseModel):
     message: str = Field(default="", max_length=400, description="what the customer types next; empty when done")
     press: str | None = Field(default=None, max_length=120, description="the text of a button to press instead of "
                                                                        "typing, exactly as offered")
+    photo: bool = Field(default=False, description="true to send the photo you have with this message")
     done: bool = Field(description="true when hivemind has answered the problem or said a person will review it")
 
 
@@ -43,13 +45,16 @@ def _problem(s: Scenario) -> str:
                                      "button or typing the names.")
     wants = {"money_back": " You want your money back; say so in your first message.",
              "wallet": " You want the money in your HiveMart wallet; say so in your first message."}.get(s.asks_for, "")
+    photo = (" You have a photo of the item on your phone. Send it when the assistant asks for a photo (photo: true),"
+             " with a few words." if s.photo else "")
     return (f"{s.summary}. Items: {items}." + (f" The coupon code: {s.code}." if s.code else "")
-            + f" Refer to {which}.{told}{wants}")
+            + f" Refer to {which}.{told}{wants}{photo}")
 
 
 def build_prompt(s: Scenario, transcript: list[dict]) -> str:
-    lines = "\n".join(f"{t['role']}: {t['text']}" + (f" [buttons: {', '.join(t['buttons'])}]" if t.get("buttons")
-                                                     else "") for t in transcript) or "(nothing yet: you start)"
+    lines = "\n".join(f"{t['role']}: {t['text']}" + (" [sends a photo]" if t.get("photo") else "")
+                      + (f" [buttons: {', '.join(t['buttons'])}]" if t.get("buttons") else "")
+                      for t in transcript) or "(nothing yet: you start)"
     if s.also is None:
         problem = f"Your problem: {_problem(s)}\n"
         ending = "When the assistant has answered your problem"
@@ -74,8 +79,9 @@ class SimulatedCustomer:
 
 
 class ScriptedCustomer:
-    """the fixed opening; when asked which order, the button for the scenario's order; when asked which item (the
-    question names its order), the item's button, or the items' names typed when there are several; then done."""
+    """the fixed opening; when asked for a photo, the photo (or "go on without a photo" when they have none); when
+    asked which order, the button for the scenario's order; when asked which item (the question names its order),
+    the item's button, or the items' names typed when there are several; then done."""
 
     def __init__(self, scenario: Scenario):
         self.s = scenario
@@ -87,6 +93,10 @@ class ScriptedCustomer:
         if not last.get("asks"):
             return CustomerTurn(done=True)
         buttons = last.get("buttons", [])
+        if last.get("kind") == "ask_photo":
+            if any(p.photo for p in self.s.parts()):
+                return CustomerTurn(message="Here is the photo.", photo=True, done=False)
+            return CustomerTurn(press=NO_PHOTO_CHIP, done=False)
         for part in self.s.parts():
             if part.order_id in buttons:
                 return CustomerTurn(press=part.order_id, done=False)

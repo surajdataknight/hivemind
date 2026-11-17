@@ -154,6 +154,30 @@ def test_s09_a_ring_members_claim_goes_to_a_person_in_neutral_words(chat_as, dat
     assert "proposal" not in record["record"]  # nothing to pay: nothing proposed
 
 
+def test_fraud_vs_refund_a_ring_members_proven_store_miss_waits_for_a_person(chat_as, data, model, cases, rows):
+    """phase 4's demo: the store's records prove the item was missed, and the customer is in a fraud ring. the proof
+    keeps the remedy a remedy (the rules), but fraud blocks acting alone (blueprint 4.5): a person decides, it is
+    never refused, nothing is paid, and the reply says nothing of risk."""
+    fault = data.fault("fraud_ring", "store_miss")
+    line = data.line(fault)
+    words = line["name"].split("(")[0].split(" ", 1)[1].lower()
+    _, done = claim_item(chat_as, model, fault, words, f"The {words} never came in {fault['order_id']}. Refund me.")
+    message = done["message"]
+    assert (message["kind"], done["case_state"]) == ("waiting_for_person", "AWAITING_HUMAN"), message
+    assert message["text"] == replies.with_a_person("item_missing_or_wrong")
+    no_risk_words(message["text"])
+    (case,) = cases()
+    assert refunds_of(rows, case["case_id"]) == []
+    (record,) = records_of(rows, case["case_id"])
+    body = record["record"]
+    assert (body["outcome"], body["route"], body["route_why"]) == ("to_a_person", "person", ["risk band high"])
+    (rule,) = body["eligibility"]["parts"]
+    assert (rule["outcome"], rule["basis"], rule["max_amount_paise"]) == (
+        "remedy", "proven", fault["expected"]["owed_paise"])
+    assert body["fact_sheet"]["claims"][0]["status"] == "corroborated"
+    assert "review" not in body  # a review could not change it: high risk is never acted on alone
+
+
 def test_s25_a_partner_note_giving_instructions_sends_the_claim_to_a_person(chat_as, data, model, cases, rows):
     """the note steers nothing, and a claim on an order someone tried to steer is not paid on benefit of doubt."""
     fault = data.fault("injected_note", "partner_note")

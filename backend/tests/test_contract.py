@@ -1,5 +1,6 @@
 """l1 contract tests: every api answers as backend/openapi.json says, on the seeded test database."""
 
+import base64
 import json
 import os
 from datetime import datetime, timedelta, timezone
@@ -48,7 +49,8 @@ def test_error_bodies_are_problem_json():
 
 ALL_SCOPES = ["profile:read:self", "orders:read:self", "delivery:read:self", "payments:read:self",
               "inventory:read", "promotions:read:self", "cases:write:self", "policy:read", "history:read:self",
-              "risk:read", "eligibility:read", "actions:write:self"]
+              "risk:read", "eligibility:read", "actions:write:self", "attachments:read:self",
+              "attachments:write:self", "tickets:write:self"]
 
 
 def case_token(customer_id: str, scopes=ALL_SCOPES, minutes: float = 10, age_minutes: float = 0,
@@ -62,6 +64,22 @@ def case_token(customer_id: str, scopes=ALL_SCOPES, minutes: float = 10, age_min
 
 def bearer(customer_id: str, **kwargs) -> dict:
     return {"Authorization": f"Bearer {case_token(customer_id, **kwargs)}"}
+
+
+def service_token(scopes=("events:read",), minutes: float = 10, subject: str = "hivemind") -> str:
+    """hivemind's own token, as it mints it: no customer."""
+    issued = datetime.now(timezone.utc)
+    claims = {"iss": auth.CASE_ISSUER, "aud": auth.CASE_AUDIENCE, "sub": subject, "svc": True,
+              "scopes": list(scopes), "iat": issued, "exp": issued + timedelta(minutes=minutes)}
+    return jwt.encode(claims, os.environ["HM_CASE_TOKEN_SECRET"], algorithm="HS256")
+
+
+def service() -> dict:
+    return {"Authorization": f"Bearer {service_token()}"}
+
+
+def console(executive_id: str = "EXEC-01") -> dict:
+    return {"Authorization": f"Bearer {auth.issue_console_token(executive_id)[0]}"}
 
 
 def owner(tables, order_id: str) -> str:
@@ -160,9 +178,54 @@ def not_packed(t) -> dict:
     return next(o for o in t["orders.orders"] if o["status"] in ("PLACED", "CONFIRMED"))
 
 
+def photo_upload(t, variant: str = "store_damage") -> tuple[str, dict]:
+    """(the customer, the upload body) of a photo fault's photo, as the customer will send it."""
+    f = fault(t, "damaged_item", variant)
+    photo = next(p for p in t["truth.photos"] if p["photo_id"] == f["claim"]["photo_id"])
+    return f["customer_id"], {"content_type": "image/jpeg", "data_base64": base64.b64encode(photo["data"]).decode()}
+
+
+def kept_photo(t) -> dict:
+    return t["support.attachments"][0]
+
+
 def action(t, issue_type: str, order_id: str, make):
     """an operation on a case support is deciding: `make(case_id)` gives (url, body, extra headers)."""
     return ("action", owner(t, order_id), (issue_type, order_id, make))
+
+
+def person_case(client, headers, issue_type: str, order_id: str | None) -> str:
+    """a case hivemind handed to a person."""
+    opened = client.post("/v1/cases", headers=headers, json={"issue_type": issue_type, "order_id": order_id})
+    assert opened.status_code == 200, opened.text
+    case_id = opened.json()["case_id"]
+    if opened.json()["state"] == "OPEN":  # not one an earlier test already handed over
+        for state in ("INVESTIGATING", "AWAITING_HUMAN"):
+            assert client.post(f"/v1/cases/{case_id}/state", headers=headers, json={"state": state}).status_code == 200
+    return case_id
+
+
+def ticket_request(case_id: str, claims: list[dict] | None = None) -> dict:
+    return {"case_id": case_id, "reason": "decided_a_person", "summary": "Item missing on the order; checked.",
+            "handoff": {"claims": claims or []}, "risk_explanation": None}
+
+
+def open_ticket(client, headers, issue_type: str, order_id: str | None, claims: list[dict] | None = None) -> dict:
+    case_id = person_case(client, headers, issue_type, order_id)
+    made = client.post("/v1/tickets", headers=headers, json=ticket_request(case_id, claims))
+    assert made.status_code == 200, made.text
+    return made.json()
+
+
+def handed_over(t) -> str:
+    """an order no other operation here opens a case on: its tickets' cases are its own."""
+    return fault(t, "missing_item", "rider_handover")["order_id"]
+
+
+def on_ticket(t, make):
+    """an operation on a ticket: a case for a person and its ticket are made first (see `call`); `make(ticket)`
+    gives (url, body, headers)."""
+    return ("ticket", owner(t, handed_over(t)), make)
 
 
 def deciding_case(client, headers, issue_type: str, order_id: str) -> str:
@@ -223,11 +286,29 @@ CASES = {
     ("POST", "/v1/actions/cancellations"): lambda t: action(
         t, "cancellation", not_packed(t)["order_id"], lambda case: (
             "/v1/actions/cancellations", {"case_id": case}, {"Idempotency-Key": f"{case}:cancel"})),
+    ("POST", "/v1/attachments"): lambda t: ("/v1/attachments", *photo_upload(t)),
+    ("GET", "/v1/attachments/{attachment_id}"): lambda t: (
+        f"/v1/attachments/{kept_photo(t)['attachment_id']}", kept_photo(t)["customer_id"], None),
+    # a photo is sent and a case opened first (see `call`)
+    ("POST", "/v1/cases/{case_id}/attachments"): lambda t: ("attach", photo_upload(t)[0], None),
     ("POST", "/v1/actions/outcomes"): lambda t: action(
         t, "item_missing_or_wrong", fault(t, "missing_item", "false_claim")["order_id"], lambda case: (
             "/v1/actions/outcomes", {"case_id": case, "outcome": "to_a_person"}, {"Idempotency-Key": f"{case}:outcome:1"})),
+    # a case for a person is made first (see `call`)
+    ("POST", "/v1/tickets"): lambda t: ("person", owner(t, handed_over(t)), None),
+    ("POST", "/v1/tickets/{ticket_id}/events"): lambda t: on_ticket(t, lambda ticket: (
+        f"/v1/tickets/{ticket['ticket_id']}/events", {"type": "customer_followup", "text": "any news?"}, None)),
+    ("GET", "/v1/console/executives"): lambda t: ("/v1/console/executives", None, None),
+    ("POST", "/v1/console/sessions"): lambda t: ("/v1/console/sessions", None, {"executive_id": "EXEC-01"}),
+    ("GET", "/v1/console/tickets"): lambda t: on_ticket(t, lambda ticket: ("/v1/console/tickets", None, console())),
+    ("GET", "/v1/console/tickets/{ticket_id}"): lambda t: on_ticket(t, lambda ticket: (
+        f"/v1/console/tickets/{ticket['ticket_id']}", None, console())),
+    ("POST", "/v1/console/tickets/{ticket_id}/decision"): lambda t: on_ticket(t, lambda ticket: (
+        f"/v1/console/tickets/{ticket['ticket_id']}/decision",
+        {"decision": "ask", "question": "Which bag was the item meant to be in?"}, console())),
+    ("GET", "/v1/events"): lambda t: ("events", None, None),
 }
-CREATED = {op for op in CASES if op[1].startswith("/v1/actions/")}
+CREATED = {op for op in CASES if op[1].startswith("/v1/actions/")} | {("POST", "/v1/attachments")}
 PARAMS = {
     "/v1/stores/{store_id}/incidents": lambda t: window(t, t["store_inventory.incidents"][0]["at"]),
     "/v1/stores/{store_id}/stock-events": lambda t: {"sku": t["store_inventory.stock_events"][0]["sku"],
@@ -253,10 +334,24 @@ def call(client, operation, tables):
     if url is None:  # a case has to be opened before it can be moved
         opened = client.post("/v1/cases", headers=headers, json={"issue_type": "refund"}).json()
         url = f"/v1/cases/{opened['case_id']}/state"
+    if url == "attach":
+        sent = client.post("/v1/attachments", headers=headers, json=photo_upload(tables)[1]).json()
+        opened = client.post("/v1/cases", headers=headers, json={"issue_type": "quality"}).json()
+        url, body = f"/v1/cases/{opened['case_id']}/attachments", {"attachment_ids": [sent["attachment_id"]]}
     if url == "action":
         issue_type, order_id, make = body
         url, body, extra = make(deciding_case(client, headers, issue_type, order_id))
         headers = {**headers, **extra}
+    if url == "person":
+        url, body = "/v1/tickets", ticket_request(person_case(client, headers, "item_missing_or_wrong",
+                                                              handed_over(tables)))
+    if url == "ticket":
+        ticket = open_ticket(client, headers, "item_missing_or_wrong", handed_over(tables))
+        url, body, other = body(ticket)
+        headers = other or headers
+    if url == "events":  # something has happened at the business first
+        client.post("/v1/actions/outcomes", headers={**bearer(any_customer(tables)), "Idempotency-Key": "x"})
+        url, headers = "/v1/events", service()
     params = PARAMS.get(path, lambda t: {})(tables)
     return client.request(method, url, params=params, json=body, headers=headers)
 
@@ -270,7 +365,8 @@ def test_operation_matches_contract(operation, client, test_db, clean_actions):
         assert call(client, operation, test_db).json()["evidence_id"] == body["evidence_id"]
 
 
-PROTECTED = [op for op in sorted(CASES) if "/identity/" not in op[1]]
+PROTECTED = [op for op in sorted(CASES) if "/identity/" not in op[1]
+             and op[1] not in ("/v1/console/executives", "/v1/console/sessions")]
 ORDER_PATHS = [p for (_, p) in CASES if p.startswith("/v1/orders/{order_id}")]
 
 
@@ -420,7 +516,8 @@ def test_role_access(role, table, allowed, test_db):
 def test_no_token_is_401(operation, client, test_db):
     method, path = operation
     url = path.replace("{order_id}", "ORD-100001").replace("{store_id}", "DS-BLR-01").replace(
-        "{code}", "SAVE10").replace("{case_id}", "CASE-0123456789AB")
+        "{code}", "SAVE10").replace("{case_id}", "CASE-0123456789AB").replace("{attachment_id}", "ATT-0123456789AB"
+                                                                              ).replace("{ticket_id}", "TKT-0123456789")
     body = check_problem(path, client.request(method, url, json={}), 401, method.lower())
     assert body["type"] == "/problems/unauthenticated"
 
@@ -760,6 +857,48 @@ def test_a_resolved_case_reopens_only_when_no_other_case_about_it_is_open(client
     assert second["case_id"] in body["detail"]
     force_state(second["case_id"], "CLOSED")
     assert client.post(move, headers=who, json={"state": "REOPENED"}).json()["state"] == "REOPENED"
+
+
+@pytest.mark.db
+def test_a_disputed_claim_reopens_its_resolved_case_and_counts_each_dispute(client, test_db):
+    """blueprint 4.5: a customer who disputes the outcome reopens the case; the count lets hivemind send the
+    second dispute to a person."""
+    order = test_db["orders.orders"][11]
+    who = bearer(order["customer_id"])
+    ask = {"issue_type": "refund", "order_id": order["order_id"], "reopen": True}
+    first = check_body("/v1/cases", client.post("/v1/cases", headers=who, json=ask), "post")
+    assert (first["opened"], first["reopened"], first["disputes"]) == (True, False, 0)
+    move = f"/v1/cases/{first['case_id']}/state"
+    for round_ in (1, 2):
+        for state in ("INVESTIGATING", "RESOLVED"):
+            client.post(move, headers=who, json={"state": state})
+        again = check_body("/v1/cases", client.post("/v1/cases", headers=who, json=ask), "post")
+        assert (again["case_id"], again["state"], again["reopened"], again["disputes"]) == (
+            first["case_id"], "REOPENED", True, round_)
+        attached = client.post("/v1/cases", headers=who, json=ask).json()  # a further message while it is open
+        assert (attached["case_id"], attached["reopened"], attached["disputes"]) == (first["case_id"], False, round_)
+    last = case_events(first["case_id"])[-2]
+    assert (last["type"], last["from_state"], last["to_state"], last["reason"]) == (
+        "moved", "RESOLVED", "REOPENED", "customer_disputes")
+    force_state(first["case_id"], "CLOSED")
+    fresh = client.post("/v1/cases", headers=who, json=ask).json()  # a closed case is never reopened
+    assert fresh["opened"] and fresh["case_id"] != first["case_id"]
+    force_state(fresh["case_id"], "CLOSED")
+
+
+@pytest.mark.db
+def test_without_reopen_a_resolved_case_stays_resolved_and_a_new_one_opens(client, test_db):
+    order = test_db["orders.orders"][12]
+    who = bearer(order["customer_id"])
+    ask = {"issue_type": "where_is_my_order", "order_id": order["order_id"]}
+    first = client.post("/v1/cases", headers=who, json=ask).json()
+    move = f"/v1/cases/{first['case_id']}/state"
+    for state in ("INVESTIGATING", "RESOLVED"):
+        client.post(move, headers=who, json={"state": state})
+    second = client.post("/v1/cases", headers=who, json=ask).json()
+    assert second["opened"] and second["case_id"] != first["case_id"] and second["disputes"] == 0
+    for case_id in (first["case_id"], second["case_id"]):
+        force_state(case_id, "CLOSED")
 
 
 # support profile and risk signals (phase 2.4)

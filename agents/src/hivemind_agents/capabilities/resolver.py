@@ -21,6 +21,8 @@ BASIS_WORDS = {
     "payment_error": "the payment records show money was taken that should not have been",
     "order_cancelled": "the order is cancelled before packing; what was paid goes back",
 }
+# a proven part's words, by why the rules allowed it (a damaged item is proven by its photo or the store's log)
+PROVEN_WORDS = {"records_show_it_damaged": "the photo or the store's records show it arrived damaged"}
 ASKED_WORDS = {"card_or_bank": "the original payment method", "wallet": "the HiveMart wallet"}
 WAY_WORDS = {SOURCE: "the original payment method", WALLET: "the HiveMart wallet"}
 
@@ -30,8 +32,14 @@ def parts_of(remedies: list[dict]) -> list[ProposedPart]:
             for p in remedies if p["max_amount_paise"] > 0]
 
 
-def code_points(parts: list[ProposedPart]) -> list[str]:
-    return [f"{p.name or 'The amount'}: {BASIS_WORDS.get(p.basis, p.basis)}." for p in parts][:MAX_POINTS]
+def code_points(parts: list[ProposedPart], why_of: dict[str, str] | None = None) -> list[str]:
+    def words(p: ProposedPart) -> str:
+        said = BASIS_WORDS.get(p.basis, p.basis)
+        if p.basis != "proven":
+            return said
+        return PROVEN_WORDS.get((why_of or {}).get(p.part, "").split(";")[0], said)
+
+    return [f"{p.name or 'The amount'}: {words(p)}." for p in parts][:MAX_POINTS]
 
 
 def choose(ways: list[str], money_to: str | None) -> tuple[str, str, str]:
@@ -57,4 +65,4 @@ def propose(answer: dict, money_to: str | None) -> Proposal:
                         rationale_summary="cancelled before packing; what was paid goes back", source="no_choice")
     way, source, reason = choose(approval_router.ways(remedies), money_to)
     return Proposal(kind="refund", destination=way, parts=parts, total_paise=total, rationale_summary=reason,
-                    explanation_points=code_points(parts), source=source)
+                    explanation_points=code_points(parts, {p["part"]: p["why"] for p in remedies}), source=source)

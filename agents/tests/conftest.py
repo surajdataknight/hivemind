@@ -18,6 +18,7 @@ from hivemind_agents.capabilities.identity import IdentityVerifier
 from hivemind_agents.chat import ChatService, Deps
 from hivemind_agents.llm import ModelRouter
 from hivemind_agents.store import ChatStore
+from hivemind_agents.ticket_graph import TicketContext, Tickets, checkpoint_pool
 from hivemind_backend import db
 from hivemind_backend.app import app as backend_app
 from scripted import ScriptedModel
@@ -68,9 +69,14 @@ def service(request, clean_chat_state, backend_http, tracer, model, live, live_p
     verifier = IdentityVerifier(settings.signing_key("HM_SESSION_SECRET"),
                                 settings.signing_key("HM_CASE_TOKEN_SECRET"))
     providers = None if use_real_models else {"google": lambda: model, "groq": lambda: model}
-    deps = Deps(http=backend_http, llm=ModelRouter(settings.load_models(), tracer, providers),
-                store=ChatStore(settings.agent_conninfo()), tracer=tracer, verifier=verifier)
+    llm = ModelRouter(settings.load_models(), tracer, providers)
+    store = ChatStore(settings.agent_conninfo())
+    tickets = Tickets(TicketContext(http=backend_http, store=store, tracer=tracer, verifier=verifier, llm=llm,
+                                    retry_sleep=lambda s: None),
+                      checkpoint_pool(settings.agent_conninfo()))
+    deps = Deps(http=backend_http, llm=llm, store=store, tracer=tracer, verifier=verifier, tickets=tickets)
     yield ChatService(deps)
+    tickets.close()
     if use_real_models:
         time.sleep(live_pause)
 
@@ -89,11 +95,18 @@ class Chat:
         self.welcome = opened["messages"][0]
         self.events: list[dict] = []
 
-    def say(self, text: str, intent=None, client_msg_id: str | None = None) -> dict:
+    def say(self, text: str, intent=None, client_msg_id: str | None = None, photos: list[str] | None = None) -> dict:
         """sends one message; returns the `done` event. the events of this turn are in `self.events`."""
         self.events = []
         return self.service.handle_message(self.token, self.conversation_id, text,
-                                           client_msg_id or uuid4().hex, intent, self.events.append)
+                                           client_msg_id or uuid4().hex, intent, self.events.append, photos=photos)
+
+    def send_photo(self, data: bytes, content_type: str = "image/jpeg") -> str:
+        """uploads a photo as the screen does before the message it goes with; returns its id."""
+        import base64
+
+        return self.service.upload_photo(self.token, self.conversation_id, content_type,
+                                         base64.b64encode(data).decode())["photo_id"]
 
     def press(self, chip: dict) -> dict:
         from hivemind_agents.contracts import IntentHint
@@ -115,6 +128,17 @@ class Chat:
             elif event["type"] == "replace":
                 text = event["text"]
         return text.strip()
+
+
+@pytest.fixture
+def rows(test_db_name):
+    """a query on the test database as its owner (for what the business keeps: cases, tickets, refunds)."""
+    from psycopg.rows import dict_row
+
+    def query(sql: str, *args) -> list[dict]:
+        with db.connect("admin", dbname=test_db_name, row_factory=dict_row) as conn:
+            return conn.execute(sql, args).fetchall()
+    return query
 
 
 @pytest.fixture
@@ -182,6 +206,15 @@ class Data:
     def fault(self, fault_type: str, variant: str) -> dict:
         return next(f for f in self.t["truth.order_faults"]
                     if f["fault_type"] == fault_type and f["variant"] == variant)
+
+    def photo(self, fault: dict) -> bytes:
+        """the photo the fault's customer will send (truth.photos)."""
+        return next(p["data"] for p in self.t["truth.photos"] if p["photo_id"] == fault["claim"]["photo_id"])
+
+    def line(self, fault: dict) -> dict:
+        """the order line the fault's claim names."""
+        return next(x for x in self.t["orders.order_lines"]
+                    if x["order_id"] == fault["order_id"] and x["sku"] == fault["claim"]["skus"][0])
 
     def case_rows(self, dbname: str) -> list[dict]:
         from psycopg.rows import dict_row

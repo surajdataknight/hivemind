@@ -1,4 +1,5 @@
-"""hm-agents: run the chat service, make signing keys, check the model names."""
+"""hm-agents: run the chat service (with the relay), carry the business's events once, make signing keys, check the
+model names."""
 
 import argparse
 import secrets
@@ -13,17 +14,17 @@ def build_service():
     from hivemind_agents.chat import ChatService, Deps
     from hivemind_agents.llm import ModelRouter
     from hivemind_agents.store import ChatStore
+    from hivemind_agents.ticket_graph import TicketContext, Tickets, checkpoint_pool
 
     endpoint = settings.traces_endpoint()
     tracer = tracing.Tracer(tracing.make_provider(tracing.otlp_exporter(endpoint) if endpoint else None))
     verifier = IdentityVerifier(settings.signing_key("HM_SESSION_SECRET"), settings.signing_key("HM_CASE_TOKEN_SECRET"))
-    deps = Deps(
-        http=httpx.Client(base_url=settings.backend_url(), timeout=10.0),
-        llm=ModelRouter(settings.load_models(), tracer),
-        store=ChatStore(settings.agent_conninfo()),
-        tracer=tracer,
-        verifier=verifier,
-    )
+    http = httpx.Client(base_url=settings.backend_url(), timeout=10.0)
+    llm = ModelRouter(settings.load_models(), tracer)
+    store = ChatStore(settings.agent_conninfo())
+    tickets = Tickets(TicketContext(http=http, store=store, tracer=tracer, verifier=verifier, llm=llm),
+                      checkpoint_pool(settings.agent_conninfo()))
+    deps = Deps(http=http, llm=llm, store=store, tracer=tracer, verifier=verifier, tickets=tickets)
     return ChatService(deps)
 
 
@@ -32,8 +33,11 @@ def app():
     from hivemind_agents import settings
     from hivemind_agents.api import create_app
     from hivemind_agents.panel import PanelReader
+    from hivemind_agents.relay import Relay
 
-    return create_app(build_service(), PanelReader(settings.agent_conninfo()), settings.panel_key())
+    service = build_service()
+    return create_app(service, PanelReader(settings.agent_conninfo()), settings.panel_key(),
+                      Relay(service.deps.tickets))
 
 
 def new_keys() -> str:
@@ -70,6 +74,7 @@ def main() -> None:
     serve.add_argument("--port", type=int, default=8000)
     sub.add_parser("new-keys", help="print new signing keys and a panel key to paste into .env")
     sub.add_parser("check-models", help="check the model names in models.toml against the provider (calls google)")
+    sub.add_parser("relay", help="carry the business's events not carried yet, once (the service does it every 2 s)")
     args = parser.parse_args()
 
     if args.command == "serve":
@@ -80,6 +85,12 @@ def main() -> None:
         sys.stdout.write(new_keys())
     elif args.command == "check-models":
         sys.exit(check_models())
+    elif args.command == "relay":
+        from hivemind_agents.relay import Relay
+
+        service = build_service()
+        print(f"carried {Relay(service.deps.tickets).poll_once()} event(s)")
+        service.deps.tickets.close()
 
 
 if __name__ == "__main__":

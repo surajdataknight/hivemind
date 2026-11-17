@@ -2,8 +2,9 @@
 code: the business has no free-text substitution notes, so the model the blueprint allows here has nothing to read.
 
 findings: order.status (always), order.line_not_delivered (a line the store marked unavailable or substituted),
-order.claimed_lines (the lines the customer named and what they cost), order.claim_not_on_order (named items that
-match no line). the claimed value is what the risk check reads from the board.
+order.claimed_lines (the lines the customer named, what they cost, and what is claimed of them: missing, damaged or
+a wrong item), order.claim_not_on_order (named items that match no line). the claimed value is what the risk check
+reads from the board.
 """
 
 from hivemind_agents.capabilities import items
@@ -14,6 +15,13 @@ from hivemind_agents.contracts import CheckResult, Task
 
 def line_value(line: dict) -> int:
     return line["qty"] * line["unit_paise"]
+
+
+def claim_of(issue) -> str:
+    """what the customer says of the lines they named."""
+    if issue.case_type == "quality":
+        return "damaged"
+    return "wrong_item" if issue.wrong_item else "missing"
 
 
 def run(task: Task, check: CheckInput) -> CheckResult:
@@ -50,7 +58,8 @@ def run(task: Task, check: CheckInput) -> CheckResult:
                                                                                else ""),
                 facts={"lines": [{"line_no": line["line_no"], "sku": line["sku"], "name": line["name"],
                                   "qty": line["qty"], "value_paise": line_value(line)} for line in claimed],
-                       "claim_value_paise": value, "unclear": unclear, "unmatched": unmatched}))
+                       "claim_value_paise": value, "unclear": unclear, "unmatched": unmatched,
+                       "claim": claim_of(issue)}))
         if unmatched:
             found.append(finding(task, check, "order.claim_not_on_order",
                                  f"{len(unmatched)} item(s) the customer named match no line of the order.", [ref],

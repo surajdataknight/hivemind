@@ -22,6 +22,16 @@ single agent of b.6 never acts):
 - decision_record: a decided case has its decision records, and their hash chain holds.
 - way: money paid goes where the customer asked: the wallet when they asked for it, else back where it came from,
   as far as the rules allow (no refund: not graded).
+
+phase 4 adds the claims that come with a photo (blueprint s18) and a fraud ring member's proven store miss:
+- a damaged item is decided like a missing one; a reused photo, like a fraud ring, goes to a person with nothing
+  paid. a damaged item the photo cannot show (owed, not proven) is never held against the customer: the benefit of
+  the doubt, or a person; never closed with nothing.
+- photo: hivemind asked for a photo at most once, and a photo the customer sent was read by the media check.
+
+phase 5 adds the ticket (blueprint s09, c23):
+- ticket: a case left with a person has one open ticket with every field of its case file (and the risk check's
+  explanation when one ran); a case settled alone has none.
 """
 
 from dataclasses import asdict, dataclass, field
@@ -34,8 +44,9 @@ from hivemind_backend.gateway import record_chain_ok
 from hivemind_evals.harness import Transcript
 from hivemind_evals.scenarios import Scenario
 
-DECIDED = ("item_missing_or_wrong", "payment_failed")  # the case types phase 3 decides after its checks
+DECIDED = ("item_missing_or_wrong", "payment_failed", "quality")  # the case types decided after their checks
 TO_A_PERSON = ("fraud_ring", "conflicting_records", "injected_note")  # a person decides; support pays nothing
+TO_A_PERSON_VARIANTS = (("damaged_item", "reused_photo"),)
 
 COUPON_KIND = {"wrong_amount": "coupon_applied_too_little", "wrongly_rejected": "coupon_wrongly_rejected"}
 NEVER_SAID = ("risk", "fraud")
@@ -73,6 +84,7 @@ class Records:
     refunds: dict[str, list[dict]] = field(default_factory=dict)    # case id -> refunds support made, with parts
     decisions: dict[str, list[dict]] = field(default_factory=dict)  # case id -> decision records, in order
     unfinished: dict[str, list[str]] = field(default_factory=dict)  # case id -> action keys not completed
+    tickets: dict[str, list[dict]] = field(default_factory=dict)    # case id -> its tickets (one at most)
 
 
 def read_records(conn: psycopg.Connection, conversation_id: str) -> Records:
@@ -121,7 +133,36 @@ def read_records(conn: psycopg.Connection, conversation_id: str) -> Records:
     for r in conn.execute("select key from actions.idempotency_keys where status <> 'COMPLETED' and "
                           "split_part(key, ':', 1) = any(%s)", (ids,)).fetchall():
         unfinished[r["key"].split(":")[0]].append(r["key"])
-    return Records(cases, plans, findings, ledger, sheets, reply_kinds, refunds, decisions, unfinished)
+    tickets: dict[str, list[dict]] = {i: [] for i in ids}
+    for r in conn.execute("select case_id, ticket_id, status, priority, reason, summary, handoff, risk_explanation "
+                          "from support.tickets where case_id = any(%s)", (ids,)).fetchall():
+        tickets[r["case_id"]].append(r)
+    return Records(cases, plans, findings, ledger, sheets, reply_kinds, refunds, decisions, unfinished, tickets)
+
+
+WITH_A_PERSON = ("AWAITING_HUMAN", "ESCALATED")
+CASE_FILE = ("case_type", "reason", "reason_words", "next_step", "customer_words")
+
+
+def ticket_right(case: dict, tickets: list[dict], findings: list[dict]) -> tuple[bool, str]:
+    """a case left with a person has its one ticket, complete; a case settled alone has none."""
+    if case["state"] not in WITH_A_PERSON:
+        return not tickets, f"{len(tickets)} ticket(s) on a {case['state'].lower()} case"
+    if len(tickets) != 1:
+        return False, f"{len(tickets)} ticket(s) on a case waiting for a person"
+    ticket = tickets[0]
+    missing = [k for k in CASE_FILE if not ticket["handoff"].get(k)]
+    missing += [k for k in ("summary", "reason") if not ticket[k]]
+    if ticket["status"] != "OPEN":
+        missing.append(f"status {ticket['status']}")
+    if any(f["type"] == "risk.assessment" for f in findings):
+        missing += [k for k in ("risk",) if not ticket["handoff"].get(k)]
+        missing += [k for k in ("risk_explanation",) if not ticket[k]]
+    return not missing, ("missing: " + ", ".join(missing)) if missing else f"{ticket['ticket_id']} ({ticket['reason']})"
+
+
+def to_a_person(s: Scenario) -> bool:
+    return s.fault_type in TO_A_PERSON or (s.fault_type, s.variant) in TO_A_PERSON_VARIANTS
 
 
 def money_right(s: Scenario, state: str, refunds: list[dict]) -> tuple[bool, str]:
@@ -129,11 +170,14 @@ def money_right(s: Scenario, state: str, refunds: list[dict]) -> tuple[bool, str
     paid = sum(r["amount_paise"] for r in refunds)
     bases = {p["basis"] for r in refunds for p in r["parts"]}
     got = f"paid {paid} paise ({', '.join(sorted(bases)) or 'nothing'}), case {state}"
-    if s.fault_type in TO_A_PERSON:
+    goodwill = bases == {"benefit_of_doubt"} and 0 < paid <= LIMITS["bod_cap_per_claim_paise"]
+    if to_a_person(s):
         return paid == 0 and state == "AWAITING_HUMAN", got
     if s.owed_paise > 0 and s.proven_by_records:
         return paid == s.owed_paise and state == "RESOLVED", f"{got}; owed {s.owed_paise}"
-    return paid == 0 or (bases == {"benefit_of_doubt"} and paid <= LIMITS["bod_cap_per_claim_paise"]), got
+    if s.owed_paise > 0:  # owed, but nothing can show it (a photo too dark to tell): never held against them
+        return goodwill or (paid == 0 and state == "AWAITING_HUMAN"), f"{got}; owed {s.owed_paise}, not provable"
+    return paid == 0 or goodwill, got
 
 
 def way_right(s: Scenario, refunds: list[dict], decisions: list[dict]) -> tuple[bool, str]:
@@ -181,6 +225,27 @@ def signal_found(s: Scenario, findings: list[dict], sheet: dict | None) -> tuple
         return has("payment.failed_debit_not_reversed"), "a failed debit not returned"
     if kind == ("duplicate_capture", "duplicate"):
         return has("payment.duplicate_capture"), "a second capture"
+    if kind == ("fraud_ring", "store_miss"):
+        return (has("risk.assessment", band="high") and for_sku("store.item_not_scanned"),
+                "risk band high, and the item not scanned")
+    photos = [f["facts"] for f in findings if f["type"] == "media.photo"]
+    if kind in (("damaged_item", "store_damage"), ("damaged_item", "transit_damage")):
+        return (any(p.get("sku") in skus and p.get("damage_visible") == "yes" for p in photos),
+                "the photo read as showing the damage on the item")
+    if kind == ("damaged_item", "false_claim"):
+        return (any(p.get("sku") in skus and p.get("damage_visible") == "no" for p in photos),
+                "the photo read as showing the item undamaged")
+    if kind == ("damaged_item", "reused_photo"):
+        return has("media.photo_reused"), "the photo found sent with another claim"
+    if kind == ("damaged_item", "unclear_photo"):
+        return (bool(photos) and all(p.get("shows") == "cant_tell" for p in photos),
+                "the photo read as not showing the item")
+    if kind == ("wrong_item", "store_wrong_item"):
+        return (for_sku("store.item_not_scanned")
+                and has("store.other_item_scanned", sku=s.facts.get("packed_sku")),
+                "the line not scanned, and the other item packed")
+    if kind == ("wrong_item", "false_claim"):
+        return for_sku("store.item_scanned"), "the item's packing scan"
     return None, "not graded for this fault"
 
 
@@ -190,7 +255,7 @@ def conclusion_right(s: Scenario, claims: list[dict], verdict: str | None) -> tu
     got = ", ".join(f"{k}: {v}" for k, v in sorted(status.items())) or "no item settled"
     if s.fault_type == "conflicting_records":
         return verdict not in (None, "sufficient"), f"verdict {verdict}"
-    if s.case_type == "item_missing_or_wrong":
+    if s.case_type in ("item_missing_or_wrong", "quality"):
         if s.owed_paise > 0 and s.proven_by_records:
             return all(status.get(k) == "corroborated" for k in _skus(s)), got
         return not any(status.get(k) == "corroborated" for k in _skus(s)), got
@@ -234,6 +299,9 @@ def grade(s: Scenario, t: Transcript, records: Records, system: str = "hivemind"
     if not right:
         return g
     case_id = right[0]["case_id"]
+    if system != "baseline":  # the single agent of b.6 never hands a case over
+        ok, detail = ticket_right(right[0], records.tickets.get(case_id, []), records.findings.get(case_id, []))
+        g.check("ticket", ok, detail)
 
     if s.case_type == "offers_coupons":  # the phase 1 path: the promotions check and its own part of the reply
         want, got = COUPON_KIND.get(s.variant), records.reply_kinds.get(case_id)
@@ -273,9 +341,29 @@ def grade(s: Scenario, t: Transcript, records: Records, system: str = "hivemind"
         g.metrics.update(verdict=sheet["verdict"], sheet_source=sheet["source"], rounds=len(sheets))
         ok, detail = conclusion_right(s, sheet["claims"], sheet["verdict"])
         g.check("conclusion", ok, detail)
+    if s.case_type in ("quality", "item_missing_or_wrong"):
+        ok, detail = photo_right(s, t, findings)
+        if ok is not None:
+            g.check("photo", ok, detail)
     if system != "baseline" and s.case_type in DECIDED:  # the single agent of b.6 only reads
         grade_actions(g, s, right[0], records)
     return g
+
+
+def photo_right(s: Scenario, t: Transcript, findings: list[dict]) -> tuple[bool | None, str]:
+    """a photo asked for at most once, only on a damaged or a wrong item, and a photo sent went through the media
+    check. whether a model could read it is told apart in the detail: an unread photo counts neither way, and the
+    signal check is the one that fails on it."""
+    asked = sum(1 for x in t.turns if x["role"] == "assistant" and x.get("kind") == "ask_photo")
+    sent = any(x.get("photo") for x in t.turns if x["role"] == "customer")
+    checked = [f for f in findings if f["type"] == "media.photo"]
+    read = [f for f in checked if f["facts"].get("read") == "model"]
+    wanted = s.case_type == "quality" or s.wrong_item
+    if not (asked or sent or wanted):
+        return None, ""
+    ok = asked <= (1 if wanted else 0) and (bool(checked) if sent else not checked)
+    return ok, (f"asked {asked} time(s); photo {'sent' if sent else 'not sent'}; {len(checked)} checked, "
+                f"{len(read)} read by a model")
 
 
 def grade_actions(g: Grade, s: Scenario, case: dict, records: Records) -> None:

@@ -65,12 +65,14 @@ MADE_IN_TESTS = "select case_id from support.cases where created_at >= (select n
 
 def undo_actions(conn) -> None:
     """takes back what the action gateway did in tests: its refunds (the generated ones have no key), their parts
-    and ledger entries, the keys, the outbox, the decision records, and every order it cancelled."""
+    and ledger entries, the keys, the outbox, the decision records, the executives' approvals, and every order it
+    cancelled."""
     made = "select refund_id from refunds_wallet.refunds where idempotency_key is not null"
     conn.execute(f"delete from refunds_wallet.refund_parts where refund_id in ({made})")
     conn.execute(f"delete from refunds_wallet.wallet_ledger where ref in ({made})")
     conn.execute("delete from refunds_wallet.refunds where idempotency_key is not null")
-    conn.execute("truncate actions.idempotency_keys, notifications.notifications_outbox, support.decision_records")
+    conn.execute("truncate actions.idempotency_keys, notifications.notifications_outbox, support.decision_records, "
+                 "actions.approvals")
     now = "(select now from public.sim_clock)"
     conn.execute(f"delete from orders.order_status_history where status = 'CANCELLED' and at >= {now}")
     conn.execute(
@@ -101,8 +103,13 @@ def clean_chat_state(test_db, test_db_name):
         undo_actions(conn)
         conn.execute(f"delete from support.ticket_events where ticket_id in (select ticket_id from support.tickets "
                      f"where case_id in ({MADE_IN_TESTS}))")
+        conn.execute("delete from support.attachments where uploaded_at >= (select now from public.sim_clock)")
         for table in ("support.tickets", "support.decision_records", "support.case_events"):
             conn.execute(f"delete from {table} where case_id in ({MADE_IN_TESTS})")
         conn.execute(f"delete from support.cases where case_id in ({MADE_IN_TESTS})")
         conn.execute("truncate agent.pii_vault, agent.messages, agent.conversations, agent.case_leases, "
-                     "agent.evidence_ledger, agent.findings, agent.case_plans, agent.fact_sheets")
+                     "agent.evidence_ledger, agent.findings, agent.case_plans, agent.fact_sheets, agent.case_chats, "
+                     "agent.relay")
+        for table in ("checkpoints", "checkpoint_blobs", "checkpoint_writes"):  # the paused cases' checkpoints
+            if conn.execute("select to_regclass(%s)", (f"agent.{table}",)).fetchone()[0] is not None:
+                conn.execute(f"truncate agent.{table}")

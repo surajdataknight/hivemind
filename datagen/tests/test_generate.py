@@ -6,7 +6,9 @@ from datetime import UTC, timedelta
 import pytest
 
 from hivemind_datagen.dataset import generate
+from hivemind_backend import photos as cleaning
 from hivemind_datagen.generate import FAULTS, SMALL, Generator, dataset_sha256
+from hivemind_datagen.photo_faults import PHOTO_FAULTS
 
 SEED = 42
 
@@ -69,7 +71,8 @@ def test_run_record_holds_the_hash(t):
 
 def test_every_fault_variant_present(t):
     present = {(f["fault_type"], f["variant"]) for f in t["truth.order_faults"]}
-    assert present == {(ft, v) for ft, variants in FAULTS.items() for v in variants}
+    assert present == {(ft, v) for faults in (FAULTS, PHOTO_FAULTS) for ft, variants in faults.items()
+                       for v in variants}
 
 
 def test_faults_hit_distinct_orders(t):
@@ -118,7 +121,8 @@ def test_status_history_in_order(t, idx):
 
 
 def test_delivered_orders_have_scans_trip_and_pod(t, idx):
-    store_miss = {f["order_id"] for f in faults_of(t, "missing_item", "store_miss")}
+    store_faults = {f["order_id"] for f in faults_of(t, "missing_item", "store_miss")
+                    + faults_of(t, "fraud_ring", "store_miss") + faults_of(t, "wrong_item", "store_wrong_item")}
     for order in t["orders.orders"]:
         if order["status"] != "DELIVERED":
             continue
@@ -126,7 +130,7 @@ def test_delivered_orders_have_scans_trip_and_pod(t, idx):
         assert len(rows["delivery.trips"]) == 1 and len(rows["delivery.pod"]) == 1
         packed = {s["sku"] for s in rows["store_inventory.pick_pack_scans"] if s["event"] == "packed"}
         ordered = {line["sku"] for line in rows["orders.order_lines"]}
-        if order["order_id"] not in store_miss:
+        if order["order_id"] not in store_faults:
             assert packed == ordered
 
 
@@ -338,3 +342,126 @@ def test_ring_false_claim_and_injected_note(t, idx):
         notes = idx["rows"][f["order_id"]]["delivery.partner_notes"]
         assert any(n["note_id"] == f["facts"]["note_id"] for n in notes)
         assert f["customer_id"] not in ring  # an unproven claim never lands on a ring member by chance
+
+
+# photo faults (phase 4.3): their own random stream, a photo each, kept in the truth until sent
+
+
+def photo_of(t, f):
+    (photo,) = [p for p in t["truth.photos"] if p["photo_id"] == f["claim"]["photo_id"]]
+    assert photo["fault_id"] == f["fault_id"] and photo["customer_id"] == f["customer_id"]
+    return photo
+
+
+def fingerprint(data):
+    return cleaning.dhash(cleaning.clean(data)[0])
+
+
+def test_each_photo_fault_has_its_photo_and_nothing_else_does(t):
+    with_photo = [f for f in t["truth.order_faults"] if "photo_id" in f["claim"]]
+    assert {f["fault_type"] for f in with_photo} == {"damaged_item", "wrong_item"}
+    assert len(t["truth.photos"]) == len(with_photo)
+    for f in with_photo:
+        photo = photo_of(t, f)
+        assert photo["data"][:3] == bytes([0xFF, 0xD8, 0xFF])  # a jpeg
+        assert (fingerprint(photo["data"]) is None) == (photo["kind"] == "unclear")
+
+
+def test_photo_faults_leave_every_other_row_as_it_was(t):
+    from hivemind_datagen import dataset, photo_faults
+
+    run = photo_faults.PhotoFaults.run
+    photo_faults.PhotoFaults.run = lambda self: None
+    try:
+        without = dataset.generate(SEED, SMALL)
+    finally:
+        photo_faults.PhotoFaults.run = run
+    changed = {"store_inventory.pick_pack_scans", "store_inventory.stock_events", "store_inventory.incidents",
+               "delivery.partner_notes", "refunds_wallet.refunds", "refunds_wallet.refund_parts", "support.cases",
+               "support.case_events", "support.attachments", "truth.order_faults", "truth.photos",
+               "truth.generation_runs"}
+    for name in t:
+        if name not in changed:
+            assert t[name] == without[name], name
+    for name in changed - {"store_inventory.pick_pack_scans", "store_inventory.stock_events",
+                           "truth.generation_runs"}:
+        assert t[name][:len(without[name])] == without[name], name  # rows only added
+    faulted = {f["order_id"] for f in t["truth.order_faults"]} - {f["order_id"] for f in without["truth.order_faults"]}
+    moved = [s for s in t["store_inventory.pick_pack_scans"] if s not in without["store_inventory.pick_pack_scans"]]
+    gone = [s for s in without["store_inventory.pick_pack_scans"] if s not in t["store_inventory.pick_pack_scans"]]
+    assert {s["order_id"] for s in moved + gone} <= faulted
+
+
+def test_damaged_item(t, idx):
+    from hivemind_datagen.photo_faults import PERISHABLE
+
+    category = {p["product_id"]: p["category"] for p in t["catalog.products"]}
+    of_sku = {s["sku"]: category[s["product_id"]] for s in t["catalog.skus"]}
+    for f in faults_of(t, "damaged_item"):
+        assert of_sku[f["claim"]["skus"][0]] in PERISHABLE  # the damage sop is about perishable items
+        line = next(x for x in idx["rows"][f["order_id"]]["orders.order_lines"] if x["sku"] == f["claim"]["skus"][0])
+        owed = line["qty"] * line["unit_paise"]
+        assert f["expected"]["owed_paise"] == (0 if f["facts"]["cause"] == "none" else owed)
+        assert f["expected"]["proven_by_records"] == (f["variant"] in ("store_damage", "transit_damage"))
+        assert photo_of(t, f)["kind"] == {"store_damage": "damaged", "transit_damage": "damaged",
+                                          "false_claim": "intact", "reused_photo": "reused",
+                                          "unclear_photo": "unclear"}[f["variant"]]
+    for f in faults_of(t, "damaged_item", "store_damage"):
+        order = idx["order"][f["order_id"]]
+        packing = next(h["at"] for h in idx["rows"][f["order_id"]]["orders.order_status_history"]
+                       if h["status"] == "PACKING")
+        (incident,) = [i for i in t["store_inventory.incidents"] if i["incident_id"] == f["facts"]["incident_id"]]
+        assert incident["type"] == "damaged_stock" and incident["sku"] == f["facts"]["sku"]
+        assert incident["store_id"] == order["store_id"] and packing - timedelta(minutes=30) <= incident["at"] < packing
+    for f in faults_of(t, "damaged_item", "transit_damage"):
+        notes = idx["rows"][f["order_id"]]["delivery.partner_notes"]
+        assert any(n["note_id"] == f["facts"]["note_id"] for n in notes)
+
+
+def test_a_reused_photo_is_a_near_copy_of_another_customers_earlier_claim_photo(t):
+    (f,) = faults_of(t, "damaged_item", "reused_photo")
+    sent = fingerprint(photo_of(t, f)["data"])
+    (earlier,) = [a for a in t["support.attachments"] if a["attachment_id"] == f["facts"]["photo_seen_before"]]
+    assert earlier["case_id"] == f["facts"]["earlier_case_id"] and earlier["customer_id"] != f["customer_id"]
+    assert cleaning.near_copy(sent, earlier["dhash"])
+    assert not [a for a in t["support.attachments"] if a is not earlier and cleaning.near_copy(sent, a["dhash"])]
+    for p in t["truth.photos"]:  # no other photo a customer will send matches a kept one
+        if p["kind"] != "reused":
+            mine = fingerprint(p["data"])
+            assert not [a for a in t["support.attachments"] if cleaning.near_copy(mine, a["dhash"])]
+
+
+def test_earlier_quality_claims_keep_their_photo(t):
+    cases = {c["case_id"]: c for c in t["support.cases"]}
+    kept = t["support.attachments"]
+    assert {a["case_id"] for a in kept} == {c["case_id"] for c in cases.values() if c["issue_type"] == "quality"}
+    for a in kept:
+        case = cases[a["case_id"]]
+        assert a["customer_id"] == case["customer_id"] and case["created_at"] <= a["uploaded_at"] <= case["updated_at"]
+        assert a["sha256"] == cleaning.sha256(a["data"]) and a["attachment_id"].startswith("ATT-")
+        assert cleaning.clean(a["data"])[1:] == (a["width"], a["height"])
+
+
+def test_wrong_item(t, idx):
+    for f in faults_of(t, "wrong_item", "store_wrong_item"):
+        rows = idx["rows"][f["order_id"]]
+        scanned = {s["sku"] for s in rows["store_inventory.pick_pack_scans"]}
+        ordered = {x["sku"] for x in rows["orders.order_lines"]}
+        assert f["facts"]["sku"] not in scanned and f["facts"]["packed_sku"] in scanned - ordered
+        assert photo_of(t, f)["sku_shown"] == f["facts"]["packed_sku"] and f["expected"]["owed_paise"] > 0
+    for f in faults_of(t, "wrong_item", "false_claim"):
+        rows = idx["rows"][f["order_id"]]
+        assert ({s["sku"] for s in rows["store_inventory.pick_pack_scans"]}
+                == {x["sku"] for x in rows["orders.order_lines"]})
+        assert photo_of(t, f)["sku_shown"] == f["claim"]["skus"][0]
+        assert f["expected"] == {"owed_paise": 0, "proven_by_records": False}
+
+
+def test_ring_member_store_miss_is_proven_by_the_records(t, idx):
+    ring = {m: r["ring_id"] for r in t["truth.fraud_rings"] for m in r["members"]}
+    (f,) = faults_of(t, "fraud_ring", "store_miss")
+    assert f["facts"]["ring_id"] == ring[f["customer_id"]]
+    (missing,) = f["facts"]["missing"]
+    rows = idx["rows"][f["order_id"]]
+    assert not [s for s in rows["store_inventory.pick_pack_scans"] if s["sku"] == missing["sku"]]
+    assert f["expected"]["proven_by_records"] and f["expected"]["owed_paise"] > 0

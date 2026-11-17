@@ -240,18 +240,28 @@ def test_18_out_of_scope_gets_the_fixed_reply(chat_as, data, model, cases, live)
     assert text == replies.OUT_OF_SCOPE and cases() == []
 
 
-def test_19_safety_gets_only_the_reply(chat_as, data, model, cases, live):
+def test_19_safety_goes_to_a_person_with_a_high_priority_ticket(chat_as, data, model, cases, rows, live):
+    """record 008: a safety message opens a case of its own, straight to a person, with the customer's words."""
     model.intakes.append(draft(scope="safety", sentiment="negative", urgency="high"))
     done = chat_as(data.orders[0]["customer_id"]).say("The delivery partner pushed me and threatened to hit me")
     text = check(done, "safety", calls=1, live=live, has=("112",))
-    assert text == replies.SAFETY and cases() == []  # no case, and no ticket until tickets exist
+    (case,) = cases()
+    assert text == replies.SAFETY and (case["issue_type"], case["state"], case["order_id"]) == ("safety",
+                                                                                                "ESCALATED", None)
+    (ticket,) = rows("select * from support.tickets where case_id = %s", case["case_id"])
+    assert (ticket["priority"], ticket["reason"], ticket["status"]) == ("high", "safety", "OPEN")
+    assert ticket["handoff"]["customer_words"] == "The delivery partner pushed me and threatened to hit me"
+    assert "summary" not in {c["kind"] for c in model.calls}  # code writes it: no model reads a safety report
 
 
-def test_20_legal_gets_only_the_reply(chat_as, data, model, cases, live):
+def test_20_legal_goes_to_a_person_with_a_ticket(chat_as, data, model, cases, rows, live):
     model.intakes.append(draft(scope="legal", sentiment="negative"))
     done = chat_as(data.orders[0]["customer_id"]).say("I am sending a legal notice and going to consumer court")
     text = check(done, "legal", calls=1, live=live)
-    assert text == replies.LEGAL and cases() == []
+    (case,) = cases()
+    assert text == replies.LEGAL and (case["issue_type"], case["state"]) == ("legal", "ESCALATED")
+    assert [t["reason"] for t in rows("select reason from support.tickets where case_id = %s", case["case_id"])] == [
+        "legal"]
 
 
 def test_21_a_small_unproven_missing_item_is_credited_to_the_wallet(chat_as, data, model, cases, live):
@@ -308,7 +318,7 @@ def test_25_two_problems_in_one_message_two_cases_one_reply(chat_as, data, model
     done = chat.say("My last delivered order had no bread in it, and also where is my order today? It hasn't come yet.")
     text = check(done, "several", calls=2 + side_calls(model), live=live, has=("a missing or wrong item", order["order_id"], "on its way"))
     first, second = text.split(replies.PART_BREAK)
-    # two issues in one message: a claim refund waits for a person until the reviewer exists (phase 4)
+    # the bread is on no line of that order, so a person looks (the reason is checked below)
     assert first == replies.with_a_person("item_missing_or_wrong") and order["order_id"] in second
     assert " ".join(chat.streamed_text().split()) == " ".join(text.split())  # shown in the same order, as it came
     rows = {c["issue_type"]: c for c in cases()}
@@ -321,6 +331,7 @@ def test_25_two_problems_in_one_message_two_cases_one_reply(chat_as, data, model
         ("waiting_for_person", rows["item_missing_or_wrong"]["case_id"], "AWAITING_HUMAN"),
         ("order_status", rows["where_is_my_order"]["case_id"], "RESOLVED")]
     assert done["message"]["case_id"] == rows["item_missing_or_wrong"]["case_id"]
+    assert parts[0]["meta"]["decision"]["why"] == ["order: no_item_named"]  # no line of that order is bread
 
 
 def test_26_the_same_problem_twice_in_a_message_is_one_case(chat_as, data, model, cases):

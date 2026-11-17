@@ -479,7 +479,7 @@ MIXED = [row("ORD-000005", "OUT_FOR_DELIVERY"), row("ORD-000004"), row("ORD-0000
 @pytest.mark.parametrize("case_type,latest,orders,expect", [
     # "my last order": the newest order this kind of problem can be about
     ("item_missing_or_wrong", True, MIXED, ("ORD-000004", None, [])),
-    ("quality", True, MIXED[2:], ("ORD-000002", None, [])),
+    ("quality", True, MIXED[2:], ("ORD-000002", "photo", [])),  # then a photo is asked for, once
     ("delivery_partner_behaviour", True, MIXED, ("ORD-000005", None, [])),
     ("cancellation", True, MIXED[1:], ("ORD-000001", None, [])),
     ("refund", True, MIXED, ("ORD-000005", None, [])),

@@ -46,6 +46,11 @@ class Issue(BaseModel):
                                                             "or a date (YYYY-MM-DD); triage picks the order")
     money_to: Literal["card_or_bank", "wallet"] | None = Field(
         default=None, description="where the customer asked for money owed to go; None: they did not say")
+    wrong_item: bool = Field(default=False, description="a different item came instead of one ordered (an "
+                                                        "item_missing_or_wrong issue)")
+    photo_ids: list[str] = Field(default_factory=list, max_length=3,
+                                 description="the photos the customer sent for this problem (the business's ids)")
+    photo_asked: bool = Field(default=False, description="we asked once for a photo; never again for this problem")
 
 
 class IntakeV1(BaseModel):
@@ -93,6 +98,9 @@ class CaseRef(BaseModel):
     order_id: str | None
     state: str
     opened: bool
+    disputes: int = Field(default=0, description="how many times the customer reopened this case after it was "
+                                                 "resolved (blueprint 4.5: the second goes to a person)")
+    ticket_id: str | None = Field(default=None, description="the case's ticket, once a person was asked to decide")
 
 
 class Lease(BaseModel):
@@ -280,7 +288,8 @@ class FactSheet(BaseModel):
     source: Literal["reconciler", "code"] = Field(description="code: no model answered; a person decides")
     facts: list[dict[str, Any]] = []           # statement, finding_ids, evidence_refs
     claims: list[dict[str, Any]] = []          # about, sku, status, finding_ids
-    contradictions: list[dict[str, Any]] = []  # finding_ids (two), why
+    contradictions: list[dict[str, Any]] = []  # finding_ids (two), why: records that disagree (a person looks)
+    settled: list[dict[str, Any]] = []         # finding_ids, why, rule, kept: settled by the who-wins rules (§4.5)
     gaps: list[str] = []
     follow_ups: list[str] = []
     cross_checks: list[dict[str, Any]] = []    # what code read from the findings together
@@ -336,14 +345,37 @@ class Proposal(BaseModel):
     note: str = ""
 
 
-class Decision(BaseModel):
-    """what the rules allow (c18), how the case goes (c21) and, when support acts alone, the proposal (c19)."""
+class ReviewRound(BaseModel):
+    """one answer of the independent reviewer (c20), as the fences read it."""
 
-    route: Literal["auto", "person", "nothing_owed", "already_refunded"]
+    verdict: Literal["approve", "revise", "escalate", "no_answer"]
+    reasons: list[dict[str, str]] = []   # kind, about (R1.. a part, P1.. a point), why
+    fallback: bool = False               # the job's fallback model answered
+    note: str = ""                       # why there was no answer
+
+
+class Review(BaseModel):
+    """c20: why the case was reviewed, each round, and what came of it. the reviewer never pays less on its own: a
+    reason against a part or an amount sends the case to a person; it can only strike an untrue point of the
+    explanation, and then looks once more (blueprint c20: one revise round, then a person)."""
+
+    gate: list[str] = []
+    rounds: list[ReviewRound] = []
+    outcome: Literal["approved", "revised_then_approved", "to_a_person"]
+    why: str = ""
+    struck_points: list[str] = []
+
+
+class Decision(BaseModel):
+    """what the rules allow (c18), how the case goes (c21), when support may act alone the proposal (c19), and on a
+    case the reviewer checks, its review (c20). route review is the step between: decided once the review is in."""
+
+    route: Literal["auto", "review", "person", "nothing_owed", "already_refunded"]
     why: list[str] = []
     inputs: dict[str, Any] = Field(default_factory=dict, description="what was sent to the rules")
     eligibility: dict[str, Any] = Field(default_factory=dict, description="the rules' answer, as read")
     proposal: Proposal | None = None
+    review: Review | None = None
 
 
 def add_to_boards(left: dict[str, list[Finding]] | None,
@@ -362,6 +394,10 @@ def add_pieces(left: list[Reply] | None, right: list[Reply] | None) -> list[Repl
     return (left or []) + (right or [])
 
 
+def add_handovers(left: list[dict] | None, right: list[dict] | None) -> list[dict]:
+    return (left or []) + (right or [])
+
+
 def add_outcomes(left: dict[str, TaskOutcome] | None, right: dict[str, TaskOutcome] | None) -> dict[str, TaskOutcome]:
     """one outcome per check, keyed by case and check id; a later write of the same key replaces the earlier one."""
     return {**(left or {}), **(right or {})}
@@ -375,6 +411,7 @@ class RunState(TypedDict, total=False):
     identity: Identity
     raw_text: str
     hint: IntentHint | None
+    photos: list[str]                 # the photos sent with the message (the business's ids)
     history: list[Turn]
     pending: dict[str, Any] | None
     pending_chips: list[dict]         # the buttons that came with our open question, shown again when it is re-asked
@@ -400,4 +437,7 @@ class RunState(TypedDict, total=False):
     pieces: Annotated[list[Reply], add_pieces]
     boards: Annotated[dict[str, list[Finding]], add_to_boards]
     outcomes: Annotated[dict[str, TaskOutcome], add_outcomes]   # keys: "<case id>/<check id>" (c7)
+    # cases this run handed to a person: the chat service opens their tickets once the run is done (ticket_graph),
+    # outside this graph, so a paused case never pauses the chat's own run
+    handovers: Annotated[list[dict], add_handovers]
     reply: Reply

@@ -195,6 +195,37 @@ def test_a_conflict_code_found_stays_and_sufficient_becomes_uncertain():
     assert sheet.verdict == "sufficient_with_uncertainty" and sheet.note == "the records contradict each other"
 
 
+# who wins (blueprint 4.5)
+
+
+def test_records_that_disagree_ask_for_one_more_round_of_the_checks_that_read_records():
+    board = [claimed(BUTTER), f("inventory_store", "store.item_scanned", sku=BUTTER, bag=1),
+             f("inventory_store", "store.incident", sku=BUTTER, type="out_of_stock")]
+    settlers = [check("delivery"), check("payment"), check("order")]
+    sheet, _ = run(board, answer(verdict="sufficient"), addable=settlers)
+    assert len(sheet.contradictions) == 1 and sheet.settled == []
+    assert [x.split(":")[0] for x in sheet.follow_ups] == ["delivery", "order"]  # not payment: it reads no item
+    late, _ = run(board, answer(verdict="sufficient"), addable=settlers, may_follow_up=False)
+    assert late.follow_ups == [] and len(late.contradictions) == 1  # after the round: still open, a person looks
+
+
+def test_a_record_wins_over_a_notes_label_and_the_case_is_no_longer_in_conflict():
+    board = [claimed(BUTTER), f("inventory_store", "store.item_not_scanned", sku=BUTTER),
+             f("delivery", "delivery.partner_note", note_id="PN-000001", label="none")]
+    said = answer(verdict="sufficient", contradictions=[{"first": "F2", "second": "F3", "why": "note says all given"}])
+    sheet, _ = run(board, said)
+    assert sheet.contradictions == [] and sheet.verdict == "sufficient" and sheet.follow_ups == []
+    (settled,) = sheet.settled
+    assert (settled["rule"], settled["kept"]) == ("record_wins", board[1].finding_id)
+
+
+def test_two_derived_signals_that_disagree_are_no_conflict():
+    board = [claimed(BUTTER), f("risk", "risk.assessment", band="low"), f("customer_history", "history.profile")]
+    said = answer(verdict="sufficient", contradictions=[{"first": "F2", "second": "F3", "why": "x"}])
+    sheet, _ = run(board, said)
+    assert sheet.contradictions == [] and sheet.settled[0]["rule"] == "neither_is_a_record"
+
+
 def test_a_minimum_check_that_did_not_finish_sends_the_case_to_a_person():
     plan, outcomes = plan_of("order", "delivery")
     outcomes["m2"] = TaskOutcome(task_id="m2", status="timeout")

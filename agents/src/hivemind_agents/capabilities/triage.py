@@ -3,7 +3,8 @@
 an order id the customer named is checked against their own orders. an order named by a day ("yesterday's order")
 is the one order of that day this problem can be about, by the business's clock in india; the model only reads the
 day, code picks the order. when the rules cannot tell which order is meant, the customer is asked to choose;
-nothing is guessed.
+nothing is guessed. a damaged item, or a different item that came, is asked for a photo once (blueprint s18), with a
+way to go on without one.
 """
 
 from dataclasses import dataclass, field
@@ -36,7 +37,7 @@ MAX_ITEM_CHIPS = 12  # buttons shown; a typed answer may name any line
 @dataclass
 class Triage:
     issue: Issue
-    ask: str | None = None  # "order", "coupon_code", "items", or None when the issue is ready
+    ask: str | None = None  # "order", "coupon_code", "items", "photo", or None when the issue is ready
     choices: list[OrderRef] = field(default_factory=list)
     unknown_order: str | None = None
     no_orders: bool = False
@@ -63,17 +64,26 @@ def _owned(order_id: str, recent: list[OrderRef], backend: BackendClient) -> boo
         return False
 
 
+def wants_photo(issue: Issue) -> bool:
+    """a photo is asked for once: on a quality problem, or when a different item came."""
+    photo_case = issue.case_type == "quality" or (issue.case_type == "item_missing_or_wrong" and issue.wrong_item)
+    return photo_case and not issue.photo_ids and not issue.photo_asked
+
+
 def triage(issue: Issue, recent: list[OrderRef], backend: BackendClient) -> Triage:
     """settles the order (and coupon); then, for a problem with particular items where the customer named none,
-    asks which, with the order's lines to choose from."""
+    asks which, with the order's lines to choose from; then asks once for a photo when one is wanted."""
     result = _settle_order(issue, recent, backend)
     settled = result.issue
     if result.ask or result.no_orders or not settled.order_id or settled.case_type not in NAMES_ITEMS:
         return result
-    if settled.items_mentioned:
-        return result
-    names = list(dict.fromkeys(line["name"] for line in backend.order(settled.order_id)["lines"]))
-    return Triage(settled, ask="items", lines=names) if names else result
+    if not settled.items_mentioned:
+        names = list(dict.fromkeys(line["name"] for line in backend.order(settled.order_id)["lines"]))
+        if names:
+            return Triage(settled, ask="items", lines=names)
+    if wants_photo(settled):
+        return Triage(settled, ask="photo")
+    return result
 
 
 def _settle_order(issue: Issue, recent: list[OrderRef], backend: BackendClient) -> Triage:

@@ -91,6 +91,38 @@ class ChatStore:
                 (conversation_id, role, text, kind, case_id, client_msg_id, Jsonb(meta or {}), now,
                  conversation_id)).fetchone()
 
+    # which chat a case was last raised in, so a message written later (a person's decision, a refund settled) goes
+    # there
+
+    def link_case(self, case_id: str, conversation_id: str) -> None:
+        with self._connect() as conn:
+            conn.execute("insert into agent.case_chats (case_id, conversation_id, created_at) values (%s, %s, %s) "
+                         "on conflict (case_id) do update set conversation_id = excluded.conversation_id",
+                         (case_id, conversation_id, datetime.now(timezone.utc)))
+
+    def chat_of(self, case_id: str) -> dict | None:
+        """the case's chat: conversation id, customer id and session id."""
+        with self._connect() as conn:
+            return conn.execute(
+                "select c.conversation_id, c.customer_id, c.session_id from agent.case_chats k join "
+                "agent.conversations c using (conversation_id) where k.case_id = %s", (case_id,)).fetchone()
+
+    def told(self, conversation_id: str, event_id: str) -> bool:
+        """whether a message was already written for this business event."""
+        with self._connect() as conn:
+            return conn.execute("select 1 from agent.messages where conversation_id = %s and meta ->> 'event_id' = %s",
+                                (conversation_id, event_id)).fetchone() is not None
+
+    def relay_position(self) -> int:
+        with self._connect() as conn:
+            row = conn.execute("select after_seq from agent.relay").fetchone()
+        return row["after_seq"] if row else 0
+
+    def keep_relay_position(self, seq: int) -> None:
+        with self._connect() as conn:
+            conn.execute("insert into agent.relay (only_row, after_seq) values (true, %s) on conflict (only_row) do "
+                         "update set after_seq = greatest(agent.relay.after_seq, excluded.after_seq)", (seq,))
+
     def load_vault(self, conversation_id: str) -> PiiVault:
         with self._connect() as conn:
             rows = conn.execute("select token, kind, value from agent.pii_vault where conversation_id = %s",

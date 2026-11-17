@@ -5,7 +5,10 @@
   another request is refused (422); the work and the key's answer are kept in one database step, so a retry after a
   lost answer finds the same refund, never a second one.
 - runs the eligibility engine again on the same inputs and refuses anything over what it allows, or anything it
-  says a person must approve (an approval token comes with the executive's console, phase 5).
+  says a person must approve. a case a person decided is acted on only with the executive's approval: this case's,
+  for this remedy and these parts at no more than approved, unused and not expired; it is used up in the same step.
+  the records are checked again then (blueprint s33): a part paid since, more than was paid for the order, or an
+  order that left the store is refused.
 - holds the case and the order while it works, and a part (an order line, an extra capture, a failed debit, an
   order) is paid at most once whichever case asks (a unique index). money is paid one action at a time: the daily
   budgets are read and spent in one step, so two actions at once cannot both use the same room under a budget.
@@ -30,6 +33,7 @@ WORKING_STATES = ("DECIDING", "ACTIONING")  # a case support is deciding on, or 
 SETTLES = {"source": "3-5 business days", "wallet": "right away"}
 SOURCE = "commerce-sim"
 BUDGET_LOCK = 3_000_001  # the advisory lock held while money is paid
+CANCELLABLE_WITH_APPROVAL = ("PLACED", "CONFIRMED", "PACKING", "PACKED")
 
 
 class Refused(Exception):
@@ -145,8 +149,29 @@ def keep_record(conn: psycopg.Connection, case_id: str, record: dict, now: datet
     return record_id
 
 
+def take_approval(conn: psycopg.Connection, case: dict, approval_id: str, remedy: str, parts: dict[str, int],
+                  now: datetime) -> dict:
+    """the executive's approval, held and marked used in this step; refused unless it is this case's, for this
+    remedy and these parts at no more than approved, unused and not expired."""
+    row = conn.execute("select * from actions.approvals where approval_id = %s and case_id = %s for update",
+                       (approval_id, case["case_id"])).fetchone()
+    if row is None:
+        raise Refused(403, f"approval {approval_id} is not this case's")
+    if row["used_at"] is not None:
+        raise Refused(409, f"approval {approval_id} was already used")
+    if row["expires_at"] <= now:
+        raise Refused(409, f"approval {approval_id} has expired")
+    if row["remedy"] != remedy:
+        raise Refused(403, f"approval {approval_id} is for {row['remedy']}, not {remedy}")
+    approved = {p["part"]: p["amount_paise"] for p in row["parts"]}
+    if set(parts) != set(approved) or any(parts[p] > approved[p] for p in parts):
+        raise Refused(403, f"approval {approval_id} does not cover these parts or amounts")
+    conn.execute("update actions.approvals set used_at = %s where approval_id = %s", (now, approval_id))
+    return {"approval_id": approval_id, "approved_by": row["approved_by"], "ticket_id": row["ticket_id"]}
+
+
 def _pay(conn: psycopg.Connection, case: dict, parts: list[tuple[str, int, str]], destination: str, reason: str,
-         key: str, now: datetime) -> dict:
+         key: str, now: datetime, route: str = "auto") -> dict:
     """one refund row for the parts (part, amount, basis); a wallet credit also gets its two ledger entries."""
     refund_id = "RF-" + uuid4().hex[:12].upper()
     amount = sum(a for _, a, _ in parts)
@@ -156,9 +181,9 @@ def _pay(conn: psycopg.Connection, case: dict, parts: list[tuple[str, int, str]]
     conn.execute(
         "insert into refunds_wallet.refunds (refund_id, order_id, amount_paise, destination, status, reason, case_id, "
         "decision_record_id, created_at, customer_id, route, idempotency_key) "
-        "values (%s, %s, %s, %s, %s, %s, %s, null, %s, %s, 'auto', %s)",
+        "values (%s, %s, %s, %s, %s, %s, %s, null, %s, %s, %s, %s)",
         (refund_id, case["order_id"], amount, destination, status, reason, case["case_id"], now,
-         case["customer_id"], key))
+         case["customer_id"], route, key))
     try:
         with conn.transaction():  # a savepoint: a part already paid is a refusal, not a server error
             for part, part_amount, basis in parts:
@@ -186,11 +211,16 @@ def _link(conn: psycopg.Connection, refund_id: str, record_id: str) -> None:
 # the actions
 
 
+def approved(body: Any) -> dict:
+    """an approval is part of what a key stands for (keys kept before approvals existed hash the same)."""
+    return {"approval_id": body.approval_id} if body.approval_id else {}
+
+
 def refund(conn: psycopg.Connection, who: Caller, body: Any, key: str, destination: str, now: datetime,
            traceparent: str | None) -> tuple[dict, bool]:
     action = "wallet_credit" if destination == "wallet" else "refund_to_source"
     money = {"case_id": body.case_id, "destination": destination,
-             "parts": sorted([p.part, p.amount_paise] for p in body.parts)}
+             "parts": sorted([p.part, p.amount_paise] for p in body.parts), **approved(body)}
 
     def work() -> dict:
         case = hold_case(conn, body.case_id, who)
@@ -199,16 +229,25 @@ def refund(conn: psycopg.Connection, who: Caller, body: Any, key: str, destinati
             raise Refused(409, "the case has no order")
         hold_order(conn, case["order_id"])
         hold_budgets(conn)
-        allowed = eligible(conn, case, body.eligibility, now)
-        check_parts(body.parts, allowed, "refund", action)
-        made = _pay(conn, case, [(p.part, p.amount_paise, allowed[p.part]["basis"]) for p in body.parts],
-                    destination, f"{case['issue_type']}:{action}", key, now)
+        approval = None
+        if body.approval_id:  # a person decided: their approval, not the rules' "alone", lets it through
+            approval = take_approval(conn, case, body.approval_id, action,
+                                     {p.part: p.amount_paise for p in body.parts}, now)
+            parts = [(p.part, p.amount_paise, "approved_by_person") for p in body.parts]
+        else:
+            allowed = eligible(conn, case, body.eligibility, now)
+            check_parts(body.parts, allowed, "refund", action)
+            parts = [(p.part, p.amount_paise, allowed[p.part]["basis"]) for p in body.parts]
+        made = _pay(conn, case, parts, destination, f"{case['issue_type']}:{action}", key, now,
+                    "person" if approval else "auto")
         outbox(conn, "refunds_wallet", "wallet.credited" if destination == "wallet" else "refund.initiated",
                case["order_id"], {**made, "case_id": case["case_id"]}, now, traceparent)
         action_row = {"type": action, "refund_id": made["refund_id"], "amount_paise": made["amount_paise"],
                       "idempotency_key": key, "status": made["status"]}
-        record_id = keep_record(conn, case["case_id"], {**body.decision, "actions": [action_row],
-                                                        "rules_version": eligibility.RULES_VERSION}, now)
+        record = {**body.decision, "actions": [action_row], "rules_version": eligibility.RULES_VERSION}
+        if approval:
+            record["approval"] = approval
+        record_id = keep_record(conn, case["case_id"], record, now)
         _link(conn, made["refund_id"], record_id)
         return {**made, "case_id": case["case_id"], "decision_record_id": record_id, "idempotency_key": key,
                 "rules_version": eligibility.RULES_VERSION, "created_at": now.isoformat()}
@@ -218,7 +257,7 @@ def refund(conn: psycopg.Connection, who: Caller, body: Any, key: str, destinati
 
 def cancel(conn: psycopg.Connection, who: Caller, body: Any, key: str, now: datetime,
            traceparent: str | None) -> tuple[dict, bool]:
-    money = {"case_id": body.case_id}
+    money = {"case_id": body.case_id, **approved(body)}
 
     def work() -> dict:
         case = hold_case(conn, body.case_id, who)
@@ -227,10 +266,18 @@ def cancel(conn: psycopg.Connection, who: Caller, body: Any, key: str, now: date
             raise Refused(409, "only a cancellation case on an order can cancel it")
         order = hold_order(conn, case["order_id"])
         hold_budgets(conn)
-        allowed = eligible(conn, case, body.eligibility, now).get("order")
-        if allowed is None or allowed["outcome"] != "remedy" or allowed["requires"] != "auto":
-            raise Refused(409, f"order {order['order_id']} can no longer be cancelled by support: "
-                               f"{allowed['why'] if allowed else 'no rule'}")
+        approval = None
+        if body.approval_id:  # a person approved cancelling after packing started; not once it left the store
+            if order["status"] not in CANCELLABLE_WITH_APPROVAL:
+                raise Refused(409, f"order {order['order_id']} can no longer be cancelled "
+                                   f"({order['status'].lower()})")
+            approval = take_approval(conn, case, body.approval_id, "cancel", {}, now)
+            allowed = {"max_amount_paise": max(0, eligibility.paid_for_order(conn, order["order_id"]))}
+        else:
+            allowed = eligible(conn, case, body.eligibility, now).get("order")
+            if allowed is None or allowed["outcome"] != "remedy" or allowed["requires"] != "auto":
+                raise Refused(409, f"order {order['order_id']} can no longer be cancelled by support: "
+                                   f"{allowed['why'] if allowed else 'no rule'}")
         conn.execute("update orders.orders set status = 'CANCELLED', cancelled_at = %s, version = version + 1 "
                      "where order_id = %s", (now, order["order_id"]))
         conn.execute("insert into orders.order_status_history (order_id, seq, status, at) select %s, "
@@ -241,7 +288,7 @@ def cancel(conn: psycopg.Connection, who: Caller, body: Any, key: str, now: date
         made = None
         if allowed["max_amount_paise"] > 0:
             made = _pay(conn, case, [("order", allowed["max_amount_paise"], "order_cancelled")], "source",
-                        "order_cancelled", key, now)
+                        "order_cancelled", key, now, "person" if approval else "auto")
             outbox(conn, "refunds_wallet", "refund.initiated", order["order_id"], {**made, "case_id": case["case_id"]},
                    now, traceparent)
         actions = [{"type": "cancel_order", "order_id": order["order_id"], "idempotency_key": key,
@@ -249,8 +296,10 @@ def cancel(conn: psycopg.Connection, who: Caller, body: Any, key: str, now: date
         if made:
             actions.append({"type": "refund_to_source", "refund_id": made["refund_id"],
                             "amount_paise": made["amount_paise"], "idempotency_key": key, "status": made["status"]})
-        record_id = keep_record(conn, case["case_id"], {**body.decision, "actions": actions,
-                                                        "rules_version": eligibility.RULES_VERSION}, now)
+        record = {**body.decision, "actions": actions, "rules_version": eligibility.RULES_VERSION}
+        if approval:
+            record["approval"] = approval
+        record_id = keep_record(conn, case["case_id"], record, now)
         if made:
             _link(conn, made["refund_id"], record_id)
         return {"case_id": case["case_id"], "order_id": order["order_id"], "status": "CANCELLED", "refund": made,

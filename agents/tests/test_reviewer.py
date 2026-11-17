@@ -1,0 +1,130 @@
+"""the independent reviewer (blueprint c20) without the database: what it is shown and the fences around its answer.
+the model is scripted, so these tests check what hivemind does with an answer, not how well a model reviews."""
+
+import json
+
+import pytest
+
+from hivemind_agents import settings, tracing
+from hivemind_agents.capabilities import reviewer
+from hivemind_agents.contracts import Decision, FactSheet, Finding, PolicySection, Proposal, ProposedPart
+from hivemind_agents.llm import ModelRouter
+from scripted import ScriptedModel
+
+CASE = "CASE-00000000TEST"
+POLICY = [PolicySection(policy_id="refund_policy", version="abcd1234", title="Refunds", text="A refund goes back.",
+                        evidence_ref="ev_policy")]
+
+
+def router(model) -> ModelRouter:
+    return ModelRouter(settings.load_models(), tracing.Tracer(tracing.make_provider(None)),
+                       {"google": lambda: model, "groq": lambda: model}, busy_waits=(), sleep=lambda s: None)
+
+
+def board() -> list[Finding]:
+    return BOARD
+
+
+BOARD = [Finding(case_id=CASE, task_id="m1", capability="inventory_store", type="store.item_not_scanned",
+                 claim="Butter was not scanned at packing.", evidence_refs=["ev_scan"], confidence="high",
+                 facts={"sku": "SKU-0001"}),
+         Finding(case_id=CASE, task_id="m2", capability="risk", type="risk.assessment",
+                 claim="Risk band elevated (score 0.35) from 1 signal(s); handling proceed_with_cap.",
+                 evidence_refs=["ev_risk"], confidence="medium", facts={"band": "elevated"})]
+
+
+def decision(points=("Butter: the records show it was not delivered.", "Paid back in full.")) -> Decision:
+    proposal = Proposal(kind="refund", destination="refund_to_source", total_paise=6200,
+                        parts=[ProposedPart(part="line:1", name="Butter", amount_paise=6200, basis="proven")],
+                        rationale_summary="the customer did not say where; the original payment method",
+                        explanation_points=list(points), source="default")
+    eligibility = {"rules_version": "rules@test", "risk_band": "elevated",
+                   "profile": {"earlier_claims": 1, "claim_ratio": 0.1},
+                   "parts": [{"part": "line:1", "name": "Butter", "outcome": "remedy", "max_amount_paise": 6200,
+                              "basis": "proven", "allowed": ["refund_to_source", "wallet_credit"],
+                              "rule": "item.corroborated", "why": "records_show_it_missing"}]}
+    return Decision(route="review", why=["review: risk band elevated"], eligibility=eligibility, proposal=proposal)
+
+
+def sheet() -> FactSheet:
+    b = board()
+    return FactSheet(case_id=CASE, round=1, verdict="sufficient", source="reconciler",
+                     facts=[{"statement": "Butter was not packed.", "finding_ids": [b[0].finding_id]}],
+                     claims=[{"about": "Butter", "sku": "SKU-0001", "status": "corroborated",
+                              "finding_ids": [b[0].finding_id]}])
+
+
+def review(*answers, points=None):
+    model = ScriptedModel()
+    model.reviews.extend(answers)
+    d = decision() if points is None else decision(points)
+    result, proposal = reviewer.review("item_missing_or_wrong", sheet(), board(), d, POLICY, router(model),
+                                       d.why)
+    return result, proposal, [c for c in model.calls if c["kind"] == "review"]
+
+
+def reason(kind, about, why="x"):
+    return {"kind": kind, "about": about, "why": why}
+
+
+def test_an_approve_lets_support_act_alone_as_proposed():
+    result, proposal, calls = review({"verdict": "approve", "reasons": []})
+    assert (result.outcome, len(calls), result.gate) == ("approved", 1, ["review: risk band elevated"])
+    assert proposal == decision().proposal
+
+
+@pytest.mark.parametrize("answer", [
+    {"verdict": "escalate", "reasons": [reason("missing_evidence", "R1")]},
+    {"verdict": "revise", "reasons": [reason("amount_exceeds_fact", "R1")]},                  # pay less: a person
+    {"verdict": "revise", "reasons": [reason("false_explanation", "P1"), reason("policy_mismatch", "R1")]},
+    {"verdict": "revise", "reasons": [reason("false_explanation", "P9")]},                    # no such point
+    {"verdict": "revise", "reasons": []},                                                     # nothing to change
+])
+def test_anything_but_striking_an_untrue_point_sends_the_case_to_a_person(answer):
+    result, proposal, calls = review(answer)
+    assert (result.outcome, len(calls)) == ("to_a_person", 1)
+    assert proposal == decision().proposal  # the reviewer never changes an amount itself
+
+
+def test_a_revise_strikes_the_untrue_point_and_the_reviewer_looks_once_more():
+    result, proposal, calls = review({"verdict": "revise", "reasons": [reason("false_explanation", "p2")]},
+                                     {"verdict": "approve", "reasons": []})
+    assert (result.outcome, len(calls)) == ("revised_then_approved", 2)
+    assert proposal.explanation_points == ["Butter: the records show it was not delivered."]
+    assert result.struck_points == ["Paid back in full."]
+    assert "P2" not in calls[1]["prompt"] and proposal.total_paise == 6200
+
+
+def test_a_second_revise_goes_to_a_person():
+    strike = {"verdict": "revise", "reasons": [reason("false_explanation", "P1")]}
+    result, _, calls = review(strike, strike)
+    assert (result.outcome, len(calls), result.why) == ("to_a_person", 2, "the reviewer asked for a second revise")
+
+
+def test_no_answer_goes_to_a_person():
+    result, _, _ = review(RuntimeError("400 bad request"))
+    assert (result.outcome, result.rounds[0].verdict) == ("to_a_person", "no_answer")
+
+
+def test_the_reviewer_sees_the_facts_rules_proposal_and_policy_but_never_the_chat():
+    _, _, calls = review({"verdict": "approve", "reasons": []})
+    prompt = calls[0]["prompt"]
+    for seen in ("F1 [inventory_store] Butter was not scanned at packing.", "Butter: corroborated (from F1)",
+                 "line:1 (Butter): remedy, up to 6200 paise, basis proven", "R1: line:1 (Butter), 6200 paise",
+                 "P1: Butter: the records show it was not delivered.", "[refund_policy@abcd1234] Refunds",
+                 "risk band: elevated; earlier claims in 180 days: 1"):
+        assert seen in prompt, seen
+    assert calls[0]["system"] == reviewer.SYSTEM
+
+
+def test_the_review_goes_to_its_own_job_and_model():
+    job = settings.load_models().job(reviewer.JOB)
+    assert (job.provider, job.model, job.fallback_provider, job.fallback) == (
+        "groq", "openai/gpt-oss-120b", "google", "gemma-4-31b-it")
+
+
+def test_the_answer_shape_fits_groqs_strict_mode():
+    from hivemind_agents.llm import strict_schema
+    shape = strict_schema(reviewer.ReviewAnswer)
+    assert shape["required"] == ["verdict", "reasons"] and shape["additionalProperties"] is False
+    json.dumps(shape)

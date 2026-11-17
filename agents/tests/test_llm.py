@@ -236,6 +236,9 @@ def test_only_the_jobs_on_groq_have_a_fallback():
                                                                   "reconciler_complex": "gemini-3.5-flash-lite",
                                                                   "resolution_planner": None,
                                                                   "resolution_planner_complex": "gemini-3.5-flash-lite",
+                                                                  "independent_reviewer": "gemma-4-31b-it",
+                                                                  "media_analyst": None, "ticket_summary": None,
+                                                                  "risk_explanation": None,
                                                                   "simulated_customer": None, "baseline_agent": None}
 
 
@@ -257,6 +260,8 @@ def test_each_job_has_its_own_time_limit():
                                                                    "reconciler": 20, "reconciler_complex": 20,
                                                                    "resolution_planner": 20,
                                                                    "resolution_planner_complex": 20,
+                                                                   "independent_reviewer": 20, "media_analyst": 7,
+                                                                   "ticket_summary": 20, "risk_explanation": 20,
                                                                    "simulated_customer": 20, "baseline_agent": 20}
 
 
@@ -318,12 +323,15 @@ def timed_router(provider, seconds_per_request=10.0):
 
 def test_only_the_case_lead_has_45_seconds_for_all_its_tries():
     jobs = settings.load_models().jobs
-    # the quarantined reader has 6 s in all, inside its check's 8 s; the reconciler 20 s, then the code's sheet
+    # the quarantined reader has 6 s in all and the media analyst 7 s, inside their check's 8 s; the reconciler
+    # 20 s, then the code's sheet; the ticket's summary and risk explanation 15 s, then code's
     assert {name: job.total_s for name, job in jobs.items()} == {"intake": None, "communicator": None,
                                                                  "quarantined_reader": 6, "case_lead": 45,
                                                                  "reconciler": 20, "reconciler_complex": 20,
                                                                  "resolution_planner": 20,
                                                                  "resolution_planner_complex": 20,
+                                                                 "independent_reviewer": 20, "media_analyst": 7,
+                                                                 "ticket_summary": 15, "risk_explanation": 15,
                                                                  "simulated_customer": None, "baseline_agent": None}
 
 

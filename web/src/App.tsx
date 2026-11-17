@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Session } from "./api";
 import { Chat } from "./Chat";
+import { Console } from "./Console";
 import { Panel } from "./Panel";
 import { SignIn } from "./SignIn";
 
@@ -18,8 +19,11 @@ function savedSession(): Session | null {
 }
 
 export function App() {
-  // /panel is the scenario panel; every other path is the customer chat
-  return window.location.pathname.startsWith("/panel") ? <Panel /> : <CustomerChat />;
+  // /panel is the scenario panel, /console the executive's console; every other path is the customer chat
+  const path = window.location.pathname;
+  if (path.startsWith("/panel")) return <Panel />;
+  if (path.startsWith("/console")) return <Console />;
+  return <CustomerChat />;
 }
 
 function CustomerChat() {

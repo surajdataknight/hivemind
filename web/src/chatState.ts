@@ -9,6 +9,7 @@ export type Message = {
   chips: Chip[];
   writing: boolean; // an assistant reply that is still arriving
   status: string; // while it is still arriving: what is being looked at, in the service's fixed words
+  photos: number; // how many photos the customer sent with it
 };
 
 export type ChatState = {
@@ -19,7 +20,8 @@ export type ChatState = {
 
 export type Action =
   | { type: "loaded"; messages: ServerMessage[] }
-  | { type: "sent"; text: string; clientMsgId: string }
+  | { type: "later"; messages: ServerMessage[] }
+  | { type: "sent"; text: string; clientMsgId: string; photos?: number }
   | { type: "event"; event: ChatEvent }
   | { type: "failed"; detail: string };
 
@@ -32,6 +34,7 @@ const fromServer = (m: ServerMessage): Message => ({
   chips: m.chips,
   writing: false,
   status: "",
+  photos: m.photo_ids?.length ?? 0,
 });
 
 function updateDraft(state: ChatState, change: (draft: Message) => Message): ChatState {
@@ -42,18 +45,37 @@ function updateDraft(state: ChatState, change: (draft: Message) => Message): Cha
 
 const withoutDraft = (messages: Message[]) => messages.filter((m) => !m.writing);
 
+// a stored message's place in the chat; 0 for one shown before it was stored
+const seqOf = (m: Message) => (m.key.startsWith("s") ? Number(m.key.slice(1)) : 0);
+
 export function chatReducer(state: ChatState, action: Action): ChatState {
   switch (action.type) {
     case "loaded":
       return { messages: action.messages.map(fromServer), busy: false, error: null };
+    case "later": {
+      // the chat as stored, looked at again while idle: hivemind may have written since (a person's decision, a
+      // refund settled). a look that started before the last reply arrived is older than what is shown: kept out
+      if (state.busy) return state;
+      const shown = Math.max(0, ...state.messages.map(seqOf));
+      const newest = Math.max(0, ...action.messages.map((m) => m.seq));
+      return newest > shown ? { ...state, messages: action.messages.map(fromServer) } : state;
+    }
     case "sent":
       return {
         busy: true,
         error: null,
         messages: [
           ...state.messages,
-          { key: `c${action.clientMsgId}`, role: "customer", text: action.text, chips: [], writing: false, status: "" },
-          { key: `a${action.clientMsgId}`, role: "assistant", text: "", chips: [], writing: true, status: "" },
+          {
+            key: `c${action.clientMsgId}`,
+            role: "customer",
+            text: action.text,
+            chips: [],
+            writing: false,
+            status: "",
+            photos: action.photos ?? 0,
+          },
+          { key: `a${action.clientMsgId}`, role: "assistant", text: "", chips: [], writing: true, status: "", photos: 0 },
         ],
       };
     case "event": {

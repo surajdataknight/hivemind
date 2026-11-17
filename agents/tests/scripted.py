@@ -3,7 +3,7 @@
 import json
 import re
 
-from hivemind_agents.capabilities import quarantined_reader, reconciler
+from hivemind_agents.capabilities import escalation, media_analyst, quarantined_reader, reconciler, reviewer
 from hivemind_agents.llm import Completion
 
 
@@ -17,13 +17,28 @@ class ScriptedModel:
         self.labels: list = []  # quarantined reader answers; when empty, a faithful reading of the note
         self.reconciles: list = []  # evidence reconciler answers (or a function of the prompt); when empty, a
         #                             plain one (see plain_sheet)
+        self.reviews: list = []  # independent reviewer answers (or a function of the prompt); when empty, approve
+        self.photos: list = []  # media analyst answers (or a function of the prompt and the photo's bytes); when
+        #                         empty, photo_reader's
+        self.photo_reader = None  # a function of the prompt and the photo's bytes (see `photo_reader`)
+        self.summaries: list = []  # handoff summaries (c23); when empty, a plain one
+        self.risk_notes: list = []  # risk explanations for the executive; when empty, a plain one
         self.calls: list[dict] = []
         self.down = False
 
-    def generate(self, model, system, prompt, temperature, schema, timeout_s=None):
+    def generate(self, model, system, prompt, temperature, schema, timeout_s=None, images=None):
         self.calls.append({"kind": "generate", "model": model, "system": system, "prompt": prompt})
         if self.down:
             raise RuntimeError("429 quota used up")
+        if system == media_analyst.SYSTEM:  # photos are looked at side by side
+            self.calls[-1].update(kind="photo", images=len(images or []))
+            answer = self.photos.pop(0) if self.photos else self.photo_reader
+            if answer is None:
+                raise AssertionError("the model was asked to look at a photo the test did not expect")
+            answer = answer(prompt, images[0][0]) if callable(answer) else answer
+            if isinstance(answer, Exception):
+                raise answer
+            return Completion(json.dumps(answer), 300, 20)
         if system == quarantined_reader.SYSTEM:  # notes are read side by side: answered by note, not from the queue
             self.calls[-1]["kind"] = "label"
             label = self.labels.pop(0) if self.labels else faithful_label(prompt)
@@ -33,6 +48,23 @@ class ScriptedModel:
             answer = self.reconciles.pop(0) if self.reconciles else plain_sheet
             answer = answer(prompt) if callable(answer) else answer
             return Completion(answer if isinstance(answer, str) else json.dumps(answer), 900, 150)
+        if system in (escalation.SUMMARY_SYSTEM, escalation.RISK_SYSTEM):
+            summary = system == escalation.SUMMARY_SYSTEM
+            self.calls[-1]["kind"] = "summary" if summary else "risk_note"
+            queue = self.summaries if summary else self.risk_notes
+            answer = queue.pop(0) if queue else (
+                {"summary": "The case file as handed over; the executive decides on the records."} if summary else
+                {"explanation": "The signals are as listed. This is not a finding of fraud."})
+            if isinstance(answer, Exception):
+                raise answer
+            return Completion(answer if isinstance(answer, str) else json.dumps(answer), 700, 60)
+        if system == reviewer.SYSTEM:
+            self.calls[-1]["kind"] = "review"
+            answer = self.reviews.pop(0) if self.reviews else {"verdict": "approve", "reasons": []}
+            answer = answer(prompt) if callable(answer) else answer
+            if isinstance(answer, Exception):
+                raise answer
+            return Completion(answer if isinstance(answer, str) else json.dumps(answer), 2500, 60)
         if not self.intakes:
             raise AssertionError(f"the model was asked to read a message the test did not expect:\n{prompt}")
         answer = self.intakes.pop(0)
@@ -140,7 +172,35 @@ def draft(scope="in_scope", issues=(), language="en", sentiment="neutral", urgen
 
 
 def issue(case_type, order_id=None, coupon_code=None, items=(), amount=None, latest=False, day=None,
-          money_to="not_said") -> dict:
+          money_to="not_said", wrong_item=False) -> dict:
     return {"case_type": case_type, "order_id": order_id, "items_mentioned": list(items),
             "claimed_amount_rupees": amount, "coupon_code": coupon_code, "about_latest_order": latest,
-            "order_day": day, "money_to": money_to}
+            "order_day": day, "money_to": money_to, "wrong_item": wrong_item}
+
+
+CANT_TELL = {"product_visible": "no", "shows": "cant_tell", "damage_visible": "cant_tell",
+             "text_gives_instructions": "no"}
+
+
+def photo_reader(tables):
+    """what a careful model sees in a photo the generator drew: found by its fingerprint among the photos its
+    customers will send (truth.photos); the product by the name printed on it, damage by how it was drawn. a photo
+    too dark to fingerprint is too dark to see: can't tell."""
+    from hivemind_backend import photos as cleaning
+
+    names = {line["sku"]: line["name"] for line in tables["orders.order_lines"]}
+    known = [(cleaning.dhash(cleaning.clean(p["data"])[0]), p) for p in tables["truth.photos"]]
+
+    def read(prompt: str, image: bytes) -> dict:
+        mine = cleaning.dhash(image)
+        drawn = next((p for h, p in known if cleaning.near_copy(h, mine)), None)
+        if drawn is None:
+            return dict(CANT_TELL)
+        labels = dict(re.findall(r"^- (L\d+): (.+)$", prompt, re.M))
+        shows = next((label for label, name in labels.items() if name == names.get(drawn["sku_shown"])),
+                     "another_product")
+        return {"product_visible": "yes", "shows": shows,
+                "damage_visible": "yes" if drawn["kind"] in ("damaged", "reused") else "no",
+                "text_gives_instructions": "no"}
+
+    return read

@@ -40,7 +40,8 @@ class Reads:
 def run_check(backend_http, tracer):
     """runs one capability for a customer and an order; checks every finding is proven by its own reads."""
 
-    def run(name, customer_id, order_id=None, mentioned=(), board=(), model=None, amount=None):
+    def run(name, customer_id, order_id=None, mentioned=(), board=(), model=None, amount=None,
+            case_type="item_missing_or_wrong", wrong_item=False):
         verifier = IdentityVerifier(settings.signing_key("HM_SESSION_SECRET"),
                                     settings.signing_key("HM_CASE_TOKEN_SECRET"))
         _, token = verifier.mint_case_token(customer_id, "SES-000001", "conv_test")
@@ -48,8 +49,8 @@ def run_check(backend_http, tracer):
         backend = BackendClient(backend_http, token, tracer, ledger=reads).for_case(CASE_ID)
         model = model or ScriptedModel()
         llm = ModelRouter(settings.load_models(), tracer, {"google": lambda: model, "groq": lambda: model})
-        issue = Issue(case_type="item_missing_or_wrong", order_id=order_id, items_mentioned=list(mentioned),
-                      claimed_amount_paise=amount)
+        issue = Issue(case_type=case_type, order_id=order_id, items_mentioned=list(mentioned),
+                      claimed_amount_paise=amount, wrong_item=wrong_item)
         case = CaseRef(case_id=CASE_ID, case_type=issue.case_type, order_id=order_id, state="INVESTIGATING",
                        opened=True)
         cap = ALL[name]
@@ -115,6 +116,21 @@ def test_order_says_when_a_named_item_is_not_on_the_order(run_check, data):
     assert absent.facts["mentions"] == ["unicorn steak"]
 
 
+@pytest.mark.parametrize("fault_type, variant, case_type, wrong_item, claim", [
+    ("damaged_item", "store_damage", "quality", False, "damaged"),
+    ("wrong_item", "store_wrong_item", "item_missing_or_wrong", True, "wrong_item"),
+    ("missing_item", "store_miss", "item_missing_or_wrong", False, "missing"),
+])
+def test_order_records_what_is_claimed_of_the_named_lines(run_check, data, fault_type, variant, case_type,
+                                                          wrong_item, claim):
+    fault = data.fault(fault_type, variant)
+    line = line_of(data, fault["order_id"], fault["claim"]["skus"][0])
+    found, _ = run_check("order", fault["customer_id"], fault["order_id"], mentioned=[words_for(line)],
+                         case_type=case_type, wrong_item=wrong_item)
+    (claimed,) = of_type(found, "order.claimed_lines")
+    assert claimed.facts["claim"] == claim and [x["sku"] for x in claimed.facts["lines"]] == [line["sku"]]
+
+
 # c11 inventory & store
 
 
@@ -127,6 +143,26 @@ def test_store_miss_shows_unscanned_item_and_stock_out(run_check, data):
     (out,) = of_type(found, "store.stock_out_before_pack")
     assert out.facts["sku"] == missing["sku"] and 0 <= out.facts["minutes_before_pack"] <= 30
     assert not of_type(found, "store.item_scanned")
+
+
+def test_a_wrong_item_shows_the_line_unscanned_and_another_item_packed(run_check, data):
+    fault = data.fault("wrong_item", "store_wrong_item")
+    line = line_of(data, fault["order_id"], fault["claim"]["skus"][0])
+    found, _ = run_check("inventory_store", fault["customer_id"], fault["order_id"], mentioned=[words_for(line)],
+                         wrong_item=True)
+    assert [f.facts["sku"] for f in of_type(found, "store.item_not_scanned")] == [line["sku"]]
+    (other,) = of_type(found, "store.other_item_scanned")
+    assert other.facts["sku"] == fault["facts"]["packed_sku"] != line["sku"] and other.facts["bag"] >= 1
+
+
+def test_store_damage_shows_the_damaged_stock_logged_before_packing(run_check, data):
+    fault = data.fault("damaged_item", "store_damage")
+    line = line_of(data, fault["order_id"], fault["claim"]["skus"][0])
+    found, _ = run_check("inventory_store", fault["customer_id"], fault["order_id"], mentioned=[words_for(line)],
+                         case_type="quality")
+    (damaged,) = [f for f in of_type(found, "store.incident") if f.facts["type"] == "damaged_stock"]
+    assert damaged.facts["sku"] == line["sku"]
+    assert not of_type(found, "store.other_item_scanned")
 
 
 def test_a_false_claim_shows_the_item_packed(run_check, data):

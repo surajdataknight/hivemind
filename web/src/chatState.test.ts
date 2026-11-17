@@ -93,6 +93,40 @@ describe("chatReducer", () => {
     expect(state.error).toBeNull();
   });
 
+  it("marks the photos a customer sent, at once and once stored", () => {
+    const loaded = chatReducer(emptyChat, { type: "loaded", messages: [welcome] });
+    const sent = chatReducer(loaded, { type: "sent", text: "Here is the photo.", clientMsgId: "m1", photos: 2 });
+    expect(sent.messages.map((m) => m.photos)).toEqual([0, 2, 0]);
+    const reloaded = chatReducer(emptyChat, {
+      type: "loaded",
+      messages: [welcome, { ...stored(2, "customer", "Here is the photo."), photo_ids: ["ATT-0123456789AB"] }],
+    });
+    expect(reloaded.messages.map((m) => m.photos)).toEqual([0, 1]);
+  });
+
+  it("shows a message hivemind wrote later, once, and never while a reply is being written", () => {
+    const loaded = chatReducer(emptyChat, { type: "loaded", messages: [welcome] });
+    const later = [welcome, stored(2, "assistant", "A person approved your refund.")];
+    const shown = chatReducer(loaded, { type: "later", messages: later });
+    expect(shown.messages.map((m) => m.text)).toEqual([welcome.text, "A person approved your refund."]);
+    expect(chatReducer(shown, { type: "later", messages: later })).toBe(shown);
+    const sending = afterSend();
+    expect(chatReducer(sending, { type: "later", messages: later })).toBe(sending);
+  });
+
+  it("keeps a reply that arrived after an older look started", () => {
+    const done = chatReducer(afterSend(), {
+      type: "event",
+      event: { type: "done", message: stored(3, "assistant", "It's on the way.") },
+    });
+    const stale = [welcome];
+    expect(chatReducer(done, { type: "later", messages: stale })).toBe(done);
+    const fresh = [welcome, stored(2, "customer", "where is my order"), stored(3, "assistant", "It's on the way."),
+      stored(4, "assistant", "Your refund has reached you.")];
+    expect(chatReducer(done, { type: "later", messages: fresh }).messages.map((m) => m.text)).toEqual([
+      welcome.text, "where is my order", "It's on the way.", "Your refund has reached you."]);
+  });
+
   it("ignores a stray piece when no reply is being written", () => {
     const loaded = chatReducer(emptyChat, { type: "loaded", messages: [welcome] });
     const state = chatReducer(loaded, { type: "event", event: { type: "token", text: "stray" } });

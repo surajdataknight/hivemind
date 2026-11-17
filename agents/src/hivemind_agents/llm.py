@@ -1,7 +1,8 @@
 """the model router: every llm call goes through here, by job name. which model a job uses is in models.toml.
 
 a provider client only has to turn (model, system text, prompt) into text; the router adds the job lookup, the
-typed-output check with one repair try, and the trace span.
+typed-output check with one repair try, and the trace span. a job that looks at photos (the media analyst) sends
+them with the prompt; only google's client takes them, and the trace keeps how many, never the photos.
 """
 
 import threading
@@ -76,9 +77,13 @@ class Completion:
     output_tokens: int | None = None
 
 
+Image = tuple[bytes, str]  # a photo's bytes and its media type (image/jpeg)
+
+
 class ProviderClient(Protocol):
     def generate(self, model: str, system: str, prompt: str, temperature: float,
-                 schema: type[BaseModel] | None, timeout_s: float) -> Completion: ...
+                 schema: type[BaseModel] | None, timeout_s: float, images: list[Image] | None = None) -> Completion:
+        ...
 
     def stream(self, model: str, system: str, prompt: str, temperature: float,
                on_done: Callable[[Completion], None], timeout_s: float) -> Iterator[str]: ...
@@ -116,12 +121,15 @@ class GoogleClient:
             return ProviderBusy(short_error(exc))
         return exc
 
-    def generate(self, model, system, prompt, temperature, schema, timeout_s):
+    def generate(self, model, system, prompt, temperature, schema, timeout_s, images=None):
         from concurrent.futures import TimeoutError as Late
+
+        contents = [prompt] + [self._types.Part.from_bytes(data=data, mime_type=kind) for data, kind in images or []]
 
         def call():
             return self._client.models.generate_content(
-                model=model, contents=prompt, config=self._config(system, temperature, schema, timeout_s))
+                model=model, contents=contents if images else prompt,
+                config=self._config(system, temperature, schema, timeout_s))
 
         try:
             if timeout_s >= GOOGLE_MIN_DEADLINE_S:
@@ -195,7 +203,9 @@ class GroqClient:
                 "name": schema.__name__, "strict": True, "schema": strict_schema(schema)}}
         return body
 
-    def generate(self, model, system, prompt, temperature, schema, timeout_s):
+    def generate(self, model, system, prompt, temperature, schema, timeout_s, images=None):
+        if images:
+            raise RuntimeError("groq: no job here sends photos to groq")
         try:
             response = self._http.post(self.URL, json=self.body(model, system, prompt, temperature, schema),
                                        headers=self._auth, timeout=timeout_s)
@@ -330,8 +340,10 @@ class ModelRouter:
         self.retries += 1
         self._sleep(wait)
 
-    def structured(self, job_name: str, system: str, prompt: str, schema: type[T]) -> T:
-        """the model's answer as a checked object. invalid output gets one repair try, then LLMUnavailable."""
+    def structured(self, job_name: str, system: str, prompt: str, schema: type[T],
+                   images: list[Image] | None = None) -> T:
+        """the model's answer as a checked object. invalid output gets one repair try, then LLMUnavailable. photos
+        go with the prompt when given (each try sends them again)."""
         job = self.models.job(job_name)
         client = self._client(job.provider)
         deadline = self._deadline(job)  # the repair try shares it too
@@ -340,12 +352,15 @@ class ModelRouter:
         for attempt in (1, 2):
             with self._tracer.chat(job_name, job.provider, job.model, job.temperature, ask) as span:
                 self._counted_call()
+                if images:
+                    span.set_attribute("hivemind.images", len(images))
                 tries = 0
                 while True:
                     tries += 1
                     seconds = self._try_seconds(job, span, deadline)
                     try:
-                        done = client.generate(model, system, ask, job.temperature, schema, seconds)
+                        done = client.generate(model, system, ask, job.temperature, schema, seconds,
+                                               **({"images": images} if images else {}))
                         break
                     except ProviderBusy as exc:
                         fallback = self._fall_back(job, model, span, exc)

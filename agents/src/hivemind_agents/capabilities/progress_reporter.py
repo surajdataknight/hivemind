@@ -10,10 +10,12 @@ LABELS = {
     "order": "Checking your order details",
     "delivery": "Reviewing delivery information",
     "inventory_store": "Checking how your order was packed",
+    "media": "Looking at your photo",
     "payment": "Checking your payment",
     "customer_history": "Reviewing your request",
     "risk": "Reviewing your request",
     "decision": "Working out the next step",
+    "review": "Double-checking the next step",
     "action": "Putting this right",
 }
 OTHER = "Looking into this"

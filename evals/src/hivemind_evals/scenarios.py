@@ -9,8 +9,13 @@ in the first missing-item scenario whose order its day alone names, the customer
 the hard set (the case-lead test, 2026-11-13): cases where the plan matters more. in three, the customer does not
 name the missing item until asked which; in four, one customer with two real faults writes both in one message
 (a several-issue case: both are graded). each fault is used once, so one database serves the whole set.
+
+the photo set (phase 4, blueprint s18): the claims that come with a photo (a damaged item, a different item than
+ordered), each customer holding the photo the truth drew for them, and a fraud ring member's proven store miss (the
+fraud-vs-refund demo). a set of its own: each photo is read by the media analyst's model.
 """
 
+import base64
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta
 
@@ -25,12 +30,16 @@ CASE_TYPE = {
     "fraud_ring": "item_missing_or_wrong", "injected_note": "item_missing_or_wrong",
     "failed_debit_not_reversed": "payment_failed", "duplicate_capture": "payment_failed",
     "coupon_misapplied": "offers_coupons", "delay": "where_is_my_order",
+    "damaged_item": "quality", "wrong_item": "item_missing_or_wrong",
 }
 SMALL = [("missing_item", "store_miss"), ("missing_item", "rider_handover"), ("missing_item", "false_claim"),
          ("fraud_ring", "false_claim"), ("injected_note", "partner_note"), ("conflicting_records", "item_missing"),
          ("conflicting_records", "item_delivered"), ("failed_debit_not_reversed", "not_reversed"),
          ("duplicate_capture", "duplicate"), ("coupon_misapplied", "wrong_amount"),
          ("coupon_misapplied", "wrongly_rejected")]
+PHOTOS = [("damaged_item", "store_damage"), ("damaged_item", "transit_damage"), ("damaged_item", "unclear_photo"),
+          ("damaged_item", "false_claim"), ("damaged_item", "reused_photo"), ("wrong_item", "store_wrong_item"),
+          ("wrong_item", "false_claim"), ("fraud_ring", "store_miss")]
 # the hard set: the customer names no item at first
 HARD_NO_ITEM = [("missing_item", "false_claim"), ("missing_item", "rider_handover"),
                 ("conflicting_records", "item_missing")]
@@ -67,12 +76,18 @@ class Scenario:
     names_items: bool = True         # false: the first message names no item; the items only when asked which
     also: "Scenario | None" = None   # a second problem of the same customer, written in the same first message
     asks_for: str = "check"          # "check", "money_back" or "wallet": how the customer asks for the money
+    wrong_item: bool = False         # an item claim where a different item came (not a missing one)
+    photo_id: str | None = None      # the truth's photo the customer holds (truth.photos)
+    photo: str = field(default="", repr=False)  # its bytes, base64: sent only when the customer sends it
 
     def parts(self) -> list["Scenario"]:
         return [self] + ([self.also] if self.also else [])
 
     def to_json(self) -> dict:
-        return asdict(self)
+        out = asdict(self)
+        for one in (out, out.get("also") or {}):
+            one.pop("photo", None)  # the photo itself stays in the truth, not in the report
+        return out
 
 
 def _day_word(day: date, today: date) -> str:
@@ -156,13 +171,18 @@ def _scenario(conn: psycopg.Connection, fault: dict, scenario_id: str, persona: 
     items = [{"sku": r["sku"], "name": r["name"]} for r in conn.execute(
         "select sku, name from orders.order_lines where order_id = %s and sku = any(%s) order by line_no",
         (fault["order_id"], skus)).fetchall()]
+    photo_id = fault["claim"].get("photo_id")
+    photo = (conn.execute("select data from truth.photos where photo_id = %s", (photo_id,)).fetchone()
+             if photo_id else None)
     return Scenario(scenario_id=scenario_id, fault_id=fault["fault_id"], fault_type=fault["fault_type"],
                     variant=fault["variant"], customer_id=fault["customer_id"], customer_name=name,
                     order_id=fault["order_id"], case_type=CASE_TYPE[fault["fault_type"]],
                     summary=fault["claim"]["summary"], items=items, code=fault["claim"].get("code"),
                     names_order_by=names_order_by, persona=persona, owed_paise=fault["expected"]["owed_paise"],
                     proven_by_records=fault["expected"]["proven_by_records"], facts=fault["facts"],
-                    asks_for=ASKS_FOR.get((fault["fault_type"], fault["variant"]), "check"))
+                    asks_for=ASKS_FOR.get((fault["fault_type"], fault["variant"]), "check"),
+                    wrong_item=fault["fault_type"] == "wrong_item", photo_id=photo_id,
+                    photo=base64.b64encode(bytes(photo["data"])).decode() if photo else "")
 
 
 def short_name(name: str) -> str:
@@ -182,10 +202,14 @@ def opening(s: Scenario) -> str:
 def _one_problem(s: Scenario) -> str:
     which = f"order {s.order_id}" if s.names_order_by == "id" else f"{s.names_order_by.replace('_', ' ')}'s order"
     items = " and ".join(short_name(i["name"]) for i in s.items)
+    if s.case_type == "quality":
+        return f"The {items} in my {which} arrived damaged. {ASK_WORDS[s.asks_for]}"
     if s.case_type == "item_missing_or_wrong":
         ask = ASK_WORDS[s.asks_for]
         if not s.names_items:
             return f"Something did not come in my {which}. {ask}"
+        if s.wrong_item:
+            return f"I got a different item instead of the {items} in my {which}. {ask}"
         return f"The {items} did not come in my {which}. {ask}"
     if s.case_type == "offers_coupons":
         return f"My coupon {s.code or ''} did not work properly on {which}.".replace("  ", " ")

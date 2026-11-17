@@ -2,12 +2,16 @@
 
     POST /v1/conversations                      start a chat (session token in the Authorization header)
     GET  /v1/conversations/{id}                 the chat so far
+    POST /v1/conversations/{id}/photos          send a photo (kept by the business); its id goes with a message
     POST /v1/conversations/{id}/messages        send a message; the reply comes back as server-sent events
     GET  /v1/panel/cases                        the scenario panel: the latest cases (panel key in the header)
     GET  /v1/panel/cases/{case_id}              one case: plan, checks, findings, fact sheets, reads
 
 the panel shows what hivemind found, the risk check included, so a customer's session token never opens it: it
 needs the panel key (HM_PANEL_KEY in .env); with none set, the panel is off.
+
+with a relay given, the service also reads the business's events while it runs (relay.py): an executive's decision
+resumes its case, and a settled refund is told in the chat. the chat screen looks for those messages itself.
 """
 
 import json
@@ -15,17 +19,20 @@ import logging
 import queue
 import secrets
 import threading
-from typing import Annotated, Iterator
+from contextlib import asynccontextmanager
+from typing import Annotated, Iterator, Literal
 
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from hivemind_agents.backend_client import ActionRefused
 from hivemind_agents.capabilities.identity import NotSignedIn
 from hivemind_agents.capabilities.input_guard import MAX_MESSAGE_CHARS
 from hivemind_agents.chat import Busy, ChatService, NotYours
 from hivemind_agents.contracts import IntentHint
 from hivemind_agents.panel import PanelReader
+from hivemind_agents.relay import Relay
 
 log = logging.getLogger("hivemind_agents")
 
@@ -35,14 +42,33 @@ class MessageIn(BaseModel):
     client_msg_id: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$",
                                description="made by the screen for each send; a repeat gets the first reply again")
     intent: IntentHint | None = Field(default=None, description="set when the customer pressed a button")
+    photo_ids: list[Annotated[str, Field(pattern=r"^ATT-[0-9A-F]{12}$")]] = Field(
+        default_factory=list, max_length=3, description="photos sent first (POST .../photos), going with this message")
+
+
+class PhotoIn(BaseModel):
+    content_type: Literal["image/jpeg", "image/png"]
+    data_base64: str = Field(min_length=4, max_length=2_700_000, description="the photo, at most 2 MB before base64")
 
 
 def sse(event: dict) -> str:
     return f"event: {event['type']}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
 
 
-def create_app(service: ChatService, panel: PanelReader | None = None, panel_key: str | None = None) -> FastAPI:
-    app = FastAPI(title="HiveMind chat service", version="0.2.0")
+def create_app(service: ChatService, panel: PanelReader | None = None, panel_key: str | None = None,
+               relay: Relay | None = None) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        stop = threading.Event()
+        worker = threading.Thread(target=relay.run, args=(stop,), name="relay", daemon=True) if relay else None
+        if worker:
+            worker.start()
+        yield
+        stop.set()
+        if worker:
+            worker.join(timeout=10)
+
+    app = FastAPI(title="HiveMind chat service", version="0.3.0", lifespan=lifespan)
 
     def session_token(authorization: str | None) -> str:
         if not authorization or not authorization.startswith("Bearer "):
@@ -76,6 +102,16 @@ def create_app(service: ChatService, panel: PanelReader | None = None, panel_key
         except (NotSignedIn, NotYours) as exc:
             raise refuse(exc) from None
 
+    @app.post("/v1/conversations/{conversation_id}/photos", status_code=201)
+    def send_photo(conversation_id: str, body: PhotoIn, authorization: Annotated[str | None, Header()] = None) -> dict:
+        try:
+            return service.upload_photo(session_token(authorization), conversation_id, body.content_type,
+                                        body.data_base64)
+        except (NotSignedIn, NotYours) as exc:
+            raise refuse(exc) from None
+        except ActionRefused as exc:
+            raise HTTPException(status_code=422, detail=exc.detail or "not a photo we can take") from None
+
     @app.post("/v1/conversations/{conversation_id}/messages")
     def send_message(conversation_id: str, body: MessageIn,
                      authorization: Annotated[str | None, Header()] = None) -> StreamingResponse:
@@ -90,7 +126,8 @@ def create_app(service: ChatService, panel: PanelReader | None = None, panel_key
         def work() -> None:
             # the whole run happens on this one thread, so its trace spans nest properly
             try:
-                service.handle_message(token, conversation_id, body.text, body.client_msg_id, body.intent, events.put)
+                service.handle_message(token, conversation_id, body.text, body.client_msg_id, body.intent, events.put,
+                                       photos=body.photo_ids)
             except Busy:
                 events.put({"type": "error", "code": "busy", "detail": "still working on the previous message"})
             except NotSignedIn as exc:

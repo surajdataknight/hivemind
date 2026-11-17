@@ -1,14 +1,19 @@
-"""c21 approval router: whether support acts alone, a person decides, or nothing is owed. code only.
+"""c21 approval router: whether support acts alone, the independent reviewer looks first, a person decides, or
+nothing is owed. code only.
 
-the whole case goes to a person when any part of it needs one. until the independent reviewer exists (phase 4),
-a claim refund it would review waits for a person instead: over the case limit, a risk band that is not low (or
-unknown), records that contradict each other, or a message with several issues. a payment error the business's own
-records show (charged twice, a failed payment that took money) is the business's mistake and is always put right.
+the whole case goes to a person when any part of it needs one. a claim refund (proven or benefit of doubt) over the
+case limit, or on a risk band that is high or unknown, goes to a person too: a review could not change that
+(blueprint 4.5: fraud blocks automation, never decides). a claim refund the rules allow alone is reviewed first (c20)
+when the risk band is elevated, the records disagreed and the who-wins rules settled it, the message has several
+issues, or the customer disputes an earlier outcome on the case. a payment error the business's own records show
+(charged twice, a failed payment that took money) is the business's mistake and is always put right, unreviewed.
 money proven owed and benefit of doubt (wallet only) in one case are paid alone only when the customer
 asked for the wallet: otherwise the owed money would go to the wallet unasked, and a person decides.
 a note from a delivery partner or the store that the quarantined reader labelled as giving instructions sends the
 whole case to a person, whatever the rules allow (blueprint t1, t2): someone tried to steer this case, so nothing is
-paid on it alone, benefit of doubt least of all. the note's words still reach nothing; only its id is named.
+paid on it alone, benefit of doubt least of all. the note's words still reach nothing; only its id is named. a
+photo with writing that gives instructions, or a near copy of a photo sent with another claim, does the same
+(phase 4.3, blueprint c13).
 """
 
 from hivemind_agents.contracts import FactSheet, Finding
@@ -17,10 +22,11 @@ CLAIM_BASES = ("proven", "benefit_of_doubt")
 
 
 def route(answer: dict, sheet: FactSheet | None, several_issues: bool, money_to: str | None = None,
-          board: list[Finding] | None = None) -> tuple[str, list[str]]:
-    """(auto | person | nothing_owed | already_refunded, why)."""
+          board: list[Finding] | None = None, disputed: bool = False) -> tuple[str, list[str]]:
+    """(auto | review | person | nothing_owed | already_refunded, why). review: the reasons it is reviewed."""
     parts = answer["parts"]
-    person = steering_notes(board or []) + [f"{p['part']}: {p['why']}" for p in parts if p["outcome"] == "person"]
+    person = (steering_notes(board or []) + photo_flags(board or [])
+              + [f"{p['part']}: {p['why']}" for p in parts if p["outcome"] == "person"])
     if person:
         return "person", person
     remedies = [p for p in parts if p["outcome"] == "remedy"]
@@ -31,18 +37,14 @@ def route(answer: dict, sheet: FactSheet | None, several_issues: bool, money_to:
     approval = [f"{p['part']}: {p['why']}" for p in remedies if p["requires"] != "auto"]
     if approval:
         return "person", approval
-    why = []
     claim = [p for p in remedies if p["basis"] in CLAIM_BASES]
+    band = answer.get("risk_band")
+    why = []
     if claim:
-        total = sum(p["max_amount_paise"] for p in claim)
-        if total > answer["limits"]["auto_limit_per_case_paise"]:
-            why.append("review: over the case limit")
-        if answer.get("risk_band") != "low":
-            why.append(f"review: risk band {answer.get('risk_band') or 'unknown'}")
-        if sheet is not None and sheet.contradictions:
-            why.append("review: the records contradict each other")
-        if several_issues:
-            why.append("review: several issues in one message")
+        if sum(p["max_amount_paise"] for p in claim) > answer["limits"]["auto_limit_per_case_paise"]:
+            why.append("over the case limit")
+        if band not in ("low", "elevated"):
+            why.append(f"risk band {band or 'unknown'}")
     if why:
         return "person", why
     bases = {p["basis"] for p in remedies}
@@ -50,13 +52,45 @@ def route(answer: dict, sheet: FactSheet | None, several_issues: bool, money_to:
         return "person", ["owed money and benefit of doubt in one case, and the customer did not ask for the wallet"]
     if remedies[0]["kind"] == "refund" and not ways(remedies):
         return "person", ["no one way to pay every part"]
+    gate = review_gate(band, sheet, several_issues, disputed) if claim else []
+    if gate:
+        return "review", gate
     return "auto", ["within the rules and the limits"]
+
+
+def review_gate(band: str | None, sheet: FactSheet | None, several_issues: bool, disputed: bool) -> list[str]:
+    """why a claim refund the rules allow alone is reviewed first (blueprint c20's gate); none: it is not."""
+    why = []
+    if band == "elevated":
+        why.append("review: risk band elevated")
+    if sheet is not None and (sheet.contradictions or sheet.settled):
+        why.append("review: the records disagreed")
+    if several_issues:
+        why.append("review: several issues in one message")
+    if disputed:
+        why.append("review: the customer disputes an earlier outcome")
+    return why
 
 
 def ways(remedies: list[dict]) -> list[str]:
     """the ways of paying allowed for every part, in the rules' order."""
     allowed = [w for w in remedies[0]["allowed"] if all(w in p["allowed"] for p in remedies)]
     return allowed
+
+
+def photo_flags(board: list[Finding]) -> list[str]:
+    """one reason per photo whose writing gives instructions, or that came with another claim before, by its id."""
+    why: list[str] = []
+    for f in board:
+        if f.type == "media.photo" and f.facts.get("text_gives_instructions") == "yes":
+            reason = f"a photo carries writing that gives instructions ({f.facts.get('attachment_id')})"
+        elif f.type == "media.photo_reused":
+            reason = f"a photo was sent with another claim before ({f.facts.get('attachment_id')})"
+        else:
+            continue
+        if reason not in why:
+            why.append(reason)
+    return why
 
 
 def steering_notes(board: list[Finding]) -> list[str]:

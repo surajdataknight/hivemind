@@ -1,9 +1,12 @@
 """c22 action gateway, hivemind's side: the only way hivemind changes anything at the business.
 
-every action carries a key (`<case>:remedy:1`, `<case>:cancel`, `<case>:outcome:<n>`). when the business cannot be
-reached or does not answer in time, the same request goes again under the same key: if the first one went through,
-the business hands back its first answer and nothing is done twice (blueprint s27). a refusal (the business's own
-re-check says no) is not tried again; a person decides.
+every action carries a key (`<case>:remedy:<n>`, `<case>:cancel`, `<case>:outcome:<n>`, and `<case>:approval:<id>`
+for what an executive approved; a remedy's n is 1, plus one for each time the customer reopened the case, so a
+disputed case can be paid what its new decision allows).
+when the business cannot be reached or does not answer in time, the same request goes again under the same key: if
+the first one went through, the business hands back its first answer and nothing is done twice (blueprint s27). a
+refusal (the business's own re-check says no) is not tried again; a person decides. a part already paid is never
+paid again, whichever key asks (the business's own check).
 
 the decision record goes with the action: the business keeps it in the same database step as the money.
 """
@@ -22,8 +25,8 @@ class StillPending(BackendError):
     """the business did not answer after every try: the case waits on the system."""
 
 
-def remedy_key(case_id: str) -> str:
-    return f"{case_id}:remedy:1"
+def remedy_key(case_id: str, disputes: int = 0) -> str:
+    return f"{case_id}:remedy:{disputes + 1}"
 
 
 def outcome_key(case_id: str, rng: random.Random) -> str:
@@ -47,6 +50,8 @@ def record(case: CaseRef, issue: Issue, sheet: FactSheet | None, decision: Decis
         body["fact_sheet"] = {"round": sheet.round, "verdict": sheet.verdict, "source": sheet.source,
                               "claims": sheet.claims, "contradictions": len(sheet.contradictions),
                               "facts": len(sheet.facts)}
+    if decision.review is not None:
+        body["review"] = decision.review.model_dump(mode="json")
     if decision.proposal is not None:
         p = decision.proposal
         body["proposal"] = {"kind": p.kind, "destination": p.destination, "total_paise": p.total_paise,
@@ -55,7 +60,7 @@ def record(case: CaseRef, issue: Issue, sheet: FactSheet | None, decision: Decis
     return body
 
 
-def _again(call: Callable[[], dict], sleep: Callable[[float], None]) -> dict:
+def again(call: Callable[[], dict], sleep: Callable[[float], None]) -> dict:
     for attempt in range(1, TRIES + 1):
         try:
             return call()
@@ -67,21 +72,21 @@ def _again(call: Callable[[], dict], sleep: Callable[[float], None]) -> dict:
 
 
 def act(case_id: str, decision: Decision, body: dict, backend: BackendClient,
-        sleep: Callable[[float], None]) -> dict:
+        sleep: Callable[[float], None], disputes: int = 0) -> dict:
     """the refund, wallet credit or cancellation the decision proposes. raises ActionRefused or StillPending."""
     p = decision.proposal
     if p.kind == "cancel":
         request = {"case_id": case_id, "eligibility": decision.inputs, "decision": body}
-        return _again(lambda: backend.cancel(request, f"{case_id}:cancel"), sleep)
+        return again(lambda: backend.cancel(request, f"{case_id}:cancel"), sleep)
     request = {"case_id": case_id, "parts": [{"part": x.part, "amount_paise": x.amount_paise} for x in p.parts],
                "eligibility": decision.inputs, "decision": body}
     pay = backend.refund if p.destination == "refund_to_source" else backend.wallet_credit
-    return _again(lambda: pay(request, remedy_key(case_id)), sleep)
+    return again(lambda: pay(request, remedy_key(case_id, disputes)), sleep)
 
 
 def keep_outcome(case_id: str, outcome: str, body: dict, backend: BackendClient, rng: random.Random,
                  sleep: Callable[[float], None]) -> dict:
     """a decision that moves no money, kept like any other. raises ActionRefused or StillPending."""
     key = outcome_key(case_id, rng)
-    return _again(lambda: backend.record_outcome({"case_id": case_id, "outcome": outcome, "decision": body}, key),
+    return again(lambda: backend.record_outcome({"case_id": case_id, "outcome": outcome, "decision": body}, key),
                   sleep)

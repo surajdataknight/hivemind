@@ -24,9 +24,11 @@ MAX_DEPTH = 2           # the plan's checks are depth 1; a check one of them ask
 REPLANS = {"standard": 1, "complex": 2}
 
 # the checks each case type always runs (blueprint c5, coverage rule). the case types not listed have no plan yet.
+# a quality case reads the store's records too (a damaged-stock incident before packing proves the damage); with a
+# photo, the media check runs as well (`minimum`)
 MINIMUM = {
     "item_missing_or_wrong": ("order", "inventory_store", "delivery", "customer_history", "risk"),
-    "quality": ("order", "delivery", "customer_history", "risk"),
+    "quality": ("order", "inventory_store", "delivery", "customer_history", "risk"),
     "refund": ("order", "payment", "customer_history", "risk"),
     "payment_failed": ("payment", "customer_history", "risk"),
 }
@@ -34,7 +36,13 @@ MINIMUM = {
 # and the claimed value from the board (blueprint 3.3: t6 waits on t5)
 NEEDS = {"risk": ("customer_history", "order")}
 
-PARAMS = ("order_id", "code")  # the only params a check may be given
+PARAMS = ("order_id", "code")  # the only params the case lead may write for a check
+
+
+def minimum(case_type: str, issue: Issue) -> tuple[str, ...]:
+    """the checks this case always runs: its type's, and the media check when the customer sent photos (s18)."""
+    names = MINIMUM.get(case_type, ())
+    return names + ("media",) if names and issue.photo_ids and "media" not in names else names
 
 SYSTEM = (
     "You plan the checks for one customer support case of a grocery business. You may add checks from the list "
@@ -137,6 +145,8 @@ def _value(param: str, issue: Issue) -> str | None:
         return issue.order_id
     if param == "code":
         return issue.coupon_code
+    if param == "photos":
+        return ",".join(issue.photo_ids) or None
     return None
 
 
@@ -156,7 +166,7 @@ def validate(case_type: str, issue: Issue, proposed: PlanV1 | None, registry: di
     if base is None:
         rows = [{"id": f"m{i}", "capability": name, "params": {}, "depends_on": [], "mandatory": True,
                  "reason": "minimum check", "requested_by": "minimum"}
-                for i, name in enumerate(MINIMUM.get(case_type, ()), 1)]
+                for i, name in enumerate(minimum(case_type, issue), 1)]
         by_capability = {row["capability"]: row["id"] for row in rows}
         for row in rows:
             row["depends_on"] = [by_capability[d] for d in NEEDS.get(row["capability"], ()) if d in by_capability]
@@ -227,7 +237,7 @@ def validate(case_type: str, issue: Issue, proposed: PlanV1 | None, registry: di
             kept.remove(row)
 
     covered = {row["capability"] for row in kept if row["mandatory"]}
-    missing = [name for name in MINIMUM.get(case_type, ()) if name not in covered]
+    missing = [name for name in minimum(case_type, issue) if name not in covered]
     tasks = [Task(task_id=row["id"], capability=row["capability"], params=row["params"],
                   depends_on=row["depends_on"], mandatory=row["mandatory"], reason=row["reason"],
                   expects=row.get("expects", ""), requested_by=row["requested_by"], depth=row.get("depth", 1))

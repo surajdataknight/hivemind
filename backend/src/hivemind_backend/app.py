@@ -1,10 +1,12 @@
 """the simulated business's apis: reads, the fake sign-in, support cases, what the rules allow on a case, and the
 action gateway, the only way support changes money or an order."""
 
+import base64
+import binascii
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import uuid4
 
 import psycopg
@@ -16,11 +18,11 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException
 
-from hivemind_backend import auth, cases, db, eligibility, gateway, models, promotions
+from hivemind_backend import auth, cases, db, eligibility, gateway, models, photos, promotions, tickets
 from hivemind_backend.auth import Caller, scope
 from hivemind_backend.evidence import evidence_id
 
-API_VERSION = "0.6.0"
+API_VERSION = "0.8.0"
 MAX_WINDOW = timedelta(days=7)
 PACKED_OR_LATER = {"PACKED", "OUT_FOR_DELIVERY", "DELIVERED", "PARTIALLY_FULFILLED"}
 
@@ -488,22 +490,8 @@ def get_risk_signals(conn: DbConn, window_days: WindowDays = 180, who: Caller = 
 # promotions module
 
 OfferCode = Annotated[str, Path(pattern=r"^[A-Z0-9]{3,20}$", examples=["SAVE10"])]
-OFFER_COLUMNS = ("code, title, kind, value, max_discount_paise, min_cart_paise, first_order_only, valid_from, "
-                 "valid_to, terms")
-
-
-def fetch_offer(conn: psycopg.Connection, code: str) -> dict | None:
-    return conn.execute(f"select {OFFER_COLUMNS} from promotions.offers where code = %s", (code,)).fetchone()
-
-
-def is_first_order(conn: psycopg.Connection, order: dict) -> bool:
-    """no earlier order, on an account younger than the order history the business holds."""
-    row = conn.execute(
-        "select c.persona = 'new' and not exists (select 1 from orders.orders o where o.customer_id = c.customer_id "
-        "and (o.placed_at, o.order_id) < (%s, %s)) as first from customer.customers c where c.customer_id = %s",
-        (order["placed_at"], order["order_id"], order["customer_id"]),
-    ).fetchone()
-    return bool(row and row["first"])
+fetch_offer = promotions.fetch_offer
+is_first_order = promotions.is_first_order
 
 
 @app.get("/v1/promotions/offers/{code}", response_model=models.OfferResponse, responses=ERRORS,
@@ -591,8 +579,19 @@ def add_case_event(conn: psycopg.Connection, case_id: str, type_: str, from_stat
     )
 
 
+def ticket_of(conn: psycopg.Connection, case_id: str) -> dict:
+    row = conn.execute("select ticket_id, status from support.tickets where case_id = %s", (case_id,)).fetchone()
+    return {"ticket_id": row["ticket_id"], "ticket_status": row["status"]} if row else {}
+
+
+def disputes_of(conn: psycopg.Connection, case_id: str) -> int:
+    return conn.execute("select count(*) n from support.case_events where case_id = %s and type = 'moved' "
+                        "and to_state = 'REOPENED'", (case_id,)).fetchone()["n"]
+
+
 @app.post("/v1/cases", response_model=models.OpenedCase, responses=ERRORS, tags=["support"],
-          operation_id="openCase", summary="the open case for this customer, order and issue; opened if there is none")
+          operation_id="openCase", summary="the open case for this customer, order and issue; opened if there is none, "
+                                           "or the last resolved one reopened when asked")
 def open_case(body: models.CaseOpenRequest, conn: DbConn, who: Caller = scope("cases:write:self")):
     if body.order_id is not None:
         require_order(conn, body.order_id, who)
@@ -607,7 +606,22 @@ def open_case(body: models.CaseOpenRequest, conn: DbConn, who: Caller = scope("c
         ).fetchone()
         if row is not None:  # a new message about the same problem attaches to its open case
             add_case_event(conn, row["case_id"], "attached", row["state"], row["state"], None, now)
-            return {**row, "opened": False}
+            return {**row, "opened": False, "disputes": disputes_of(conn, row["case_id"]),
+                    **ticket_of(conn, row["case_id"])}
+        if body.reopen:  # the customer disputes the outcome of the last resolved case about this (blueprint 4.5)
+            row = conn.execute(
+                f"select {CASE_COLUMNS} from support.cases where customer_id = %s and order_id is not distinct "
+                "from %s and issue_type = %s and state = 'RESOLVED' order by updated_at desc, created_at desc "
+                "limit 1 for update",
+                (who.customer_id, body.order_id, body.issue_type),
+            ).fetchone()
+            if row is not None:
+                add_case_event(conn, row["case_id"], "moved", "RESOLVED", "REOPENED", "customer_disputes", now)
+                row = conn.execute(
+                    f"update support.cases set state = 'REOPENED', updated_at = %s where case_id = %s "
+                    f"returning {CASE_COLUMNS}", (now, row["case_id"])).fetchone()
+                return {**row, "opened": False, "reopened": True, "disputes": disputes_of(conn, row["case_id"]),
+                        **ticket_of(conn, row["case_id"])}
         row = conn.execute(
             "insert into support.cases (case_id, customer_id, order_id, issue_type, state, created_at, updated_at) "
             f"values (%s, %s, %s, %s, 'OPEN', %s, %s) returning {CASE_COLUMNS}",
@@ -648,6 +662,73 @@ def move_case(case_id: CaseId, body: models.CaseStateRequest, conn: DbConn,
             f"update support.cases set state = %s, updated_at = %s where case_id = %s returning {CASE_COLUMNS}",
             (body.state, now, case_id),
         ).fetchone()
+
+
+# support: photos a customer sends with a claim (blueprint c13). kept cleaned and fingerprinted (photos.py); a case
+# takes a photo of its customer's; a read says whether the same picture came with another case before
+
+ATTACHMENT_COLUMNS = "attachment_id, customer_id, case_id, content_type, width, height, sha256, uploaded_at"
+AttachmentIdPath = Annotated[str, Path(pattern=r"^ATT-[0-9A-F]{12}$", examples=["ATT-0123456789AB"])]
+
+
+@app.post("/v1/attachments", response_model=models.Attachment, status_code=201, responses=ERRORS, tags=["support"],
+          operation_id="uploadAttachment", summary="keep a photo the customer sends, cleaned to its pixels")
+def upload_attachment(body: models.AttachmentUpload, conn: DbConn, who: Caller = scope("attachments:write:self")):
+    try:
+        raw = base64.b64decode(body.data_base64, validate=True)
+        data, width, height = photos.clean(raw)
+    except (binascii.Error, photos.NotAPhoto) as exc:
+        raise HTTPException(status_code=422, detail=str(exc) or "not valid base64") from None
+    now = sim_now(conn)
+    with conn.transaction():
+        return conn.execute(
+            "insert into support.attachments (attachment_id, customer_id, case_id, content_type, data, sha256, dhash, "
+            f"width, height, uploaded_at) values (%s, %s, null, 'image/jpeg', %s, %s, %s, %s, %s, %s) "
+            f"returning {ATTACHMENT_COLUMNS}",
+            ("ATT-" + uuid4().hex[:12].upper(), who.customer_id, data, photos.sha256(data), photos.dhash(data), width,
+             height, now)).fetchone()
+
+
+@app.post("/v1/cases/{case_id}/attachments", response_model=models.AttachmentList, responses=CASE_ERRORS,
+          tags=["support"], operation_id="attachToCase",
+          summary="the case takes the customer's photos; a photo another case took is refused")
+def attach_to_case(case_id: CaseId, body: models.AttachmentLinkRequest, conn: DbConn,
+                   who: Caller = scope("cases:write:self")):
+    with conn.transaction():
+        require_case(conn, case_id, who)
+        rows = conn.execute(
+            f"select {ATTACHMENT_COLUMNS} from support.attachments where attachment_id = any(%s) and customer_id = %s "
+            "for update", (list(dict.fromkeys(body.attachment_ids)), who.customer_id)).fetchall()
+        found = {r["attachment_id"] for r in rows}
+        unknown = [a for a in body.attachment_ids if a not in found]
+        if unknown:
+            raise not_found(f"photo {unknown[0]} does not exist")
+        taken = [r["attachment_id"] for r in rows if r["case_id"] not in (None, case_id)]
+        if taken:
+            raise HTTPException(status_code=409, detail=f"photo {taken[0]} belongs to another case")
+        conn.execute("update support.attachments set case_id = %s where attachment_id = any(%s)",
+                     (case_id, list(found)))
+        return {"attachments": [{**r, "case_id": case_id} for r in rows]}
+
+
+@app.get("/v1/attachments/{attachment_id}", response_model=models.AttachmentResponse, responses=ERRORS,
+         tags=["support"], operation_id="getAttachment",
+         summary="a photo of the customer's, and whether the same picture came with another case before")
+def get_attachment(attachment_id: AttachmentIdPath, conn: DbConn, who: Caller = scope("attachments:read:self")):
+    row = conn.execute(f"select {ATTACHMENT_COLUMNS}, data, dhash from support.attachments "
+                       "where attachment_id = %s and customer_id = %s", (attachment_id, who.customer_id)).fetchone()
+    if row is None:
+        raise not_found(f"photo {attachment_id} does not exist")
+    earlier = conn.execute(
+        "select customer_id, dhash from support.attachments where attachment_id <> %s and case_id is not null "
+        "and case_id is distinct from %s and uploaded_at <= %s",
+        (attachment_id, row["case_id"], row["uploaded_at"])).fetchall()
+    same = [e for e in earlier if photos.near_copy(e["dhash"], row["dhash"])]
+    data = {**{k: v for k, v in row.items() if k not in ("data", "dhash")},
+            "data_base64": base64.b64encode(row["data"]).decode("ascii"),
+            "seen_on_other_claims": {"same_customer": sum(e["customer_id"] == who.customer_id for e in same),
+                                     "other_customers": sum(e["customer_id"] != who.customer_id for e in same)}}
+    return evidenced(models.AttachmentBody, models.AttachmentResponse, data)
 
 
 # what the rules allow on a case (c18), and the action gateway (c22): the only writes of money and orders
@@ -729,6 +810,92 @@ def cancel_order(request: Request, body: models.CancelRequest, key: KeyHeader, c
 def record_outcome(request: Request, body: models.OutcomeRequest, key: KeyHeader, conn: DbConn,
                    who: Caller = scope("actions:write:self")):
     return _act(request, conn, body.case_id, key, lambda now, tp: gateway.record_outcome(conn, who, body, key, now))
+
+
+# support: tickets (blueprint c23). hivemind opens one per case a person decides, and adds what the customer says
+
+def _ticket_refused(exc: tickets.Refused) -> HTTPException:
+    return HTTPException(status_code=exc.status, detail=exc.detail)
+
+
+TicketIdPath = Annotated[str, Path(pattern=r"^TKT-[0-9A-F]{6,10}$", examples=["TKT-0123456789"])]
+
+
+@app.post("/v1/tickets", response_model=models.OpenedTicket, responses=CASE_ERRORS, tags=["support"],
+          operation_id="openTicket", summary="the case's one ticket for a person, opened, updated or opened again")
+def open_ticket(body: models.TicketRequest, conn: DbConn, who: Caller = scope("tickets:write:self")):
+    try:
+        return tickets.open_ticket(conn, who, body, sim_now(conn))
+    except tickets.Refused as exc:
+        raise _ticket_refused(exc) from None
+
+
+@app.post("/v1/tickets/{ticket_id}/events", response_model=models.Ticket, responses=CASE_ERRORS, tags=["support"],
+          operation_id="addTicketEvent",
+          summary="the customer wrote again or answered, an approved action was refused, or the case was closed")
+def add_ticket_event(ticket_id: TicketIdPath, body: models.TicketEventRequest, conn: DbConn,
+                     who: Caller = scope("tickets:write:self")):
+    try:
+        return tickets.customer_event(conn, who, ticket_id, body, sim_now(conn))
+    except tickets.Refused as exc:
+        raise _ticket_refused(exc) from None
+
+
+# the customer care executive's console: a made-up staff sign-in, the tickets, and the decision on one
+
+Executive = Annotated[str, Depends(auth.executive)]
+
+
+@app.get("/v1/console/executives", response_model=models.ExecutiveList, tags=["console"],
+         operation_id="listExecutives", summary="fake staff sign-in: the made-up executives")
+def list_executives():
+    return {"executives": [{"executive_id": k, "name": v} for k, v in tickets.EXECUTIVES.items()]}
+
+
+@app.post("/v1/console/sessions", response_model=models.ConsoleSession, responses=OPEN_ERRORS, tags=["console"],
+          operation_id="consoleSignIn", summary="fake staff sign-in: a console token, no password asked")
+def console_sign_in(body: models.ConsoleSessionRequest):
+    name = tickets.EXECUTIVES.get(body.executive_id)
+    if name is None:
+        raise not_found(f"executive {body.executive_id} does not exist")
+    token, expires = auth.issue_console_token(body.executive_id)
+    return {"console_token": token, "executive_id": body.executive_id, "name": name, "expires_at": expires}
+
+
+@app.get("/v1/console/tickets", response_model=models.TicketList, responses={401: PROBLEM, 422: PROBLEM},
+         tags=["console"], operation_id="listTickets", summary="tickets, open ones by default, high priority first")
+def list_tickets(conn: DbConn, executive: Executive, which: Literal["open", "all"] = "open",
+                 limit: Annotated[int, Query(ge=1, le=200)] = 50):
+    return {"tickets": tickets.ticket_list(conn, which, limit)}
+
+
+@app.get("/v1/console/tickets/{ticket_id}", response_model=models.TicketView, responses=ERRORS, tags=["console"],
+         operation_id="getTicket", summary="one ticket: the case file, its history and what may be approved")
+def get_ticket(ticket_id: TicketIdPath, conn: DbConn, executive: Executive):
+    found = tickets.ticket_view(conn, ticket_id)
+    if found is None:
+        raise not_found(f"ticket {ticket_id} does not exist")
+    return found
+
+
+@app.post("/v1/console/tickets/{ticket_id}/decision", response_model=models.Ticket, responses=CASE_ERRORS,
+          tags=["console"], operation_id="decideTicket",
+          summary="approve, reject or ask the customer; hivemind carries the decision to the customer")
+def decide_ticket(ticket_id: TicketIdPath, body: models.TicketDecisionRequest, conn: DbConn, executive: Executive):
+    try:
+        return tickets.decide(conn, executive, ticket_id, body, sim_now(conn))
+    except tickets.Refused as exc:
+        raise _ticket_refused(exc) from None
+
+
+# the business's events, in the order they were written, for hivemind's relay (a service token, no customer)
+
+
+@app.get("/v1/events", response_model=models.EventList, responses={401: PROBLEM, 403: PROBLEM, 422: PROBLEM},
+         tags=["events"], operation_id="listEvents", summary="outbox events after a position, oldest first")
+def list_events(conn: DbConn, after: Annotated[int, Query(ge=0)] = 0,
+                limit: Annotated[int, Query(ge=1, le=200)] = 50, service: str = auth.service("events:read")):
+    return {"events": tickets.events(conn, after, limit)}
 
 
 # the contract: error bodies are application/problem+json

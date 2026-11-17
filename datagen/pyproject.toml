@@ -5,6 +5,7 @@ description = "made-up data for the simulated business, from a seed, with inject
 requires-python = "==3.12.*"
 dependencies = [
     "hivemind-backend",
+    "pillow==13.0.0",
     "psycopg[binary]==3.3.8",
 ]
 

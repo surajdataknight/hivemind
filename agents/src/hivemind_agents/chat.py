@@ -22,6 +22,7 @@ from hivemind_agents.capabilities import reconciler
 from hivemind_agents.graph import RECURSION_LIMIT, RunContext, StopJudge, build_graph
 from hivemind_agents.llm import LLMUnavailable, ModelRouter
 from hivemind_agents.store import ChatStore
+from hivemind_agents.ticket_graph import Tickets
 from hivemind_agents.tracing import Tracer, set_output
 
 Emit = Callable[[dict], None]
@@ -44,6 +45,8 @@ class Deps:
     verifier: IdentityVerifier
     stop_judge: StopJudge | None = reconciler.stop_judge  # c17's stop judge; none: every planned check runs
     case_lead: bool = True  # false: the minimum plan only (an evaluation run, blueprint b.6)
+    reviewer: bool = True  # false: gated cases are acted on without the reviewer (an evaluation run, phase 4.4)
+    tickets: Tickets | None = None  # the paused cases (c23, 5.3); none: a case for a person gets no ticket
 
 
 class ChatService:
@@ -52,6 +55,8 @@ class ChatService:
         self.graph = build_graph()
         self._locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
+        if deps.tickets is not None:  # a message hivemind writes later waits for the customer's turn to finish
+            deps.tickets.ctx.lock_for = self.lock_for
 
     # sign-in and conversations
 
@@ -79,6 +84,7 @@ class ChatService:
         """a stored message as the customer sees it."""
         return {"seq": row["seq"], "role": row["role"], "text": vault.restore(row["text"]), "kind": row["kind"],
                 "case_id": row["case_id"], "chips": row["meta"].get("chips", []),
+                "photo_ids": row["meta"].get("photo_ids", []),
                 "created_at": row["created_at"].isoformat()}
 
     # one message
@@ -91,23 +97,51 @@ class ChatService:
             raise ValueError(f"a message needs 1 to {MAX_MESSAGE_CHARS} characters")
 
     def handle_message(self, session_token: str, conversation_id: str, text: str, client_msg_id: str,
-                       hint: IntentHint | None, emit: Emit) -> dict:
+                       hint: IntentHint | None, emit: Emit, photos: list[str] | None = None) -> dict:
         """runs one message to its reply. returns the `done` event it also emits."""
         self.check(session_token, conversation_id, text)
         lock = self._lock(conversation_id)
         if not lock.acquire(blocking=False):
             raise Busy(conversation_id)
         try:
-            return self._handle(session_token, conversation_id, text, client_msg_id, hint, emit)
+            return self._handle(session_token, conversation_id, text, client_msg_id, hint, emit, photos or [])
         finally:
             lock.release()
+
+    def upload_photo(self, session_token: str, conversation_id: str, content_type: str, data_base64: str) -> dict:
+        """a photo the customer sends: the business keeps it (cleaned to its pixels) and gives its id, which goes
+        with the next message. ActionRefused when it is not a photo the business takes."""
+        customer_id, session_id = self.who(session_token)
+        self._check_owner(conversation_id, customer_id)
+        _, case_token = self.deps.verifier.mint_case_token(customer_id, session_id, conversation_id)
+        backend = BackendClient(self.deps.http, case_token, self.deps.tracer)
+        kept = backend.upload_photo(content_type, data_base64)
+        return {"photo_id": kept["attachment_id"], "width": kept["width"], "height": kept["height"]}
 
     def _lock(self, conversation_id: str) -> threading.Lock:
         with self._locks_guard:
             return self._locks.setdefault(conversation_id, threading.Lock())
 
+    lock_for = _lock
+
+    def _hand_over(self, handovers: list[dict], span) -> tuple[list[str], list[str]]:
+        """opens the ticket of each case the run handed to a person, outside the run (ticket_graph); (the tickets,
+        the cases whose ticket could not be opened)."""
+        opened, failed = [], []
+        for handover in handovers:
+            if self.deps.tickets is None:
+                failed.append(handover["case_id"])
+                continue
+            try:
+                waiting = self.deps.tickets.start(handover)
+                opened.append(waiting["ticket_id"])
+            except Exception as exc:  # the reply still goes out; the case stays with a person (phase 6 retries)
+                span.set_attribute("hivemind.ticket.error", f"{handover['case_id']}: {type(exc).__name__}: {exc}"[:300])
+                failed.append(handover["case_id"])
+        return opened, failed
+
     def _handle(self, session_token: str, conversation_id: str, text: str, client_msg_id: str,
-                hint: IntentHint | None, emit: Emit) -> dict:
+                hint: IntentHint | None, emit: Emit, photos: list[str]) -> dict:
         deps, store = self.deps, self.deps.store
         customer_id, session_id = self.who(session_token)
         vault = store.load_vault(conversation_id)
@@ -134,7 +168,8 @@ class ChatService:
                 run_span.set_attribute("input.value", cleaned.sanitised_text)
                 return store.add_message(conversation_id, "customer", cleaned.sanitised_text, "message",
                                          client_msg_id=client_msg_id,
-                                         meta={"flags": cleaned.flags, "pii_found": cleaned.pii_found})["seq"]
+                                         meta={"flags": cleaned.flags, "pii_found": cleaned.pii_found,
+                                               "photo_ids": photos})["seq"]
 
             def show(event: dict) -> None:
                 emit({**event, "text": vault.restore(event["text"])})
@@ -152,11 +187,13 @@ class ChatService:
 
                 asked = store.last_assistant_meta(conversation_id)
                 state = {"conversation_id": conversation_id, "identity": identity, "raw_text": text, "hint": hint,
+                         "photos": list(dict.fromkeys(photos))[:3],
                          "history": store.recent_turns(conversation_id, HISTORY_TURNS),
                          "pending": asked.get("pending"),
                          "pending_chips": asked.get("chips", []) if asked.get("pending") else []}
                 context = RunContext(backend=backend, llm=llm, vault=vault, tracer=deps.tracer, cases=cases,
-                                     stop_judge=deps.stop_judge, case_lead=deps.case_lead)
+                                     stop_judge=deps.stop_judge, case_lead=deps.case_lead,
+                                     reviewer=deps.reviewer)
                 for mode, chunk in self.graph.stream(state, {"recursion_limit": RECURSION_LIMIT}, context=context,
                                                      stream_mode=["custom", "values"]):
                     if mode == "custom":
@@ -175,6 +212,17 @@ class ChatService:
             finally:
                 cases.close()  # lets go of every case this run still holds
 
+            for case_id in {p.case_id for p in state.get("pieces", []) if p.case_id} | (
+                    {reply.case_id} if reply.case_id else set()):
+                store.link_case(case_id, conversation_id)  # what the business says later about it comes here
+            tickets, no_ticket = self._hand_over(state.get("handovers", []), run_span)
+            if no_ticket and reply.kind in ("safety", "legal"):
+                reply = reply.model_copy(update={"text": replies.SAFETY_NO_TICKET if reply.kind == "safety"
+                                                 else replies.LEGAL_NO_TICKET})
+            if tickets:
+                reply.meta = {**reply.meta, "tickets": tickets}
+            if no_ticket:
+                reply.meta = {**reply.meta, "no_ticket": no_ticket}
             reply.llm_calls = llm.calls
             meta = {**reply.meta, "reply_to": sent_seq, "llm_calls": llm.calls, "llm_tokens": llm.tokens,
                     "chips": [c.model_dump() for c in reply.chips]}

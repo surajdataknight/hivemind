@@ -9,6 +9,7 @@ dependencies = [
     "pydantic==2.14.3",
     "psycopg[binary]==3.3.8",
     "pyjwt==2.15.1",
+    "pillow==13.0.0",
 ]
 
 [project.scripts]

@@ -189,10 +189,21 @@ def test_a_failed_payment_that_took_nothing_owes_nothing(client, test_db):
     assert (p["outcome"], p["rule"]) == ("nothing_owed", "payment.not_shown")
 
 
-def test_quality_waits_for_the_photo_check(client, test_db):
-    order_id, part, _ = store_miss(test_db)
-    p = one(eligible(client, test_db, "quality", order_id, [(part, "corroborated")], risk_band="low"))
-    assert (p["outcome"], p["rule"]) == ("person", "quality.to_person")
+@pytest.mark.parametrize("status, risk, outcome, rule, basis", [
+    ("corroborated", "low", "remedy", "quality.corroborated", "proven"),
+    ("corroborated", "high", "remedy", "quality.corroborated", "proven"),  # the router sends high risk to a person
+    ("uncorroborated", "low", "remedy", "quality.benefit_of_doubt", "benefit_of_doubt"),
+    ("uncorroborated", "high", "person", "quality.to_person", None),
+])
+def test_a_damaged_item_follows_the_item_rules_with_the_damage_sop(client, test_db, status, risk, outcome, rule,
+                                                                     basis):
+    order_id, part, value = store_miss(test_db)
+    p = one(eligible(client, test_db, "quality", order_id, [(part, status)], risk_band=risk))
+    assert (p["outcome"], p["rule"], p["basis"]) == (outcome, rule, basis)
+    assert any(ref.startswith("damage_sop@") for ref in p["policy_refs"])
+    if outcome == "remedy":
+        assert p["max_amount_paise"] == value
+        assert p["allowed"] == (["refund_to_source", "wallet_credit"] if basis == "proven" else ["wallet_credit"])
 
 
 @pytest.mark.parametrize("status, outcome, rule", [

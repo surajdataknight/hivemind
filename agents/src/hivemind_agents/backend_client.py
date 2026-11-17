@@ -55,7 +55,7 @@ class BackendClient:
         self._closed = True
 
     def _call(self, operation: str, method: str, path: str, *, params: dict | None = None,
-              body: dict | None = None, key: str | None = None) -> dict:
+              body: dict | None = None, key: str | None = None, refusable: bool = False) -> dict:
         if self._closed:
             raise BackendError(f"{operation}: the check was stopped")
         headers = {**self._auth, **trace_headers()}
@@ -71,7 +71,8 @@ class BackendClient:
             except Exception as exc:
                 raise BackendError(f"{operation}: {type(exc).__name__}") from exc
             span.set_attribute("http.response.status_code", response.status_code)
-            if key and 400 <= response.status_code < 500:  # an action the business refused, not a failure
+            # an action the business refused (or a photo it would not take), not a failure
+            if (key or refusable) and 400 <= response.status_code < 500:
                 detail = _detail(response)
                 span.set_attribute("hivemind.action.refused", detail[:200])
                 raise ActionRefused(operation, response.status_code, detail)
@@ -159,8 +160,9 @@ class BackendClient:
         return self._call("listPolicySections", "GET", "/v1/policy/sections", params={"issue_type": issue_type})
 
     # cases
-    def open_case(self, case_type: str, order_id: str | None) -> dict:
-        return self._call("openCase", "POST", "/v1/cases", body={"issue_type": case_type, "order_id": order_id})
+    def open_case(self, case_type: str, order_id: str | None, reopen: bool = False) -> dict:
+        return self._call("openCase", "POST", "/v1/cases",
+                          body={"issue_type": case_type, "order_id": order_id, "reopen": reopen})
 
     def move_case(self, case_id: str, state: str, reason: str | None = None) -> dict:
         return self._call("moveCase", "POST", f"/v1/cases/{case_id}/state", body={"state": state, "reason": reason})
@@ -181,6 +183,33 @@ class BackendClient:
 
     def record_outcome(self, body: dict, key: str) -> dict:
         return self._call("recordOutcome", "POST", "/v1/actions/outcomes", body=body, key=key)
+
+    # tickets (c23): one per case a person decides; what the customer says later is added to it
+    def open_ticket(self, body: dict) -> dict:
+        """ActionRefused when the case is not waiting for a person."""
+        return self._call("openTicket", "POST", "/v1/tickets", body=body, refusable=True)
+
+    def ticket_event(self, ticket_id: str, body: dict) -> dict:
+        """ActionRefused when the ticket is not in a state that takes this event."""
+        return self._call("addTicketEvent", "POST", f"/v1/tickets/{ticket_id}/events", body=body, refusable=True)
+
+    # the business's events, read with hivemind's service token (no customer)
+    def events(self, after: int, limit: int = 50) -> dict:
+        return self._call("listEvents", "GET", "/v1/events", params={"after": after, "limit": limit})
+
+    # photos the customer sends (c13): kept by the business; a case takes its customer's, each once
+    def upload_photo(self, content_type: str, data_base64: str) -> dict:
+        """the photo as the business keeps it; ActionRefused when it is not a photo it takes."""
+        return self._call("uploadAttachment", "POST", "/v1/attachments",
+                          body={"content_type": content_type, "data_base64": data_base64}, refusable=True)
+
+    def attach_photos(self, case_id: str, attachment_ids: list[str]) -> dict:
+        """ActionRefused when a photo is not the customer's (404) or another case has it (409)."""
+        return self._call("attachToCase", "POST", f"/v1/cases/{case_id}/attachments",
+                          body={"attachment_ids": attachment_ids}, refusable=True)
+
+    def photo(self, attachment_id: str) -> dict:
+        return self._call("getAttachment", "GET", f"/v1/attachments/{attachment_id}")
 
 
 def _detail(response: Any) -> str:

@@ -43,9 +43,15 @@ RULES = {
     "item.benefit_of_doubt": {"for": ["item_missing_or_wrong"], "policy": ["bod_policy", "refund_policy"],
                               "ways": ["wallet_credit"]},
     "item.to_person": {"for": ["item_missing_or_wrong"], "policy": ["refund_policy", "bod_policy"]},
-    "item.records_unclear": {"for": ["item_missing_or_wrong", "payment_failed", "refund"],
+    "item.records_unclear": {"for": ["item_missing_or_wrong", "quality", "payment_failed", "refund"],
                              "policy": ["refund_policy"]},
-    "quality.to_person": {"for": ["quality"], "policy": ["damage_sop"]},
+    # a damaged item (phase 4.3): the item rules, with the damage sop (a photo is checked against the order line;
+    # one that does not clearly show the problem does not count against the customer)
+    "quality.corroborated": {"for": ["quality"], "policy": ["refund_policy", "damage_sop"],
+                             "ways": ["refund_to_source", "wallet_credit"]},
+    "quality.benefit_of_doubt": {"for": ["quality"], "policy": ["bod_policy", "damage_sop"],
+                                 "ways": ["wallet_credit"]},
+    "quality.to_person": {"for": ["quality"], "policy": ["damage_sop", "bod_policy"]},
     "payment.duplicate_capture": {"for": ["payment_failed", "refund"],
                                   "policy": ["payment_failed_sop", "refund_policy"]},
     "payment.failed_debit": {"for": ["payment_failed", "refund"], "policy": ["payment_failed_sop", "refund_policy"]},
@@ -202,8 +208,7 @@ def evaluate(conn: psycopg.Connection, case: dict, claims: list[Claim], risk_ban
     elif issue == "cancellation":
         _cancellation(d, order["status"], paid)
     elif issue == "quality":
-        for c in claims or [Claim("order", "uncorroborated")]:
-            d.add(c.part, "person", "quality.to_person", "photo_check_not_built")
+        _items(d, claims, risk_band, unclear, profile, usage, paid, rules="quality")
     elif issue == "delivery_partner_behaviour":
         d.add("order", "person", "partner.to_person", "a_person_reviews_partner_reports")
     elif issue == "where_is_my_order":
@@ -227,8 +232,13 @@ def _already(d: Decider, part: str, paid: dict[str, dict], name: str | None = No
     return True
 
 
+SHOWN = {"item": "records_show_it_missing", "quality": "records_show_it_damaged"}
+
+
 def _items(d: Decider, claims: list[Claim], risk_band: str | None, unclear: bool, profile: dict, usage: dict,
-           paid: dict[str, dict]) -> None:
+           paid: dict[str, dict], rules: str = "item") -> None:
+    """claimed lines: a missing or wrong item (rules "item"), or a damaged one ("quality"). proven: refunded; not
+    proven: benefit of doubt within its limits, else a person."""
     lines = {f"line:{r['line_no']}": r for r in d.conn.execute(
         "select line_no, name, qty, unit_paise, status from orders.order_lines where order_id = %s",
         (d.case["order_id"],)).fetchall()}
@@ -250,19 +260,20 @@ def _items(d: Decider, claims: list[Claim], risk_band: str | None, unclear: bool
         if unclear:
             d.add(c.part, "person", "item.records_unclear", "records_in_conflict_or_unclear", name=name)
         elif c.status == "corroborated":
-            d.add(c.part, "remedy", "item.corroborated", "records_show_it_missing", amount=value, basis="proven",
-                  kind="refund", allowed=RULES["item.corroborated"]["ways"], name=name)
+            d.add(c.part, "remedy", f"{rules}.corroborated", SHOWN[rules], amount=value, basis="proven",
+                  kind="refund", allowed=RULES[f"{rules}.corroborated"]["ways"], name=name)
         elif not bod_open:
             why = ("risk_not_low" if risk_band != "low" else "too_many_earlier_claims")
-            d.add(c.part, "person", "item.to_person", why, name=name)
+            d.add(c.part, "person", f"{rules}.to_person", why, name=name)
         elif bod_used + value > limits["bod_cap_per_claim_paise"]:
-            d.add(c.part, "person", "item.to_person", "over_the_benefit_of_doubt_cap", name=name)
+            d.add(c.part, "person", f"{rules}.to_person", "over_the_benefit_of_doubt_cap", name=name)
         elif usage["bod_today_paise"] + bod_used + value > limits["bod_cap_per_day_paise"]:
-            d.add(c.part, "person", "item.to_person", "over_the_daily_benefit_of_doubt_cap", name=name)
+            d.add(c.part, "person", f"{rules}.to_person", "over_the_daily_benefit_of_doubt_cap", name=name)
         else:
             bod_used += value
-            d.add(c.part, "remedy", "item.benefit_of_doubt", "not_proven_small_claim_low_risk", amount=value,
-                  basis="benefit_of_doubt", kind="refund", allowed=RULES["item.benefit_of_doubt"]["ways"], name=name)
+            d.add(c.part, "remedy", f"{rules}.benefit_of_doubt", "not_proven_small_claim_low_risk", amount=value,
+                  basis="benefit_of_doubt", kind="refund", allowed=RULES[f"{rules}.benefit_of_doubt"]["ways"],
+                  name=name)
 
 
 def _payments(d: Decider, claims: list[Claim], unclear: bool, paid: dict[str, dict]) -> None:

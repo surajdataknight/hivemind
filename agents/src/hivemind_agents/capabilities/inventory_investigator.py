@@ -3,7 +3,8 @@ the pick and pack scans, the stock events and the store's incident log; staff in
 quarantined reader turns each into a label.
 
 findings: store.item_not_scanned (a line with no pick or pack scan), store.item_scanned (a named item that was
-packed, and into which bag), store.bags_packed, store.stock_out_before_pack (the item ran out just before packing
+packed, and into which bag), store.other_item_scanned (an item packed for the order that is on none of its lines:
+a wrong item went in), store.bags_packed, store.stock_out_before_pack (the item ran out just before packing
 and was not restocked in time), store.incident (an incident near the order's time, with its note's label).
 """
 
@@ -44,6 +45,12 @@ def run(task: Task, check: CheckInput) -> CheckResult:
             found.append(finding(task, check, "store.item_scanned",
                                  f"{line['name']} was scanned into bag {scan['bag']} at packing.", [scans_ref],
                                  facts={"sku": line["sku"], "bag": scan["bag"], "packed_at": scan["at"]}))
+    for sku, scan in packed.items():
+        if sku not in lines:
+            found.append(finding(task, check, "store.other_item_scanned",
+                                 f"An item that is on none of the order's lines ({sku}) was scanned into bag "
+                                 f"{scan['bag']} at packing.", [scans_ref, order_ref],
+                                 facts={"sku": sku, "bag": scan["bag"], "packed_at": scan["at"]}))
     bags = sorted({s["bag"] for s in packed.values() if s["bag"] is not None})
     if bags:
         found.append(finding(task, check, "store.bags_packed", f"The store packed the order into {len(bags)} bag(s).",

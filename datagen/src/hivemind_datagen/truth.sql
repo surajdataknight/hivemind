@@ -22,6 +22,16 @@ create table if not exists truth.fraud_rings (
   members jsonb not null    -- customer ids
 );
 
+-- the photo each photo fault's customer will send (blueprint s18): the business sees it only once it is sent
+create table if not exists truth.photos (
+  photo_id text primary key,
+  fault_id text not null,
+  customer_id text not null,
+  sku_shown text not null,  -- the item the photo shows
+  kind text not null,       -- intact, damaged, unclear, reused
+  data bytea not null       -- jpeg
+);
+
 create table if not exists truth.generation_runs (
   run_id text primary key,
   seed bigint not null,

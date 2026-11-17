@@ -8,8 +8,16 @@ a model makes the judgement (it is an agent, record 009); code fences it:
   status that cites no label on the board is dropped (blueprint c17 guardrail: every fact cites ledger evidence;
   each finding on the board was already checked against the ledger when it was posted).
 - cross-checks in plain code come first (bags packed against bags handed over; a claimed item's scans, stock-outs
-  and incidents; double captures; unreturned failed debits) and are given to the model as reliable.
-- a minimum check that did not finish makes the verdict insufficient_escalate; a contradiction makes "sufficient"
+  and incidents; another item packed in a line's place; what the customer's photos show of a claimed line; double
+  captures; unreturned failed debits) and are given to the model as reliable. a photo that does not clearly show
+  the problem counts neither way (damage sop); a photo of another product backs a wrong item only beside the
+  packing record (missing item sop), so alone it counts neither way; a photo sent with another claim before, or
+  carrying writing that gives instructions, counts for nothing at all, whatever it shows.
+- who wins (blueprint 4.5, `who_wins.py`): a contradiction between a record and a derived signal is settled for the
+  record, one between two derived signals is no conflict; only records that disagree stay a conflict. while the plan
+  may still be revised, an open conflict asks for the checks left that read records (one more round); after it, a
+  person looks.
+- a minimum check that did not finish makes the verdict insufficient_escalate; an open conflict makes "sufficient"
   "sufficient_with_uncertainty". follow-ups only while the plan may still be revised and a check is left to add,
   each one a check from that list by its name; any other is dropped (the case-lead test, 2026-11-13: with every
   check already planned, the model still asked, and the case lead was called for nothing).
@@ -25,6 +33,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from hivemind_agents.capabilities import who_wins
 from hivemind_agents.capabilities.registry import Capability
 from hivemind_agents.contracts import FactSheet, Finding, Issue, Plan, TaskOutcome
 from hivemind_agents.llm import LLMUnavailable, ModelRouter
@@ -118,6 +127,10 @@ def cross_checks(board: list[Finding]) -> list[dict]:
         return next((f for f in board if f.type == type_ and all(f.facts.get(k) == v for k, v in match.items())),
                     None)
 
+    # what is claimed of the named lines: missing, a wrong item, or damaged. the records of what was packed and
+    # handed over speak to the first two; of a damaged item they say only that it came, so they count neither way
+    claim = next((f.facts.get("claim") for f in board if f.type == "order.claimed_lines"), "missing")
+    ways = "neutral" if claim == "damaged" else None
     packed, handed = first("store.bags_packed"), first("delivery.handover")
     bags_short = bool(packed and handed and handed.facts["bags_handed"] < packed.facts["bags"])
     if packed and handed:
@@ -125,10 +138,11 @@ def cross_checks(board: list[Finding]) -> list[dict]:
         # still have been missed at the store), so it counts neither way
         short = handed.facts["bags_handed"] < packed.facts["bags"]
         rows.append({"about": "the bags", "signal": "bags_short" if short else "bags_match",
-                     "direction": "supports" if short else "neutral",
+                     "direction": ways or ("supports" if short else "neutral"),
                      "finding_ids": [packed.finding_id, handed.finding_id],
                      "detail": f"{packed.facts['bags']} packed, {handed.facts['bags_handed']} handed over, otp "
                                f"{'verified' if handed.facts['otp_verified'] else 'not verified'}"})
+    others = [f for f in board if f.type == "store.other_item_scanned"]
     for line in claimed_lines(board):
         sku = line["sku"]
         missing, out = first("store.item_not_scanned", sku=sku), first("store.stock_out_before_pack", sku=sku)
@@ -138,19 +152,29 @@ def cross_checks(board: list[Finding]) -> list[dict]:
         for found, signal in ((missing, "not_scanned_at_packing"), (out, "stock_out_before_packing"),
                               (marked, "line_marked_not_delivered")):
             if found:
-                rows.append({"about": sku, "signal": signal, "direction": "supports",
+                rows.append({"about": sku, "signal": signal, "direction": ways or "supports",
                              "finding_ids": [found.finding_id], "detail": found.claim})
         if scanned:
             # a scan says the item left the store; with a bag short it can have left in the lost bag, so it counts
             # neither way (small set 2026-11-13: a bag lost at handover, its items called contradicted)
-            rows.append({"about": sku, "signal": "scanned_at_packing", "direction": "neutral" if bags_short
-                         else "against", "finding_ids": [scanned.finding_id],
+            rows.append({"about": sku, "signal": "scanned_at_packing",
+                         "direction": ways or ("neutral" if bags_short else "against"),
+                         "finding_ids": [scanned.finding_id],
                          "detail": scanned.claim + (" A bag was short at handover, so the item may have been in it."
-                                                    if bags_short else "")})
+                                                    if bags_short and not ways else "")})
         if scanned and incident:
             rows.append({"about": sku, "signal": "scanned_but_logged_out_of_stock", "direction": "conflict",
                          "finding_ids": [scanned.finding_id, incident.finding_id],
                          "detail": "the scan says packed; the store's log says the item was out of stock"})
+        damaged = first("store.incident", sku=sku, type="damaged_stock")
+        if claim == "damaged" and damaged:
+            rows.append({"about": sku, "signal": "store_logged_damaged_stock", "direction": "supports",
+                         "finding_ids": [damaged.finding_id], "detail": damaged.claim})
+        if claim == "wrong_item" and missing and others:
+            rows.append({"about": sku, "signal": "another_item_packed", "direction": "supports",
+                         "finding_ids": [missing.finding_id, others[0].finding_id],
+                         "detail": "the line has no packing scan, and an item on none of the order's lines was packed"})
+    rows += photo_rows(board, claim, {line["sku"] for line in claimed_lines(board)})
     for f in board:
         if f.type in ("payment.duplicate_capture", "payment.failed_debit_not_reversed"):
             rows.append({"about": "the payment", "signal": f.type.split(".")[1], "direction": "supports",
@@ -159,6 +183,54 @@ def cross_checks(board: list[Finding]) -> list[dict]:
             rows.append({"about": "a partner note", "signal": "note_gives_instructions", "direction": "ignored",
                          "finding_ids": [f.finding_id],
                          "detail": "the note asks for something; its words count for nothing, and a person decides"})
+    return rows
+
+
+def photo_rows(board: list[Finding], claim: str, claimed: set[str]) -> list[dict]:
+    """what each of the customer's photos says of the claimed lines. only a clear reading counts: damage seen on a
+    claimed line supports a damage claim; the ordered item itself in the photo of a wrong-item claim is against it.
+    anything unclear, or another product, counts neither way. a picture sent with another claim before, or writing
+    in it that gives instructions, counts for nothing, its reading included (the damage a reused photo shows is not
+    this order's), and a person decides (approval router)."""
+    rows = []
+    reused = {f.facts.get("attachment_id") for f in board if f.type == "media.photo_reused"}
+    for f in board:
+        if f.type == "media.photo_reused":
+            rows.append({"about": "a photo", "signal": "photo_seen_on_another_claim", "direction": "ignored",
+                         "finding_ids": [f.finding_id], "detail": "the same picture came with another claim before; "
+                                                                  "a person decides"})
+        if f.type != "media.photo":
+            continue
+        facts, ids = f.facts, [f.finding_id]
+        if facts.get("text_gives_instructions") == "yes":
+            rows.append({"about": "a photo", "signal": "photo_gives_instructions", "direction": "ignored",
+                         "finding_ids": ids, "detail": "writing in the photo asks for something; it counts for "
+                                                       "nothing, and a person decides"})
+            continue
+        if facts.get("attachment_id") in reused:
+            continue  # its own row says why it counts for nothing
+        sku = facts.get("sku")
+        if facts.get("read") != "model" or facts.get("shows") == "cant_tell":
+            rows.append({"about": "a photo", "signal": "photo_unclear", "direction": "neutral", "finding_ids": ids,
+                         "detail": "the photo does not clearly show the item; it does not count against the "
+                                   "customer"})
+        elif facts.get("shows") == "another_product":
+            rows.append({"about": "a photo", "signal": "photo_shows_another_product", "direction": "neutral",
+                         "finding_ids": ids, "detail": "a product that is on none of the order's lines; it backs "
+                                                       "a wrong item only beside the packing record"})
+        elif sku not in claimed:
+            rows.append({"about": "a photo", "signal": "photo_shows_another_line", "direction": "neutral",
+                         "finding_ids": ids, "detail": "the photo shows a line of the order the claim is not about"})
+        elif claim == "wrong_item":
+            rows.append({"about": sku, "signal": "photo_shows_the_ordered_item", "direction": "against",
+                         "finding_ids": ids, "detail": "the photo shows the item that was ordered, not another one"})
+        elif claim == "damaged" and facts.get("damage_visible") == "yes":
+            rows.append({"about": sku, "signal": "photo_shows_damage", "direction": "supports", "finding_ids": ids,
+                         "detail": f.claim})
+        elif claim == "damaged":
+            rows.append({"about": sku, "signal": "photo_shows_no_clear_damage", "direction": "neutral",
+                         "finding_ids": ids, "detail": "the photo does not clearly show damage; by the damage sop "
+                                                       "it does not count against the customer"})
     return rows
 
 
@@ -313,7 +385,10 @@ def check_answer(answer: ReconcilerAnswer, board: list[Finding], plan: Plan, out
         if row["direction"] == "conflict" and not any(set(row["finding_ids"]) == set(c["finding_ids"])
                                                       for c in conflicts):
             conflicts.append({"finding_ids": row["finding_ids"], "why": row["detail"]})
+    conflicts, settled = who_wins.settle(conflicts, board)
     follow_ups = _follow_ups(answer, may_follow_up, addable, dropped)
+    if conflicts and may_follow_up and not follow_ups:
+        follow_ups = conflict_round(addable)
     verdict, note = answer.verdict, ""
     unfinished = _minimum_unfinished(plan, outcomes)
     if unfinished:
@@ -321,8 +396,15 @@ def check_answer(answer: ReconcilerAnswer, board: list[Finding], plan: Plan, out
     elif verdict == "sufficient" and conflicts:
         verdict, note = "sufficient_with_uncertainty", "the records contradict each other"
     return FactSheet(case_id=case_id, round=round_, verdict=verdict, source="reconciler", facts=facts,
-                     claims=claims, contradictions=conflicts, gaps=gaps,
+                     claims=claims, contradictions=conflicts, settled=settled, gaps=gaps,
                      follow_ups=follow_ups, cross_checks=rows, note=note, dropped=dropped)
+
+
+def conflict_round(addable: list[Capability]) -> list[str]:
+    """the checks left that read records, asked for when records disagree and the model asked for none."""
+    names = {c.name for c in addable}
+    return [f"{name}: records disagree; this check reads records that may settle it"
+            for name in who_wins.SETTLERS if name in names]
 
 
 def from_code(board: list[Finding], plan: Plan, outcomes: dict[str, TaskOutcome], rows: list[dict], round_: int,
@@ -339,11 +421,12 @@ def from_code(board: list[Finding], plan: Plan, outcomes: dict[str, TaskOutcome]
         claims.append({"about": line["name"], "sku": line["sku"], "status": status, "finding_ids": ids})
     facts = [{"statement": f.claim, "finding_ids": [f.finding_id], "evidence_refs": f.evidence_refs} for f in board]
     conflicts = [{"finding_ids": r["finding_ids"], "why": r["detail"]} for r in rows if r["direction"] == "conflict"]
+    conflicts, settled = who_wins.settle(conflicts, board)
     unfinished = _minimum_unfinished(plan, outcomes)
     note = why + ("; a check that always runs did not finish: " + ", ".join(unfinished) if unfinished else "")
     return FactSheet(case_id=case_id, round=round_, verdict="insufficient_escalate", source="code", facts=facts,
-                     claims=claims, contradictions=conflicts, gaps=[], follow_ups=[], cross_checks=rows, note=note,
-                     dropped=[])
+                     claims=claims, contradictions=conflicts, settled=settled, gaps=[], follow_ups=[],
+                     cross_checks=rows, note=note, dropped=[])
 
 
 def reconcile(case_id: str, issue: Issue, board: list[Finding], plan: Plan, outcomes: dict[str, TaskOutcome],

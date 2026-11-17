@@ -3,7 +3,7 @@
   "info": {
     "title": "HiveMind simulated business",
     "description": "apis of the simulated quick-commerce grocery business. money is integer paise; times are rfc 3339 utc; errors are rfc 9457 problem details. every read carries an evidence_id. every api except the fake sign-in needs a case token (`Authorization: Bearer ...`); the customer comes from that token, never from the url.",
-    "version": "0.6.0"
+    "version": "0.8.0"
   },
   "paths": {
     "/v1/clock": {
@@ -1773,7 +1773,7 @@
         "tags": [
           "support"
         ],
-        "summary": "the open case for this customer, order and issue; opened if there is none",
+        "summary": "the open case for this customer, order and issue; opened if there is none, or the last resolved one reopened when asked",
         "operationId": "openCase",
         "parameters": [
           {
@@ -1969,6 +1969,299 @@
         }
       }
     },
+    "/v1/attachments": {
+      "post": {
+        "tags": [
+          "support"
+        ],
+        "summary": "keep a photo the customer sends, cleaned to its pixels",
+        "operationId": "uploadAttachment",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttachmentUpload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Attachment"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        }
+      }
+    },
+    "/v1/cases/{case_id}/attachments": {
+      "post": {
+        "tags": [
+          "support"
+        ],
+        "summary": "the case takes the customer's photos; a photo another case took is refused",
+        "operationId": "attachToCase",
+        "parameters": [
+          {
+            "name": "case_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^CASE-[0-9A-F]{12}$",
+              "examples": [
+                "CASE-0123456789AB"
+              ],
+              "title": "Case Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttachmentLinkRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachmentList"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        }
+      }
+    },
+    "/v1/attachments/{attachment_id}": {
+      "get": {
+        "tags": [
+          "support"
+        ],
+        "summary": "a photo of the customer's, and whether the same picture came with another case before",
+        "operationId": "getAttachment",
+        "parameters": [
+          {
+            "name": "attachment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^ATT-[0-9A-F]{12}$",
+              "examples": [
+                "ATT-0123456789AB"
+              ],
+              "title": "Attachment Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachmentResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        }
+      }
+    },
     "/v1/cases/{case_id}/eligibility": {
       "post": {
         "tags": [
@@ -2085,7 +2378,7 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^CASE-[0-9A-F]{12}:(remedy:\\d{1,2}|cancel|outcome:\\d{1,6})$",
+              "pattern": "^CASE-[0-9A-F]{12}:(remedy:\\d{1,2}|cancel|outcome:\\d{1,6}|approval:APR-[0-9A-F]{12})$",
               "description": "<case id>:remedy:<n>, <case id>:cancel or <case id>:outcome:<n>; the same key with the same request returns the first answer",
               "title": "Idempotency-Key"
             },
@@ -2196,7 +2489,7 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^CASE-[0-9A-F]{12}:(remedy:\\d{1,2}|cancel|outcome:\\d{1,6})$",
+              "pattern": "^CASE-[0-9A-F]{12}:(remedy:\\d{1,2}|cancel|outcome:\\d{1,6}|approval:APR-[0-9A-F]{12})$",
               "description": "<case id>:remedy:<n>, <case id>:cancel or <case id>:outcome:<n>; the same key with the same request returns the first answer",
               "title": "Idempotency-Key"
             },
@@ -2307,7 +2600,7 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^CASE-[0-9A-F]{12}:(remedy:\\d{1,2}|cancel|outcome:\\d{1,6})$",
+              "pattern": "^CASE-[0-9A-F]{12}:(remedy:\\d{1,2}|cancel|outcome:\\d{1,6}|approval:APR-[0-9A-F]{12})$",
               "description": "<case id>:remedy:<n>, <case id>:cancel or <case id>:outcome:<n>; the same key with the same request returns the first answer",
               "title": "Idempotency-Key"
             },
@@ -2418,7 +2711,7 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^CASE-[0-9A-F]{12}:(remedy:\\d{1,2}|cancel|outcome:\\d{1,6})$",
+              "pattern": "^CASE-[0-9A-F]{12}:(remedy:\\d{1,2}|cancel|outcome:\\d{1,6}|approval:APR-[0-9A-F]{12})$",
               "description": "<case id>:remedy:<n>, <case id>:cancel or <case id>:outcome:<n>; the same key with the same request returns the first answer",
               "title": "Idempotency-Key"
             },
@@ -2514,6 +2807,670 @@
           }
         }
       }
+    },
+    "/v1/tickets": {
+      "post": {
+        "tags": [
+          "support"
+        ],
+        "summary": "the case's one ticket for a person, opened, updated or opened again",
+        "operationId": "openTicket",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TicketRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenedTicket"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        }
+      }
+    },
+    "/v1/tickets/{ticket_id}/events": {
+      "post": {
+        "tags": [
+          "support"
+        ],
+        "summary": "the customer wrote again or answered, an approved action was refused, or the case was closed",
+        "operationId": "addTicketEvent",
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^TKT-[0-9A-F]{6,10}$",
+              "examples": [
+                "TKT-0123456789"
+              ],
+              "title": "Ticket Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TicketEventRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ticket"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        }
+      }
+    },
+    "/v1/console/executives": {
+      "get": {
+        "tags": [
+          "console"
+        ],
+        "summary": "fake staff sign-in: the made-up executives",
+        "operationId": "listExecutives",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutiveList"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/console/sessions": {
+      "post": {
+        "tags": [
+          "console"
+        ],
+        "summary": "fake staff sign-in: a console token, no password asked",
+        "operationId": "consoleSignIn",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsoleSessionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleSession"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/console/tickets": {
+      "get": {
+        "tags": [
+          "console"
+        ],
+        "summary": "tickets, open ones by default, high priority first",
+        "operationId": "listTickets",
+        "parameters": [
+          {
+            "name": "which",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "open",
+                "all"
+              ],
+              "type": "string",
+              "default": "open",
+              "title": "Which"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketList"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        }
+      }
+    },
+    "/v1/console/tickets/{ticket_id}": {
+      "get": {
+        "tags": [
+          "console"
+        ],
+        "summary": "one ticket: the case file, its history and what may be approved",
+        "operationId": "getTicket",
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^TKT-[0-9A-F]{6,10}$",
+              "examples": [
+                "TKT-0123456789"
+              ],
+              "title": "Ticket Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketView"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        }
+      }
+    },
+    "/v1/console/tickets/{ticket_id}/decision": {
+      "post": {
+        "tags": [
+          "console"
+        ],
+        "summary": "approve, reject or ask the customer; hivemind carries the decision to the customer",
+        "operationId": "decideTicket",
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^TKT-[0-9A-F]{6,10}$",
+              "examples": [
+                "TKT-0123456789"
+              ],
+              "title": "Ticket Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TicketDecisionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ticket"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        }
+      }
+    },
+    "/v1/events": {
+      "get": {
+        "tags": [
+          "events"
+        ],
+        "summary": "outbox events after a position, oldest first",
+        "operationId": "listEvents",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "After"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventList"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2543,6 +3500,203 @@
         ],
         "title": "ActionPart"
       },
+      "Attachment": {
+        "properties": {
+          "attachment_id": {
+            "type": "string",
+            "title": "Attachment Id"
+          },
+          "customer_id": {
+            "type": "string",
+            "title": "Customer Id"
+          },
+          "case_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Case Id",
+            "description": "the case that took the photo; none until one does"
+          },
+          "content_type": {
+            "type": "string",
+            "const": "image/jpeg",
+            "title": "Content Type",
+            "description": "every photo is kept as a jpeg made again from its pixels"
+          },
+          "width": {
+            "type": "integer",
+            "title": "Width"
+          },
+          "height": {
+            "type": "integer",
+            "title": "Height"
+          },
+          "sha256": {
+            "type": "string",
+            "title": "Sha256"
+          },
+          "uploaded_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Uploaded At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "attachment_id",
+          "customer_id",
+          "case_id",
+          "content_type",
+          "width",
+          "height",
+          "sha256",
+          "uploaded_at"
+        ],
+        "title": "Attachment"
+      },
+      "AttachmentLinkRequest": {
+        "properties": {
+          "attachment_ids": {
+            "items": {
+              "type": "string",
+              "pattern": "^ATT-[0-9A-F]{12}$",
+              "examples": [
+                "ATT-0123456789AB"
+              ]
+            },
+            "type": "array",
+            "maxItems": 5,
+            "minItems": 1,
+            "title": "Attachment Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "attachment_ids"
+        ],
+        "title": "AttachmentLinkRequest"
+      },
+      "AttachmentList": {
+        "properties": {
+          "attachments": {
+            "items": {
+              "$ref": "#/components/schemas/Attachment"
+            },
+            "type": "array",
+            "title": "Attachments"
+          }
+        },
+        "type": "object",
+        "required": [
+          "attachments"
+        ],
+        "title": "AttachmentList"
+      },
+      "AttachmentResponse": {
+        "properties": {
+          "evidence_id": {
+            "type": "string",
+            "title": "Evidence Id",
+            "description": "ev_ + the first 32 hex characters of the sha-256 of the body without this field"
+          },
+          "attachment_id": {
+            "type": "string",
+            "title": "Attachment Id"
+          },
+          "customer_id": {
+            "type": "string",
+            "title": "Customer Id"
+          },
+          "case_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Case Id",
+            "description": "the case that took the photo; none until one does"
+          },
+          "content_type": {
+            "type": "string",
+            "const": "image/jpeg",
+            "title": "Content Type",
+            "description": "every photo is kept as a jpeg made again from its pixels"
+          },
+          "width": {
+            "type": "integer",
+            "title": "Width"
+          },
+          "height": {
+            "type": "integer",
+            "title": "Height"
+          },
+          "sha256": {
+            "type": "string",
+            "title": "Sha256"
+          },
+          "uploaded_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Uploaded At"
+          },
+          "data_base64": {
+            "type": "string",
+            "title": "Data Base64"
+          },
+          "seen_on_other_claims": {
+            "$ref": "#/components/schemas/EarlierClaims",
+            "description": "the same picture (a near copy by its fingerprint) sent earlier with another case"
+          }
+        },
+        "type": "object",
+        "required": [
+          "evidence_id",
+          "attachment_id",
+          "customer_id",
+          "case_id",
+          "content_type",
+          "width",
+          "height",
+          "sha256",
+          "uploaded_at",
+          "data_base64",
+          "seen_on_other_claims"
+        ],
+        "title": "AttachmentResponse"
+      },
+      "AttachmentUpload": {
+        "properties": {
+          "content_type": {
+            "type": "string",
+            "enum": [
+              "image/jpeg",
+              "image/png"
+            ],
+            "title": "Content Type"
+          },
+          "data_base64": {
+            "type": "string",
+            "maxLength": 2700000,
+            "minLength": 4,
+            "title": "Data Base64",
+            "description": "the image, base64; at most 2 MB"
+          }
+        },
+        "type": "object",
+        "required": [
+          "content_type",
+          "data_base64"
+        ],
+        "title": "AttachmentUpload"
+      },
       "CancelRequest": {
         "properties": {
           "case_id": {
@@ -2560,6 +3714,22 @@
             "additionalProperties": true,
             "type": "object",
             "title": "Decision"
+          },
+          "approval_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^APR-[0-9A-F]{12}$",
+                "examples": [
+                  "APR-0123456789AB"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Id",
+            "description": "an executive's approval to cancel after packing started"
           }
         },
         "type": "object",
@@ -2691,7 +3861,9 @@
               "refund",
               "payment_failed",
               "delivery_partner_behaviour",
-              "offers_coupons"
+              "offers_coupons",
+              "safety",
+              "legal"
             ],
             "title": "Issue Type"
           },
@@ -2759,9 +3931,17 @@
               "refund",
               "payment_failed",
               "delivery_partner_behaviour",
-              "offers_coupons"
+              "offers_coupons",
+              "safety",
+              "legal"
             ],
             "title": "Issue Type"
+          },
+          "reopen": {
+            "type": "boolean",
+            "title": "Reopen",
+            "description": "with no open case about this, reopen the last resolved one (the customer disputes its outcome) instead of opening a new one",
+            "default": false
           }
         },
         "type": "object",
@@ -2870,6 +4050,30 @@
         ],
         "title": "ClaimCounts"
       },
+      "Claimable": {
+        "properties": {
+          "part": {
+            "type": "string",
+            "title": "Part"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "max_amount_paise": {
+            "type": "integer",
+            "title": "Max Amount Paise",
+            "description": "the most the business's records allow for this part"
+          }
+        },
+        "type": "object",
+        "required": [
+          "part",
+          "name",
+          "max_amount_paise"
+        ],
+        "title": "Claimable"
+      },
       "ClaimedPart": {
         "properties": {
           "part": {
@@ -2943,6 +4147,49 @@
         ],
         "title": "ClockResponse"
       },
+      "ConsoleSession": {
+        "properties": {
+          "console_token": {
+            "type": "string",
+            "title": "Console Token"
+          },
+          "executive_id": {
+            "type": "string",
+            "title": "Executive Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "console_token",
+          "executive_id",
+          "name",
+          "expires_at"
+        ],
+        "title": "ConsoleSession"
+      },
+      "ConsoleSessionRequest": {
+        "properties": {
+          "executive_id": {
+            "type": "string",
+            "pattern": "^EXEC-\\d{2}$",
+            "title": "Executive Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "executive_id"
+        ],
+        "title": "ConsoleSessionRequest"
+      },
       "DailyUsage": {
         "properties": {
           "bod_today_paise": {
@@ -2968,6 +4215,110 @@
           "global_auto_today_paise"
         ],
         "title": "DailyUsage"
+      },
+      "DecisionPart": {
+        "properties": {
+          "part": {
+            "type": "string",
+            "pattern": "^(line:\\d{1,3}|capture:CAP-[0-9A-Z]{6,12}|intent:PI-[0-9A-Z]{6,12}|order)$",
+            "title": "Part",
+            "description": "what a remedy pays for: an order line, an extra capture, a failed debit, or the whole order",
+            "examples": [
+              "line:2"
+            ]
+          },
+          "amount_paise": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Amount Paise",
+            "description": "money in integer paise (1 rupee = 100 paise)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "part",
+          "amount_paise"
+        ],
+        "title": "DecisionPart"
+      },
+      "DecisionRecordRow": {
+        "properties": {
+          "decision_record_id": {
+            "type": "string",
+            "title": "Decision Record Id"
+          },
+          "route": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Route"
+          },
+          "route_why": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Route Why"
+          },
+          "actions": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actions"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "decision_record_id",
+          "route",
+          "route_why",
+          "actions",
+          "created_at"
+        ],
+        "title": "DecisionRecordRow"
+      },
+      "EarlierClaims": {
+        "properties": {
+          "same_customer": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Same Customer",
+            "description": "photos on this customer's other cases that are the same picture"
+          },
+          "other_customers": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Other Customers",
+            "description": "photos on other customers' cases that are the same picture"
+          }
+        },
+        "type": "object",
+        "required": [
+          "same_customer",
+          "other_customers"
+        ],
+        "title": "EarlierClaims"
       },
       "EligibilityRequest": {
         "properties": {
@@ -3247,6 +4598,56 @@
           "policy_refs"
         ],
         "title": "EligiblePart"
+      },
+      "EventList": {
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/OutboxEvent"
+            },
+            "type": "array",
+            "title": "Events"
+          }
+        },
+        "type": "object",
+        "required": [
+          "events"
+        ],
+        "title": "EventList"
+      },
+      "Executive": {
+        "properties": {
+          "executive_id": {
+            "type": "string",
+            "title": "Executive Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "executive_id",
+          "name"
+        ],
+        "title": "Executive"
+      },
+      "ExecutiveList": {
+        "properties": {
+          "executives": {
+            "items": {
+              "$ref": "#/components/schemas/Executive"
+            },
+            "type": "array",
+            "title": "Executives"
+          }
+        },
+        "type": "object",
+        "required": [
+          "executives"
+        ],
+        "title": "ExecutiveList"
       },
       "GatewayEvent": {
         "properties": {
@@ -3680,7 +5081,9 @@
               "refund",
               "payment_failed",
               "delivery_partner_behaviour",
-              "offers_coupons"
+              "offers_coupons",
+              "safety",
+              "legal"
             ],
             "title": "Issue Type"
           },
@@ -3715,6 +5118,42 @@
             "type": "boolean",
             "title": "Opened",
             "description": "true when this call opened the case; false when it was already open"
+          },
+          "reopened": {
+            "type": "boolean",
+            "title": "Reopened",
+            "description": "true when this call reopened a resolved case",
+            "default": false
+          },
+          "disputes": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Disputes",
+            "description": "how many times the case was reopened after it was resolved",
+            "default": 0
+          },
+          "ticket_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticket Id",
+            "description": "the case's ticket, if a person was asked to decide"
+          },
+          "ticket_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticket Status"
           }
         },
         "type": "object",
@@ -3729,6 +5168,116 @@
           "opened"
         ],
         "title": "OpenedCase"
+      },
+      "OpenedTicket": {
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "title": "Ticket Id"
+          },
+          "case_id": {
+            "type": "string",
+            "title": "Case Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "OPEN",
+              "INFO_REQUESTED",
+              "APPROVED",
+              "REJECTED",
+              "CLOSED"
+            ],
+            "title": "Status"
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "high"
+            ],
+            "title": "Priority"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "handoff": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Handoff"
+          },
+          "risk_explanation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk Explanation"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "opened": {
+            "type": "boolean",
+            "title": "Opened",
+            "description": "true when this call opened the ticket; false when it updated or reopened it"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ticket_id",
+          "case_id",
+          "status",
+          "priority",
+          "summary",
+          "reason",
+          "handoff",
+          "risk_explanation",
+          "decision",
+          "decided_by",
+          "created_at",
+          "updated_at",
+          "opened"
+        ],
+        "title": "OpenedTicket"
       },
       "OrderHistoryResponse": {
         "properties": {
@@ -4029,6 +5578,53 @@
         ],
         "title": "OrderSummary"
       },
+      "OutboxEvent": {
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "title": "Seq"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "type": {
+            "type": "string",
+            "title": "Type"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          },
+          "time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Time"
+          },
+          "data": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Data"
+          }
+        },
+        "type": "object",
+        "required": [
+          "seq",
+          "id",
+          "type",
+          "subject",
+          "time",
+          "data"
+        ],
+        "title": "OutboxEvent"
+      },
       "OutcomeRecorded": {
         "properties": {
           "case_id": {
@@ -4083,7 +5679,9 @@
             "enum": [
               "to_a_person",
               "nothing_owed",
-              "already_refunded"
+              "already_refunded",
+              "rejected_by_person",
+              "taken_up_by_person"
             ],
             "title": "Outcome"
           },
@@ -4875,20 +6473,35 @@
           },
           "eligibility": {
             "$ref": "#/components/schemas/EligibilityRequest",
-            "description": "the same inputs the eligibility answer came from; the gateway runs the rules again on them"
+            "description": "the same inputs the eligibility answer came from; the gateway runs the rules again on them (not read with an approval)"
           },
           "decision": {
             "additionalProperties": true,
             "type": "object",
             "title": "Decision",
             "description": "hivemind's decision record for this action; the gateway adds the actions and keeps it"
+          },
+          "approval_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^APR-[0-9A-F]{12}$",
+                "examples": [
+                  "APR-0123456789AB"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Id",
+            "description": "an executive's approval: the parts it names, at no more than it approved, on a case a person decided"
           }
         },
         "type": "object",
         "required": [
           "case_id",
-          "parts",
-          "eligibility"
+          "parts"
         ],
         "title": "RefundRequest"
       },
@@ -5366,6 +6979,594 @@
           "last_resolutions"
         ],
         "title": "SupportProfileResponse"
+      },
+      "Ticket": {
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "title": "Ticket Id"
+          },
+          "case_id": {
+            "type": "string",
+            "title": "Case Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "OPEN",
+              "INFO_REQUESTED",
+              "APPROVED",
+              "REJECTED",
+              "CLOSED"
+            ],
+            "title": "Status"
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "high"
+            ],
+            "title": "Priority"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "handoff": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Handoff"
+          },
+          "risk_explanation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk Explanation"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ticket_id",
+          "case_id",
+          "status",
+          "priority",
+          "summary",
+          "reason",
+          "handoff",
+          "risk_explanation",
+          "decision",
+          "decided_by",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "Ticket"
+      },
+      "TicketCase": {
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "title": "Case Id"
+          },
+          "customer_id": {
+            "type": "string",
+            "title": "Customer Id"
+          },
+          "customer_name": {
+            "type": "string",
+            "title": "Customer Name"
+          },
+          "order_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Id"
+          },
+          "issue_type": {
+            "type": "string",
+            "title": "Issue Type"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "case_id",
+          "customer_id",
+          "customer_name",
+          "order_id",
+          "issue_type",
+          "state",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "TicketCase"
+      },
+      "TicketDecisionRequest": {
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "approve",
+              "reject",
+              "ask"
+            ],
+            "title": "Decision"
+          },
+          "way": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "refund_to_source",
+                  "wallet_credit",
+                  "cancel",
+                  "none"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Way",
+            "description": "approve: pay to the card, to the wallet, cancel the order, or take it up with nothing paid"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/DecisionPart"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Parts"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "reject: records_show_it_arrived, records_show_no_fault, already_put_right or cannot_be_confirmed"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question",
+            "description": "ask: the question for the customer"
+          }
+        },
+        "type": "object",
+        "required": [
+          "decision"
+        ],
+        "title": "TicketDecisionRequest"
+      },
+      "TicketEvent": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "title": "Type"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Payload"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          },
+          "by_whom": {
+            "type": "string",
+            "title": "By Whom"
+          }
+        },
+        "type": "object",
+        "required": [
+          "type",
+          "payload",
+          "at",
+          "by_whom"
+        ],
+        "title": "TicketEvent"
+      },
+      "TicketEventRequest": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "customer_followup",
+              "customer_answer",
+              "action_refused",
+              "closed"
+            ],
+            "title": "Type"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text",
+            "description": "the customer's words, personal data as tokens"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "title": "TicketEventRequest"
+      },
+      "TicketList": {
+        "properties": {
+          "tickets": {
+            "items": {
+              "$ref": "#/components/schemas/TicketRow"
+            },
+            "type": "array",
+            "title": "Tickets"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tickets"
+        ],
+        "title": "TicketList"
+      },
+      "TicketRequest": {
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "pattern": "^CASE-[0-9A-F]{12}$",
+            "title": "Case Id",
+            "examples": [
+              "CASE-0123456789AB"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,59}$",
+            "title": "Reason",
+            "description": "why a person decides, as a short code"
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Summary",
+            "description": "the handoff summary for the executive"
+          },
+          "handoff": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Handoff",
+            "description": "the case file: what was claimed and checked, what the rules allow, open questions, the suggested next step; `claims` names the parts that may be approved"
+          },
+          "risk_explanation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk Explanation",
+            "description": "for the executive only"
+          }
+        },
+        "type": "object",
+        "required": [
+          "case_id",
+          "reason",
+          "summary"
+        ],
+        "title": "TicketRequest"
+      },
+      "TicketRow": {
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "title": "Ticket Id"
+          },
+          "case_id": {
+            "type": "string",
+            "title": "Case Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "OPEN",
+              "INFO_REQUESTED",
+              "APPROVED",
+              "REJECTED",
+              "CLOSED"
+            ],
+            "title": "Status"
+          },
+          "priority": {
+            "type": "string",
+            "title": "Priority"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "issue_type": {
+            "type": "string",
+            "title": "Issue Type"
+          },
+          "order_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Id"
+          },
+          "customer_id": {
+            "type": "string",
+            "title": "Customer Id"
+          },
+          "customer_name": {
+            "type": "string",
+            "title": "Customer Name"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ticket_id",
+          "case_id",
+          "status",
+          "priority",
+          "reason",
+          "issue_type",
+          "order_id",
+          "customer_id",
+          "customer_name",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "TicketRow"
+      },
+      "TicketView": {
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "title": "Ticket Id"
+          },
+          "case_id": {
+            "type": "string",
+            "title": "Case Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "OPEN",
+              "INFO_REQUESTED",
+              "APPROVED",
+              "REJECTED",
+              "CLOSED"
+            ],
+            "title": "Status"
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "high"
+            ],
+            "title": "Priority"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "handoff": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Handoff"
+          },
+          "risk_explanation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk Explanation"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "case": {
+            "$ref": "#/components/schemas/TicketCase"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/TicketEvent"
+            },
+            "type": "array",
+            "title": "Events"
+          },
+          "decision_records": {
+            "items": {
+              "$ref": "#/components/schemas/DecisionRecordRow"
+            },
+            "type": "array",
+            "title": "Decision Records"
+          },
+          "claimable": {
+            "items": {
+              "$ref": "#/components/schemas/Claimable"
+            },
+            "type": "array",
+            "title": "Claimable",
+            "description": "what may be approved now (an open ticket only)"
+          },
+          "can_cancel": {
+            "type": "boolean",
+            "title": "Can Cancel"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ticket_id",
+          "case_id",
+          "status",
+          "priority",
+          "summary",
+          "reason",
+          "handoff",
+          "risk_explanation",
+          "decision",
+          "decided_by",
+          "created_at",
+          "updated_at",
+          "case",
+          "events",
+          "decision_records",
+          "claimable",
+          "can_cancel"
+        ],
+        "title": "TicketView"
       },
       "TripResponse": {
         "properties": {

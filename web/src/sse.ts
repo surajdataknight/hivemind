@@ -17,6 +17,7 @@ export type ServerMessage = {
   kind: string;
   case_id: string | null;
   chips: Chip[];
+  photo_ids?: string[]; // photos the customer sent with the message
   created_at: string;
 };
 
