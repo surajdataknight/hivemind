@@ -437,7 +437,7 @@ def test_30_a_missing_item_with_no_order_said_asks_which_delivered_order(chat_as
     model.intakes.append(NO_EXTRA_CHECKS)
     labels = side_calls(model)
     done = chat.press(chips[-1])
-    check(done, "waiting_for_person", calls=1 + side_calls(model) - labels, state="AWAITING_HUMAN",
+    check(done, "waiting_for_person", calls=1 + side_calls(model) - labels, state="AWAITING_HUMAN", live=live,
           has=("a missing or wrong item",))
     (case,) = cases()
     assert (case["issue_type"], case["order_id"]) == ("item_missing_or_wrong", delivered[-1])
@@ -478,6 +478,9 @@ def _line_names(data, order_id):
     return list(dict.fromkeys(r["name"] for r in rows))
 
 
+PROVEN_MISS = "refunded"  # the store_miss fault's first line is missing and the records prove it: money owed
+
+
 def test_32_a_missing_item_with_no_item_said_asks_which_item(chat_as, data, model, cases, live):
     """the order is known but no item was named: HiveMind asks which, with a button per line of the order, and
     the case is worked on the item pressed; no case is opened before the answer."""
@@ -495,8 +498,10 @@ def test_32_a_missing_item_with_no_item_said_asks_which_item(chat_as, data, mode
     model.intakes.append(NO_EXTRA_CHECKS)
     labels = side_calls(model)
     done = chat.press(chips[0])
-    # the case lead, the side calls, the reply: the item pressed is worked (a small claim: benefit of the doubt)
-    check(done, "wallet_credited", calls=2 + side_calls(model) - labels, state="RESOLVED", has=(chips[0]["text"],))
+    # the case lead, the side calls, the reply: the item pressed is worked. the scripted reconciler leaves the claim
+    # unproven (a small claim: benefit of the doubt); a real one reads the store's records, which prove the miss
+    check(done, PROVEN_MISS if live else "wallet_credited", calls=2 + side_calls(model) - labels, state="RESOLVED",
+          live=live, has=(chips[0]["text"],))
     (case,) = cases()
     assert (case["issue_type"], case["order_id"]) == ("item_missing_or_wrong", fault["order_id"])
     assert chat.stored()[-1]["meta"]["intake"]["issues"][0]["items_mentioned"] == [chips[0]["text"]]
@@ -524,6 +529,7 @@ def test_33_an_answer_that_is_not_clean_gets_the_question_once_more_then_is_read
 
     model.intakes.append(NO_EXTRA_CHECKS)
     done = chat.say("the " + third["message"]["chips"][0]["text"])  # a clean typed answer at last
-    check(done, "wallet_credited", state="RESOLVED", has=(third["message"]["chips"][0]["text"],))
+    check(done, PROVEN_MISS if live else "wallet_credited", state="RESOLVED",
+          has=(third["message"]["chips"][0]["text"],))
     (case,) = cases()
     assert case["order_id"] == fault["order_id"]

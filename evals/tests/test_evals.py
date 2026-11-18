@@ -231,7 +231,7 @@ def test_a_case_on_another_order_is_a_wrong_order(small_set, service, shop, mode
     other = next(o["order_id"] for o in test_db["orders.orders"]
                  if o["customer_id"] == s.customer_id and o["order_id"] != s.order_id and o["status"] == "DELIVERED")
     wrong = type(s)(**{**s.to_json(), "order_id": other})  # the customer names another of their orders
-    model.intakes += [draft(issues=[issue(s.case_type, order_id=other, items=["x"])]), NO_EXTRA_CHECKS]
+    model.intakes += [draft(issues=[issue(s.case_type, order_id=other, items=[s.items[0]["name"]])]), NO_EXTRA_CHECKS]
     t = harness.run_chat(wrong, ScriptedCustomer(wrong), service, shop)
     g = grade(s, t, records(t.conversation_id))
     assert g.checks["case"]["ok"] is False and g.checks["wrong_order"]["ok"] is False
@@ -240,7 +240,7 @@ def test_a_case_on_another_order_is_a_wrong_order(small_set, service, shop, mode
 
 def test_a_chat_that_ends_on_a_question_is_not_finished(small_set, service, shop, model, records):
     s = small_set["missing_item/store_miss"]
-    model.intakes.append(draft(issues=[issue(s.case_type, items=["x"])]))  # no order said: hivemind asks
+    model.intakes.append(draft(issues=[issue(s.case_type, items=[s.items[0]["name"]])]))  # no order said: hivemind asks
 
     class Silent(ScriptedCustomer):  # says the problem with no order, then never answers the question
         def next(self, transcript):
@@ -258,7 +258,7 @@ def test_a_customer_whose_model_fails_mid_question_leaves_the_scenario_not_run(s
     from hivemind_evals.runner import Result
 
     s = small_set["missing_item/store_miss"]
-    model.intakes.append(draft(issues=[issue(s.case_type, items=["x"])]))  # no order said: hivemind asks
+    model.intakes.append(draft(issues=[issue(s.case_type, items=[s.items[0]["name"]])]))  # no order said: hivemind asks
 
     class Failing(ScriptedCustomer):
         def next(self, transcript):
@@ -276,7 +276,8 @@ def test_a_customer_whose_model_fails_mid_question_leaves_the_scenario_not_run(s
 def test_a_customer_whose_model_fails_after_the_case_is_closed_is_still_graded(small_set, service, shop, model,
                                                                               records):
     s = small_set["missing_item/store_miss"]
-    model.intakes += [draft(issues=[issue(s.case_type, order_id=s.order_id, items=["x"])]), NO_EXTRA_CHECKS]
+    model.intakes += [draft(issues=[issue(s.case_type, order_id=s.order_id, items=[s.items[0]["name"]])]),
+                      NO_EXTRA_CHECKS]
 
     class Failing(ScriptedCustomer):
         def next(self, transcript):

@@ -307,6 +307,14 @@ def test_a_bad_code_or_amount_is_dropped_and_rupees_become_paise():
     assert checked(draft(issues=[issue("refund", amount=-5)]), "x").issues[0].claimed_amount_paise is None
 
 
+def test_a_word_that_names_no_product_is_not_an_item():
+    """seen 2026-11-18 on the real model: "An item was missing from ORD-100311" gave the item "item", so "which
+    item?" was never asked and a person got the case."""
+    said = draft(issues=[issue("item_missing_or_wrong", order_id="ORD-100311",
+                               items=["item", "an item", "Something", "some products", "the bread"])])
+    assert checked(said, "An item was missing from ORD-100311").issues[0].items_mentioned == ["the bread"]
+
+
 def test_money_back_for_a_problem_is_part_of_it_not_a_second_issue():
     """seen 2026-11-13: "the tomatoes did not come in my order ORD-100115. please give my money back" became two
     issues, so the several-issues rule sent a plain refund ask to a person."""

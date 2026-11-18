@@ -10,7 +10,8 @@ import re
 from difflib import SequenceMatcher
 
 FILLER = {"the", "a", "an", "of", "my", "and", "pack", "packet", "packets", "pcs", "pc", "g", "kg", "ml", "l", "x",
-          "one", "two", "some", "item", "items", "from", "order", "bottle", "box", "bag"}
+          "one", "two", "some", "item", "items", "from", "order", "bottle", "box", "bag", "something", "thing",
+          "things", "stuff", "product", "products"}
 CLOSE = 0.8      # how alike two words must be to count as the same word with a typo
 ENOUGH = 0.5     # the share of a mention's words that must fit a line
 

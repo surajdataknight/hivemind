@@ -296,7 +296,8 @@ def with_photos(result: IntakeV1, photos: list[str] | None) -> IntakeV1:
 
 
 def check_draft(draft: IntakeDraft, text: str, history: list[Turn]) -> IntakeV1:
-    """code checks on what the model returned: an order id only if the customer wrote it, only well-formed codes.
+    """code checks on what the model returned: an order id only if the customer wrote it, only well-formed codes,
+    only item words that could name a product.
     whether a written order id is really the customer's is settled in triage, against the business."""
     written = set(find_order_ids(text + " " + " ".join(t.text for t in history if t.role == "customer")))
     in_message = find_order_ids(text)
@@ -310,7 +311,8 @@ def check_draft(draft: IntakeDraft, text: str, history: list[Turn]) -> IntakeV1:
         code = (item.coupon_code or "").strip().upper()
         amount = item.claimed_amount_rupees
         issues.append(Issue(
-            case_type=item.case_type, order_id=order_id, items_mentioned=item.items_mentioned[:10],
+            case_type=item.case_type, order_id=order_id,
+            items_mentioned=[w for w in item.items_mentioned if items.words(w)][:10],  # "item" alone names nothing
             claimed_amount_paise=round(amount * 100) if amount is not None and 0 < amount < 1_000_000 else None,
             coupon_code=code if COUPON_CODE.match(code) else None,
             latest_order=item.about_latest_order and order_id is None,
