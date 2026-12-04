@@ -9,15 +9,32 @@ key_env = "GEMINI_API_KEY"
 # groq, free plan (record 013); no training on inputs or outputs, zero data retention switched on in its console
 key_env = "GROQ_API_KEY"
 
+[chains]
+# models of the same kind, asked in turn. the call goes at once to the next one when a model says it is busy (a 503),
+# when it says its per-minute limit is reached (passed over until the time it states; when every one is, the call waits
+# for the first to have room, within the job's time), when it rests (5 failed tries in a row, busy or late: passed over
+# for 60 s), or when its free daily quota is used up (passed over until its stated retry time); when every one is used
+# up, no answer
+# no 2.5 models: google refuses them to new keys (404 "no longer available to new users", checked 2026-11-25)
+lite = ["google:gemini-3.5-flash-lite", "google:gemini-3.1-flash-lite"]
+
 [jobs.intake]
 provider = "google"
 model = "gemini-3.5-flash-lite"
 temperature = 0.0
+# every message waits on it: all tries together, the repair try too, never past this; no answer: "try again". a try
+# that runs out of its 20 s goes to the chain's next model with the time left
+total_s = 30
+chain = "lite"
 
 [jobs.communicator]
 provider = "google"
 model = "gemini-3.5-flash-lite"
 temperature = 0.3
+# the reply: both writes together never start a try past this; no reply in time: the checked template. a reply
+# already arriving is not cut
+total_s = 20
+chain = "lite"
 
 [jobs.quarantined_reader]
 # reads one free-text note from a delivery partner or a dark store, with no tools, into one fixed label (013)
@@ -28,6 +45,7 @@ temperature = 0.0
 timeout_s = 6
 retry_timeouts = false
 total_s = 6
+chain = "lite"
 
 [jobs.case_lead]
 # groq gpt-oss-120b since 2026-11-13 (record 013): 27 of 27 plans and 7/7 three times in the case-lead test;
@@ -42,11 +60,12 @@ timeout_s = 45
 retry_timeouts = false
 # all tries together, waits included, never past this: the case's 60 s clock keeps 15 s for the checks
 total_s = 45
-# when the model says it is busy (or its quota is used up), the next try goes at once to this one, within the 45 s
-# (record 013); not after a timeout, when no time is left. the plan's note says so. another provider, so a busy
-# spell at groq does not reach it; 27 of 27 plans in the case-lead test too.
+# when the model says it is busy (or rests, or its quota is used up), the next try goes at once to this one, then
+# down the chain, within the 45 s (record 013); not after a timeout, when no time is left. the plan's note says
+# so. another provider, so a busy spell at groq does not reach it; 27 of 27 plans in the case-lead test too
 fallback_provider = "google"
 fallback = "gemini-3.5-flash-lite"
+chain = "lite"
 
 [jobs.reconciler]
 # c17: reads the case board once the checks are done into a fact sheet and a verdict (013: a light job)
@@ -55,6 +74,7 @@ model = "gemini-3.5-flash-lite"
 temperature = 0.0
 # all tries together; no answer in time: the sheet is made by code and the case goes to a person
 total_s = 20
+chain = "lite"
 
 [jobs.reconciler_complex]
 # c17 for a message with more than one issue: more to weigh, the case lead's model (013); busy: the same fallback
@@ -64,6 +84,7 @@ temperature = 0.0
 total_s = 20
 fallback_provider = "google"
 fallback = "gemini-3.5-flash-lite"
+chain = "lite"
 
 [jobs.resolution_planner]
 # c19 (013: a light job). not called at present: the way to pay is what the customer asked for, read by intake, and
@@ -72,6 +93,7 @@ provider = "google"
 model = "gemini-3.5-flash-lite"
 temperature = 0.0
 total_s = 20
+chain = "lite"
 
 [jobs.resolution_planner_complex]
 # c19 for a message with more than one issue (013: the case lead's model); busy: the same fallback. not called at
@@ -82,6 +104,7 @@ temperature = 0.0
 total_s = 20
 fallback_provider = "google"
 fallback = "gemini-3.5-flash-lite"
+chain = "lite"
 
 [jobs.independent_reviewer]
 # c20: a fresh look at a proposal before support acts alone on a case gated for review (record 013: groq gpt-oss-120b,
@@ -112,6 +135,7 @@ provider = "google"
 model = "gemini-3.5-flash-lite"
 temperature = 0.0
 total_s = 15
+chain = "lite"
 
 [jobs.risk_explanation]
 # c15's model part: the risk check's signals in words, for the executive only (record 013: a light job); no answer:
@@ -120,6 +144,7 @@ provider = "google"
 model = "gemini-3.5-flash-lite"
 temperature = 0.0
 total_s = 15
+chain = "lite"
 
 # evaluation only (record 014): never used by hivemind itself
 

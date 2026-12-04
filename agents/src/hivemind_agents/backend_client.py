@@ -2,16 +2,28 @@
 
 one client per run, bound to that run's case token. the customer is whoever the token names; no call here takes a
 customer id.
+
+a call that is safe to repeat (a read; opening or moving a case, where the business says a repeat changes nothing;
+asking its rules) is tried again when the business gives no answer or a 5xx. the rest go once here: an action and a
+ticket have tries of their own, a check's calls are tried again with the check, and a ticket's event or a photo sent
+twice would be kept twice.
 """
 
 import copy
+import time
 from typing import Any, Callable, Protocol
+
+from opentelemetry.trace import Span
 
 from hivemind_agents import evidence
 from hivemind_agents.tracing import Tracer, trace_headers
 
 # (case id, operation, body): keeps a read as proof for the case it was made for
 Ledger = Callable[[str, str, dict], None]
+
+CALL_S = 3.0        # one call's time limit (cli.py); real calls have taken 0.2 s at most
+WAITS = (0.5, 1.5)  # seconds before each repeat of a call that is safe to repeat; their number caps the repeats
+REPEAT_S = 8.0      # no repeat that could end later than this after its call's first try began
 
 
 class Http(Protocol):
@@ -36,18 +48,23 @@ class ActionRefused(Exception):
 
 
 class BackendClient:
-    def __init__(self, http: Http, case_token: str, tracer: Tracer, ledger: Ledger | None = None):
+    def __init__(self, http: Http, case_token: str, tracer: Tracer, ledger: Ledger | None = None,
+                 sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic):
         self._http = http
         self._auth = {"Authorization": f"Bearer {case_token}"}
         self._tracer = tracer
         self._ledger = ledger
+        self._sleep = sleep
+        self._clock = clock
+        self._repeats = True
         self.case_id: str | None = None  # the case being worked: every read is kept as proof for it
         self._closed = False
 
     def for_case(self, case_id: str) -> "BackendClient":
-        """a client of its own for one check: its reads stay proof for this case, whatever the run works on next."""
+        """a client of its own for one check: its reads stay proof for this case, whatever the run works on next. its
+        calls go once: the scheduler tries the whole check again."""
         mine = copy.copy(self)
-        mine.case_id, mine._closed = case_id, False
+        mine.case_id, mine._closed, mine._repeats = case_id, False, False
         return mine
 
     def close(self) -> None:
@@ -55,7 +72,8 @@ class BackendClient:
         self._closed = True
 
     def _call(self, operation: str, method: str, path: str, *, params: dict | None = None,
-              body: dict | None = None, key: str | None = None, refusable: bool = False) -> dict:
+              body: dict | None = None, key: str | None = None, refusable: bool = False,
+              repeat: bool | None = None) -> dict:
         if self._closed:
             raise BackendError(f"{operation}: the check was stopped")
         headers = {**self._auth, **trace_headers()}
@@ -66,10 +84,9 @@ class BackendClient:
         with self._tracer.tool(operation) as span:
             span.set_attribute("http.request.method", method)
             span.set_attribute("url.path", path)
-            try:
-                response = self._http.request(method, path, params=params, json=body, headers=headers)
-            except Exception as exc:
-                raise BackendError(f"{operation}: {type(exc).__name__}") from exc
+            request = {"params": params, "json": body, "headers": headers}
+            again = method == "GET" if repeat is None else repeat
+            response = self._send(operation, method, path, request, span, again and self._repeats)
             span.set_attribute("http.response.status_code", response.status_code)
             # an action the business refused (or a photo it would not take), not a failure
             if (key or refusable) and 400 <= response.status_code < 500:
@@ -88,6 +105,28 @@ class BackendClient:
         if response.status_code == 404:  # an answer, not a failure: raised outside the span
             raise NotFound(operation)
         return data
+
+    def _send(self, operation: str, method: str, path: str, request: dict, span: Span, repeat: bool) -> Any:
+        """the business's answer. no answer or a 5xx is tried again when that is safe, while a further try would end
+        within REPEAT_S of the first one's start."""
+        start, tries = self._clock(), 0
+        while True:
+            tries += 1
+            failure = response = None
+            try:
+                response = self._http.request(method, path, **request)
+            except Exception as exc:
+                failure = exc
+            if tries > 1:
+                span.set_attribute("hivemind.backend.tries", tries)
+            if failure is None and response.status_code < 500:
+                return response
+            wait = WAITS[tries - 1] if repeat and tries <= len(WAITS) else None
+            if wait is None or self._clock() - start + wait + CALL_S > REPEAT_S:
+                if failure is not None:
+                    raise BackendError(f"{operation}: {type(failure).__name__}") from failure
+                return response
+            self._sleep(wait)
 
     # identity
     def me(self) -> dict:
@@ -162,15 +201,17 @@ class BackendClient:
     # cases
     def open_case(self, case_type: str, order_id: str | None, reopen: bool = False) -> dict:
         return self._call("openCase", "POST", "/v1/cases",
-                          body={"issue_type": case_type, "order_id": order_id, "reopen": reopen})
+                          body={"issue_type": case_type, "order_id": order_id, "reopen": reopen}, repeat=True)
 
     def move_case(self, case_id: str, state: str, reason: str | None = None) -> dict:
-        return self._call("moveCase", "POST", f"/v1/cases/{case_id}/state", body={"state": state, "reason": reason})
+        return self._call("moveCase", "POST", f"/v1/cases/{case_id}/state", body={"state": state, "reason": reason},
+                          repeat=True)
 
     # what the business's rules allow on a case (c18), and its actions (c22): each action carries a key, so asking
     # again with the same key never does it twice
     def eligibility(self, case_id: str, inputs: dict) -> dict:
-        return self._call("evaluateEligibility", "POST", f"/v1/cases/{case_id}/eligibility", body=inputs)
+        return self._call("evaluateEligibility", "POST", f"/v1/cases/{case_id}/eligibility", body=inputs,
+                          repeat=True)
 
     def refund(self, body: dict, key: str) -> dict:
         return self._call("refundToSource", "POST", "/v1/actions/refunds", body=body, key=key)
@@ -193,9 +234,9 @@ class BackendClient:
         """ActionRefused when the ticket is not in a state that takes this event."""
         return self._call("addTicketEvent", "POST", f"/v1/tickets/{ticket_id}/events", body=body, refusable=True)
 
-    # the business's events, read with hivemind's service token (no customer)
+    # the business's events, read with hivemind's service token (no customer); the relay asks again at its next turn
     def events(self, after: int, limit: int = 50) -> dict:
-        return self._call("listEvents", "GET", "/v1/events", params={"after": after, "limit": limit})
+        return self._call("listEvents", "GET", "/v1/events", params={"after": after, "limit": limit}, repeat=False)
 
     # photos the customer sends (c13): kept by the business; a case takes its customer's, each once
     def upload_photo(self, content_type: str, data_base64: str) -> dict:

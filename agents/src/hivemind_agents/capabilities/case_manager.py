@@ -6,6 +6,9 @@
   below, each with a reason kept in the case's history.
 - one run per case: before a case is worked, this run takes its lease (`CaseStore.acquire`); while another run
   holds it, this one leaves the case alone.
+- a run cut off part-way (its process died): once its lease has run out, the next run of the case carries on. one
+  cut off while acting goes back to the start and acts again under the same key, so the business hands back what was
+  already done and nothing is done twice; a case a person approved is the paused case's to act on (ticket_graph).
 - a dispute (blueprint 4.5): a new message about a claim whose case was resolved reopens that case. the first time,
   the case is worked again and its decision reviewed (c20); the second time, a person decides.
 """
@@ -14,7 +17,6 @@ from hivemind_agents.backend_client import ActionRefused, BackendClient
 from hivemind_agents.contracts import CaseRef, Issue
 
 WITH_A_PERSON = ("AWAITING_HUMAN", "ESCALATED")  # a person decides next; hivemind does not touch it
-IN_HAND = ("ACTIONING",)                          # money or an order is being changed; nothing else may start
 STARTS_AGAIN = ("OPEN", "REOPENED", "AWAITING_CUSTOMER", "PENDING_SYSTEM")
 # INVESTIGATING or DECIDING: a run before this one stopped part-way; this run carries on from there
 # the claims whose outcome a customer can dispute; a question (where is my order, a coupon) or a cancellation is
@@ -23,14 +25,20 @@ DISPUTABLE = ("item_missing_or_wrong", "quality", "refund", "payment_failed")
 DISPUTES_BEFORE_A_PERSON = 2
 
 
-def open_case(issue: Issue, backend: BackendClient) -> CaseRef:
-    """the open case for this issue: opened if there is none, or the resolved one reopened for a claim. from here
+def open_case(issue: Issue, backend: BackendClient, again: bool = False) -> CaseRef:
+    """the open case for this issue: opened if there is none, or the resolved one reopened for a claim. a message
+    run again (`again`: its first run was cut off) never reopens a case: the customer did not write again. from here
     on, reads are proof for this case."""
-    row = backend.open_case(issue.case_type, issue.order_id, reopen=issue.case_type in DISPUTABLE)
+    row = backend.open_case(issue.case_type, issue.order_id, reopen=issue.case_type in DISPUTABLE and not again)
     backend.case_id = row["case_id"]
     return CaseRef(case_id=row["case_id"], case_type=row["issue_type"], order_id=row["order_id"],
                    state=row["state"], opened=row["opened"], disputes=row.get("disputes", 0),
-                   ticket_id=row.get("ticket_id"))
+                   ticket_id=row.get("ticket_id"), ticket_status=row.get("ticket_status"))
+
+
+def in_hand(case: CaseRef) -> bool:
+    """a person approved the action and the paused case is making it: nothing else may start."""
+    return case.state == "ACTIONING" and case.ticket_status == "APPROVED"
 
 
 def link_photos(case: CaseRef, issue: Issue, backend: BackendClient) -> Issue:
@@ -57,7 +65,12 @@ def move(case: CaseRef, state: str, backend: BackendClient, reason: str | None =
 
 
 def start(case: CaseRef, backend: BackendClient) -> CaseRef:
-    """a new case, or one waiting on the customer or on a system, is looked at again."""
+    """a new case, or one waiting on the customer or on a system, is looked at again; so is one whose run was cut
+    off while acting (this run holds its lease, so that run is over). either way an earlier run may have acted."""
+    if case.state in ("ACTIONING", "PENDING_SYSTEM"):
+        case = case.model_copy(update={"was_acting": True})
+    if case.state == "ACTIONING":
+        case = move(case, "PENDING_SYSTEM", backend, "run_cut_off")
     return move(case, "INVESTIGATING", backend) if case.state in STARTS_AGAIN else case
 
 

@@ -4,7 +4,8 @@
 - code fills every field of the case file (`handoff`): the issue, what was checked and on what evidence, what the
   rules allow, what was refused, open questions, the reason and the suggested next step; the parts of the claim an
   executive may approve. a report about a delivery partner carries the customer's words and the trip's records
-  (5.4); a safety or legal message carries the customer's words (record 008).
+  (5.4); a safety or legal message carries the customer's words (record 008), and so does a message no model could
+  read because every free model's daily quota was used up.
 - a model writes the handoff summary from the case file, never from the customer's chat, and the risk explanation
   from the risk check's signals (c15's model part); both for the executive only. an amount the case file does not
   hold, or no answer, and code writes them instead.
@@ -35,6 +36,7 @@ REASONS = {  # the escalation reason, in words for the executive
     "partner_report": "a report about how a delivery partner behaved",
     "safety": "a safety matter",
     "legal": "a legal complaint",
+    "unread": "support could not read the message: every free model's daily quota was used up",
 }
 SIGNALS = {  # what each risk signal means, for the executive
     "claim_velocity": "3 or more claims in 30 days with this one",
@@ -101,6 +103,9 @@ def next_step(reason: str, case_type: str, decision: Decision | None, refused: s
               owed_paise: int | None) -> str:
     if reason in ("safety", "legal"):
         return "contact the customer through the business's own channel for this; nothing is paid from the chat"
+    if reason == "unread":
+        return ("read the customer's words and reply or ask them here; nothing was checked, and nothing can be paid "
+                "from this ticket")
     if reason == "partner_report":
         return ("read the report with the trip's records and log the feedback; no money comes from the report "
                 "itself")
@@ -174,7 +179,7 @@ def trip_records(order_id: str | None, backend: BackendClient) -> dict | None:
 
 
 def special(case_id: str, case_type: str, reason: str, customer_words: str) -> dict:
-    """the case file of a safety or legal message: no order, no checks."""
+    """the case file of a safety or legal message, or of one no model could read: no order, no checks."""
     return {"case_type": case_type, "order_id": None, "reason": reason, "reason_words": REASONS[reason],
             "customer_words": customer_words, "claims": [], "checked": [], "rules": [], "route_why": [],
             "open_questions": [], "next_step": next_step(reason, case_type, None, None, None)}
@@ -236,7 +241,7 @@ def _for_model(case_file: dict) -> dict:
 
 def summary(case_file: dict, llm: ModelRouter | None) -> tuple[str, str]:
     """(the handoff summary, who wrote it: model or code)."""
-    if llm is None or case_file["reason"] in ("safety", "legal"):
+    if llm is None or case_file["reason"] in ("safety", "legal", "unread"):
         return code_summary(case_file), "code"
     import json
 

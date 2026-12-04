@@ -4,8 +4,9 @@ import pytest
 from pydantic import BaseModel
 
 from hivemind_agents import settings, tracing
-from hivemind_agents.llm import (BUSY_WAITS, Completion, GoogleClient, LLMUnavailable, ModelRouter, ProviderBusy,
-                                 ProviderTimeout)
+from hivemind_agents.llm import (BUSY_WAITS, DAY_REST_S, FAILS_TO_REST, FULL, FULL_MAX_S, MIN_REST_S, REST_S, RESTING,
+                                 AllUsedUp, Completion, GoogleClient, LLMUnavailable, MinuteFull, ModelRouter,
+                                 ProviderBusy, ProviderTimeout, QuotaUsedUp)
 
 # the case lead's model and its fallback when busy, as models.toml names them (record 013)
 LEAD = settings.load_models().job("case_lead").model
@@ -37,6 +38,7 @@ class Flaky:
 
     def stream(self, model, system, prompt, temperature, on_done, timeout_s=None):
         self.requests += 1
+        self.models.append(model)
         for i, piece in enumerate(self.pieces):
             if self.errors and (i > 0 or not getattr(self.errors[0], "after_first_piece", False)):
                 raise self.errors.pop(0)
@@ -57,19 +59,28 @@ def busy(after_first_piece=False):
     return exc
 
 
-def test_a_busy_provider_is_asked_again_after_a_wait():
+def test_a_busy_model_sends_the_call_to_the_jobs_next_model_at_once():
+    provider = Flaky(busy())
+    r, waits = router(provider)
+    assert r.structured("intake", "s", "p", Answer).ok
+    assert (provider.models, waits, r.calls, r.retries, r.fallbacks) == (LITE, [], 1, 0, 1)
+    assert r.answered_by() == ("google", LITE[1], "busy")
+
+
+def test_the_last_model_busy_is_asked_again_after_a_wait():
     provider = Flaky(busy(), busy())
     r, waits = router(provider)
     assert r.structured("intake", "s", "p", Answer).ok
-    assert (provider.requests, waits, r.calls, r.retries) == (3, list(BUSY_WAITS), 1, 2)
+    # the tries go on counting after the move: 3 in all, as with one model
+    assert (provider.models, waits, r.calls, r.retries) == ([LITE[0], LITE[1], LITE[1]], [BUSY_WAITS[1]], 1, 1)
 
 
-def test_still_busy_after_two_retries_means_no_answer():
+def test_still_busy_after_three_tries_means_no_answer():
     provider = Flaky(busy(), busy(), busy())
     r, waits = router(provider)
     with pytest.raises(LLMUnavailable, match="busy after 3 tries"):
         r.structured("intake", "s", "p", Answer)
-    assert (provider.requests, waits) == (3, list(BUSY_WAITS))
+    assert (provider.models, waits) == ([LITE[0], LITE[1], LITE[1]], [BUSY_WAITS[1]])
 
 
 def test_a_job_with_its_own_waits_waits_those():
@@ -87,11 +98,11 @@ def test_other_errors_are_not_retried():
     assert (provider.requests, waits) == (1, [])
 
 
-def test_a_stream_busy_before_its_first_piece_is_asked_again():
+def test_a_stream_busy_before_its_first_piece_goes_to_the_next_model_at_once():
     provider = Flaky(busy())
     r, waits = router(provider)
     assert "".join(r.stream("communicator", "s", "p")) == "Hello. Bye."
-    assert (provider.requests, waits) == (2, [BUSY_WAITS[0]])
+    assert (provider.models, waits) == (LITE, [])
 
 
 def test_a_stream_busy_after_its_first_piece_is_not_asked_again():
@@ -188,13 +199,13 @@ def test_when_the_case_leads_model_is_busy_its_fallback_is_asked_at_once():
     assert (waits, r.fallbacks) == ([], 1)
 
 
-def test_a_busy_fallback_is_asked_again_after_a_wait_and_then_given_up():
+def test_a_busy_fallback_sends_the_case_lead_down_the_chain_and_then_it_gives_up():
     provider = Flaky(busy(), busy(), busy())
     r, waits = router(provider)
     with pytest.raises(LLMUnavailable, match="busy after 3 tries"):
         r.structured("case_lead", "s", "p", Answer)
-    assert provider.models == [LEAD, FALLBACK, FALLBACK]
-    assert waits == [BUSY_WAITS[1]]
+    assert provider.models == [LEAD, FALLBACK, LITE[1]]
+    assert waits == []
 
 
 def test_no_fallback_after_a_timeout_or_an_error_that_is_ours():
@@ -243,14 +254,15 @@ def test_only_the_jobs_on_groq_have_a_fallback():
 
 
 @pytest.mark.parametrize("job", ["intake", "communicator"])
-def test_other_jobs_are_asked_again_after_a_timeout(job):
+def test_a_timeout_with_time_left_goes_to_the_next_model_at_once(job):
     provider = Flaky(ProviderTimeout("ReadTimeout: slow"))
     r, waits = router(provider)
     if job == "intake":
         assert r.structured(job, "s", "p", Answer).ok
     else:
         assert "".join(r.stream(job, "s", "p")) == "Hello. Bye."
-    assert (provider.requests, waits) == (2, [BUSY_WAITS[0]])
+    assert (provider.models, waits) == (LITE, [])
+    assert r.answered_by() == ("google", LITE[1], "slow")
 
 
 def test_each_job_has_its_own_time_limit():
@@ -325,7 +337,7 @@ def test_only_the_case_lead_has_45_seconds_for_all_its_tries():
     jobs = settings.load_models().jobs
     # the quarantined reader has 6 s in all and the media analyst 7 s, inside their check's 8 s; the reconciler
     # 20 s, then the code's sheet; the ticket's summary and risk explanation 15 s, then code's
-    assert {name: job.total_s for name, job in jobs.items()} == {"intake": None, "communicator": None,
+    assert {name: job.total_s for name, job in jobs.items()} == {"intake": 30, "communicator": 20,
                                                                  "quarantined_reader": 6, "case_lead": 45,
                                                                  "reconciler": 20, "reconciler_complex": 20,
                                                                  "resolution_planner": 20,
@@ -340,19 +352,20 @@ def test_each_retry_of_the_case_lead_gets_only_the_time_left():
     provider = Timed(clock, busy(), busy())
     r, waits = timed_router(provider)
     assert r.structured("case_lead", "s", "p", Answer).ok
-    # 45; the fallback at once with 35 left; then a 5 s wait and 20 left
-    assert provider.timeouts == [45, 35, 20]
-    assert provider.models == [LEAD, FALLBACK, FALLBACK]
-    assert waits == [BUSY_WAITS[1]] and clock.now == 35
+    # 45; the fallback at once with 35 left; the chain's next model at once with 25 left
+    assert provider.timeouts == [45, 35, 25]
+    assert provider.models == [LEAD, FALLBACK, LITE[1]]
+    assert waits == [] and clock.now == 30
 
 
 def test_busy_answers_never_take_the_case_lead_past_45_seconds():
     clock = Clock(per_request=20)  # google takes 20 s to say it is busy, as on 2026-11-12 (82 s in all)
     provider = Timed(clock, busy(), busy(), busy())
     r, waits = timed_router(provider)
-    with pytest.raises(LLMUnavailable, match="no answer within 45 s in all"):
+    with pytest.raises(LLMUnavailable, match="no answer within 45 s"):
         r.structured("case_lead", "s", "p", Answer)
-    assert provider.requests == 2 and waits == []  # the fallback at once; no 5 s wait with no time after it
+    # the fallback at once, then the chain's next model with the 5 s left, which time out; never a wait
+    assert provider.requests == 3 and provider.timeouts == [45, 25, 5] and waits == []
     assert clock.now <= 45
 
 
@@ -379,8 +392,28 @@ def test_jobs_with_no_shared_limit_keep_their_limit_on_every_try():
     clock = Clock(per_request=19)
     provider = Timed(clock, busy(), busy())
     r, _ = timed_router(provider)
-    assert r.structured("intake", "s", "p", Answer).ok
+    assert r.structured("simulated_customer", "s", "p", Answer).ok
     assert provider.timeouts == [20, 20, 20]
+
+
+def test_a_slow_intake_gets_the_next_model_with_the_time_left_and_never_past_30_seconds():
+    clock = Clock(per_request=25)  # no answer comes within any limit
+    provider = Timed(clock)
+    r, waits = timed_router(provider)
+    with pytest.raises(LLMUnavailable, match="no answer within 30 s in all"):
+        r.structured("intake", "s", "p", Answer)
+    assert (provider.models, provider.timeouts, waits, clock.now) == (LITE, [20, 10], [], 30)
+
+
+def test_a_second_write_of_the_reply_shares_its_20_seconds():
+    clock = Clock(per_request=1)
+    provider = Timed(clock)
+    r, _ = timed_router(provider)
+    deadline = r.deadline("communicator")
+    clock.now += 16  # the first write took 16 s and was thrown away
+    with pytest.raises(LLMUnavailable, match="no answer within 20 s in all"):
+        "".join(r.stream("communicator", "s", "p", deadline=deadline))
+    assert provider.requests == 0  # no try is started with 4 s left
 
 
 def test_google_gets_the_time_limit_with_each_request():
@@ -430,3 +463,401 @@ def test_google_gets_the_answer_shape_without_its_limits():
 
     assert not LIMIT_DROPS & set(keywords(sent))
     assert "facts" in sent["properties"] and "$defs" in sent
+
+
+# a model's daily quota used up: the next model of the job's chain, at once, and skipped by later calls
+
+LITE = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+BIG = "openai/gpt-oss-120b"
+
+
+def used_up(retry_s=None):
+    return QuotaUsedUp("ClientError: 429 RESOURCE_EXHAUSTED: You exceeded your current quota [per day]", retry_s)
+
+
+class Now:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+def chain_router(provider, now=None):
+    waits = []
+    r = ModelRouter(settings.load_models(), tracing.Tracer(tracing.make_provider(None)),
+                    {"google": lambda: provider, "groq": lambda: provider}, sleep=waits.append, clock=now or Now())
+    return r, waits
+
+
+def test_each_job_asks_its_models_in_this_order():
+    jobs = settings.load_models().jobs
+    assert {name: [m for _, m in job.models_in_turn()] for name, job in jobs.items()} == {
+        "intake": LITE, "communicator": LITE, "quarantined_reader": LITE, "reconciler": LITE,
+        "resolution_planner": LITE, "ticket_summary": LITE, "risk_explanation": LITE,
+        "case_lead": [BIG] + LITE, "reconciler_complex": [BIG] + LITE, "resolution_planner_complex": [BIG] + LITE,
+        "independent_reviewer": [BIG, "gemma-4-31b-it"], "media_analyst": ["gemini-3.6-flash"],
+        "simulated_customer": ["openai/gpt-oss-20b"], "baseline_agent": [BIG]}
+
+
+def test_a_used_up_model_sends_the_call_to_the_next_one_at_once():
+    provider = Flaky(used_up())
+    r, waits = chain_router(provider)
+    assert r.structured("intake", "s", "p", Answer).ok
+    assert (provider.models, waits, r.fallbacks, r.calls) == (LITE[:2], [], 1, 1)
+    assert r.answered_by() == ("google", LITE[1], "used up for today")
+
+
+def test_later_calls_of_every_job_skip_a_used_up_model_without_asking_it():
+    provider = Flaky(used_up())
+    r, _ = chain_router(provider)
+    r.structured("intake", "s", "p", Answer)
+    provider.models.clear()
+    r.structured("reconciler", "s", "p", Answer)
+    assert "".join(r.stream("communicator", "s", "p")) == "Hello. Bye."
+    assert provider.models == [LITE[1], LITE[1]]
+
+
+def test_a_used_up_model_is_asked_again_once_its_time_has_passed():
+    now = Now()
+    provider = Flaky(used_up(retry_s=600))
+    r, _ = chain_router(provider, now)
+    r.structured("intake", "s", "p", Answer)
+    now.t += 599
+    r.structured("intake", "s", "p", Answer)
+    now.t += 2
+    r.structured("intake", "s", "p", Answer)
+    assert provider.models == [LITE[0], LITE[1], LITE[1], LITE[0]]
+
+
+@pytest.mark.parametrize("retry_s, rest", [(None, DAY_REST_S), (5, MIN_REST_S), (37851, 37851)])
+def test_how_long_a_used_up_model_is_skipped(retry_s, rest):
+    now = Now()
+    provider = Flaky(used_up(retry_s))
+    r, _ = chain_router(provider, now)
+    r.structured("intake", "s", "p", Answer)
+    now.t += rest - 1
+    r.structured("intake", "s", "p", Answer)
+    now.t += 1
+    r.structured("intake", "s", "p", Answer)
+    assert provider.models == [LITE[0], LITE[1], LITE[1], LITE[0]]
+
+
+def test_when_every_model_is_used_up_there_is_no_answer_and_no_wait():
+    provider = Flaky(*[used_up() for _ in LITE])
+    r, waits = chain_router(provider)
+    with pytest.raises(AllUsedUp, match="every model's daily quota is used up"):
+        r.structured("intake", "s", "p", Answer)
+    assert (provider.models, waits) == (LITE, [])
+    with pytest.raises(LLMUnavailable, match="every model's daily quota is used up"):  # nothing is sent
+        r.structured("ticket_summary", "s", "p", Answer)
+    assert (provider.requests, r.calls) == (len(LITE), 1)
+
+
+def test_the_next_model_gets_its_own_tries_when_busy():
+    provider = Flaky(used_up(), busy(), busy())
+    r, waits = chain_router(provider)
+    assert r.structured("intake", "s", "p", Answer).ok
+    assert (provider.models, waits) == ([LITE[0]] + [LITE[1]] * 3, list(BUSY_WAITS))
+
+
+def test_the_case_lead_goes_down_the_chain_when_its_fallback_is_used_up_too():
+    provider = Flaky(used_up(), used_up())
+    r, waits = chain_router(provider)
+    assert r.structured("case_lead", "s", "p", Answer).ok
+    assert (provider.models, waits) == ([BIG, LITE[0], LITE[1]], [])
+    assert r.answered_by() == ("google", LITE[1], "used up for today")
+
+
+def test_a_busy_case_lead_skips_a_used_up_fallback():
+    provider = Flaky(used_up())
+    r, _ = chain_router(provider)
+    r.structured("intake", "s", "p", Answer)  # flash-lite 3.5 is used up for today
+    provider.models.clear()
+    provider.errors.append(busy())
+    assert r.structured("case_lead", "s", "p", Answer).ok
+    assert provider.models == [BIG, LITE[1]]
+    assert r.answered_by() == ("google", LITE[1], "busy")
+
+
+def test_the_reviewer_and_the_photo_reader_have_no_chain():
+    reviewer = Flaky(used_up(), used_up())
+    r, waits = chain_router(reviewer)
+    with pytest.raises(AllUsedUp):
+        r.structured("independent_reviewer", "s", "p", Answer)
+    photos = Flaky(used_up())
+    r2, waits2 = chain_router(photos)
+    with pytest.raises(AllUsedUp):
+        r2.structured("media_analyst", "s", "p", Answer)
+    assert (reviewer.models, photos.models, waits, waits2) == ([BIG, "gemma-4-31b-it"], ["gemini-3.6-flash"], [], [])
+
+
+def test_a_stream_goes_to_the_next_model_when_used_up_before_its_first_piece():
+    provider = Flaky(used_up())
+    r, waits = chain_router(provider)
+    assert "".join(r.stream("communicator", "s", "p")) == "Hello. Bye."
+    assert (provider.models, waits) == (LITE[:2], [])
+    assert r.answered_by() == ("google", LITE[1], "used up for today")
+
+
+def google_429(*details):
+    from google.genai import errors
+
+    return errors.ClientError(429, {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "details": list(details),
+                                              "message": "You exceeded your current quota, please check your plan "
+                                                         "and billing details. For more information on this error"}})
+
+
+def quota(quota_id):
+    return {"@type": "type.googleapis.com/google.rpc.QuotaFailure",
+            "violations": [{"quotaMetric": "generativelanguage.googleapis.com/generate_content_free_tier_requests",
+                            "quotaId": quota_id, "quotaValue": "20"}]}
+
+
+RETRY = {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "37851s"}
+
+
+def test_a_google_429_says_which_limit_it_is():
+    day = GoogleClient._busy(google_429(quota("GenerateRequestsPerDayPerProjectPerModel-FreeTier"), RETRY))
+    minute = GoogleClient._busy(google_429(quota("GenerateRequestsPerMinutePerProjectPerModel-FreeTier"),
+                                           {**RETRY, "retryDelay": "20s"}))
+    both = GoogleClient._busy(google_429(quota("GenerateRequestsPerMinutePerProjectPerModel-FreeTier"),
+                                         quota("GenerateRequestsPerDayPerProjectPerModel-FreeTier")))
+    bare = GoogleClient._busy(google_429())
+    assert isinstance(day, QuotaUsedUp) and day.retry_s == 37851.0 and str(day).endswith("[per day]")
+    assert type(minute) is MinuteFull and minute.retry_s == 20.0 and str(minute).endswith("[per minute]")
+    assert isinstance(both, QuotaUsedUp)
+    assert type(bare) is ProviderBusy and "[per" not in str(bare)
+
+
+def test_a_chain_models_toml_cannot_resolve_is_refused():
+    head = '[providers.google]\nkey_env = "K"\n'
+    with pytest.raises(ValueError, match="nowhere:m"):
+        settings.load_models(head + '[chains]\nlite = ["nowhere:m"]\n')
+    with pytest.raises(ValueError, match="'gone'"):
+        settings.load_models(head + '[jobs.x]\nprovider = "google"\nmodel = "m"\nchain = "gone"\n')
+
+
+
+# a model that fails 5 tries in a row, in any job, rests: every call passes it over for a minute (the circuit breaker)
+
+
+class AlwaysBusy(Flaky):
+    def generate(self, model, system, prompt, temperature, schema, timeout_s=None):
+        self.models.append(model)
+        raise busy()
+
+
+def busy_calls(r, provider, n):
+    """n intake calls whose first model is busy and whose next one answers."""
+    for _ in range(n):
+        provider.errors.append(busy())
+        assert r.structured("intake", "s", "p", Answer).ok
+
+
+def test_a_model_that_fails_five_tries_in_a_row_rests_for_a_minute():
+    now = Now()
+    provider = Flaky()
+    r, waits = chain_router(provider, now)
+    busy_calls(r, provider, FAILS_TO_REST)
+    provider.models.clear()
+    assert r.structured("intake", "s", "p", Answer).ok
+    assert "".join(r.stream("communicator", "s", "p")) == "Hello. Bye."
+    assert provider.models == [LITE[1], LITE[1]]  # not asked at all
+    assert r.answered_by() == ("google", LITE[1], RESTING)
+    now.t += REST_S
+    provider.models.clear()
+    r.structured("intake", "s", "p", Answer)
+    assert provider.models == [LITE[0]] and waits == []
+
+
+def test_an_answer_ends_the_run_of_failed_tries():
+    provider = Flaky()
+    r, _ = chain_router(provider)
+    busy_calls(r, provider, FAILS_TO_REST - 1)
+    r.structured("intake", "s", "p", Answer)  # the first model answers
+    busy_calls(r, provider, FAILS_TO_REST - 1)
+    provider.models.clear()
+    r.structured("intake", "s", "p", Answer)
+    assert provider.models == [LITE[0]]
+
+
+def test_a_rested_model_that_fails_again_rests_again_at_once():
+    now = Now()
+    provider = Flaky()
+    r, _ = chain_router(provider, now)
+    busy_calls(r, provider, FAILS_TO_REST)
+    now.t += REST_S
+    busy_calls(r, provider, 1)
+    provider.models.clear()
+    r.structured("intake", "s", "p", Answer)
+    assert provider.models == [LITE[1]]
+
+
+def test_timeouts_count_and_the_rest_reaches_every_job():
+    provider = Flaky(*[ProviderTimeout("no answer within 6 s") for _ in range(FAILS_TO_REST)])
+    r, _ = chain_router(provider)
+    for _ in range(FAILS_TO_REST):  # the note reader: one try, no retry after a timeout
+        with pytest.raises(LLMUnavailable):
+            r.structured("quarantined_reader", "s", "p", Answer)
+    provider.models.clear()
+    r.structured("intake", "s", "p", Answer)
+    r.structured("case_lead", "s", "p", Answer)
+    provider.errors.append(busy())
+    r.structured("case_lead", "s", "p", Answer)  # busy: past the resting fallback, down the chain
+    assert provider.models == [LITE[1], BIG, BIG, LITE[1]]
+
+
+def test_a_model_that_starts_to_rest_during_a_call_is_not_waited_for():
+    provider = AlwaysBusy()
+    r, waits = chain_router(provider)
+    for _ in range(2):  # each call: the first model once, the second twice
+        with pytest.raises(LLMUnavailable, match="busy after 3 tries"):
+            r.structured("intake", "s", "p", Answer)
+    provider.models.clear()
+    waits.clear()
+    with pytest.raises(LLMUnavailable, match="is resting after 5 failed tries in a row"):
+        r.structured("intake", "s", "p", Answer)
+    assert (provider.models, waits) == (LITE, [])
+
+
+def test_when_every_model_rests_there_is_no_answer_at_once_and_it_is_not_all_used_up():
+    provider = AlwaysBusy()
+    r, _ = chain_router(provider)
+    for _ in range(4):  # 5 failed tries in a row on each model
+        with pytest.raises(LLMUnavailable):
+            r.structured("intake", "s", "p", Answer)
+    provider.models.clear()
+    with pytest.raises(LLMUnavailable, match="no model to ask now") as caught:
+        r.structured("intake", "s", "p", Answer)
+    assert not isinstance(caught.value, AllUsedUp)  # a busy spell is not a used-up day: no unread ticket
+    assert provider.models == []
+
+
+def test_a_busy_model_and_a_used_up_one_are_not_all_used_up():
+    provider = Flaky(busy(), used_up())
+    r, waits = chain_router(provider)
+    with pytest.raises(LLMUnavailable, match="no model to ask now") as caught:
+        r.structured("intake", "s", "p", Answer)
+    assert not isinstance(caught.value, AllUsedUp)
+    assert (provider.models, waits) == (LITE, [])
+
+
+# a model whose per-minute limit is reached (our own use, not its health) is passed over until the time the provider
+# states, by every call; it never rests for it
+
+
+def full(retry_s=20.0):
+    return MinuteFull("ClientError: 429 RESOURCE_EXHAUSTED [per minute]", retry_s)
+
+
+def test_a_full_model_is_passed_over_by_every_call_until_its_stated_time():
+    now = Now()
+    provider = Flaky(full(20))
+    r, waits = chain_router(provider, now)
+    assert r.structured("intake", "s", "p", Answer).ok
+    assert r.answered_by() == ("google", LITE[1], FULL)
+    now.t += 19
+    r.structured("reconciler", "s", "p", Answer)
+    assert "".join(r.stream("communicator", "s", "p")) == "Hello. Bye."
+    now.t += 1
+    r.structured("intake", "s", "p", Answer)
+    assert (provider.models, waits) == ([LITE[0], LITE[1], LITE[1], LITE[1], LITE[0]], [])
+
+
+def test_the_next_message_skips_a_full_model_too():
+    import copy
+
+    provider = Flaky(full(20))
+    r, _ = chain_router(provider)
+    r.structured("intake", "s", "p", Answer)
+    provider.models.clear()
+    copy.copy(r).structured("intake", "s", "p", Answer)  # each message gets its own copy of the router
+    assert provider.models == [LITE[1]]
+
+
+def test_a_stated_time_over_a_minute_is_kept_to_a_minute():
+    now = Now()
+    provider = Flaky(full(3600))
+    r, _ = chain_router(provider, now)
+    r.structured("intake", "s", "p", Answer)
+    now.t += FULL_MAX_S
+    provider.models.clear()
+    r.structured("intake", "s", "p", Answer)
+    assert provider.models == [LITE[0]]
+
+
+def test_a_full_model_never_rests_for_it():
+    now = Now()
+    provider = Flaky()
+    r, _ = chain_router(provider, now)
+    for _ in range(FAILS_TO_REST + 1):
+        provider.errors.append(full(20))
+        r.structured("intake", "s", "p", Answer)
+        now.t += 20
+    provider.models.clear()
+    r.structured("intake", "s", "p", Answer)
+    assert provider.models == [LITE[0]]
+
+
+def test_a_full_case_lead_goes_down_the_chain_at_once_and_its_note_says_why():
+    provider = Flaky(full(7))  # groq: 8,000 tokens a minute
+    r, waits = chain_router(provider)
+    assert r.structured("case_lead", "s", "p", Answer).ok
+    assert (provider.models, waits) == ([BIG, LITE[0]], [])
+    assert r.answered_by() == ("google", LITE[0], FULL)
+
+
+def test_when_every_model_is_full_the_call_waits_for_the_first_to_have_room():
+    provider = Timed(Clock(1.0), full(20), full(8))
+    r, waits = timed_router(provider)
+    assert r.structured("intake", "s", "p", Answer).ok
+    assert (provider.models, waits) == ([LITE[0], LITE[1], LITE[1]], [8.0])  # 3.1 has room first, 8 s after it said
+    assert r.answered_by() == ("google", LITE[1], FULL)
+
+
+def test_the_jobs_own_model_answers_when_it_has_room_first():
+    provider = Timed(Clock(1.0), full(5), full(20))
+    r, waits = timed_router(provider)
+    assert r.structured("intake", "s", "p", Answer).ok
+    assert (provider.models, waits) == ([LITE[0], LITE[1], LITE[0]], [4.0])
+    assert r.answered_by() == ("google", LITE[0], "")
+
+
+def test_no_wait_for_room_past_the_jobs_time():
+    provider = Timed(Clock(1.0), full(40), full(40))
+    r, waits = timed_router(provider)
+    with pytest.raises(LLMUnavailable, match="has room again in 39 s, past the job's 30 s"):
+        r.structured("intake", "s", "p", Answer)
+    assert (provider.models, waits) == (LITE, [])
+
+
+def test_a_call_that_starts_when_every_model_is_full_waits_for_room():
+    provider = Timed(Clock(1.0), full(20), full(25))
+    r, waits = timed_router(provider)
+    with pytest.raises(LLMUnavailable, match="past the job's 15 s"):  # 3.5 has room only at 21 s
+        r.structured("ticket_summary", "s", "p", Answer)
+    provider.models.clear()
+    assert r.structured("intake", "s", "p", Answer).ok  # starts at 2 s: 3.5 has room at 21 s, within its 30 s
+    assert (provider.models, waits) == ([LITE[0]], [19.0])
+
+
+def test_a_full_model_that_states_no_time_is_asked_again_after_a_wait_and_never_rests():
+    provider = Flaky(full(None), full(None))
+    r, waits = chain_router(provider)
+    assert r.structured("intake", "s", "p", Answer).ok
+    assert (provider.models, waits) == ([LITE[0], LITE[1], LITE[1]], [BUSY_WAITS[1]])
+    for _ in range(FAILS_TO_REST):
+        provider.errors.append(full(None))
+        r.structured("intake", "s", "p", Answer)
+    provider.models.clear()
+    r.structured("intake", "s", "p", Answer)
+    assert provider.models == [LITE[0]]
+
+
+def test_still_full_after_three_tries_means_no_answer():
+    provider = Timed(Clock(1.0), full(5), full(6), full(5))
+    r, waits = timed_router(provider)
+    with pytest.raises(LLMUnavailable, match="full for this minute after 3 tries"):
+        r.structured("intake", "s", "p", Answer)
+    assert (provider.models, waits) == ([LITE[0], LITE[1], LITE[0]], [4.0])

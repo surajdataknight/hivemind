@@ -29,6 +29,7 @@ testpaths = ["datagen/tests", "backend/tests", "agents/tests", "evals/tests"]
 markers = [
     "db: needs the local postgres started by docker compose",
     "live_capable: runs on the real models when --live-llm is given",
+    "l7: the fault-injection suite: runs only when --l7 is given",
 ]
 addopts = "--import-mode=importlib"
 pythonpath = ["agents/tests", "backend/tests"]

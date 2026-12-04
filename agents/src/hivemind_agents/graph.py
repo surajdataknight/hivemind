@@ -6,6 +6,8 @@
                           -> fixed_reply                                   (outside the case list, or unclear; a
                           |                                                 safety or legal message opens a case
                           |                                                 for a person)
+                          -> unread                                        (every free model's daily quota is used
+                          |                                                 up: a case for a person, unread)
                           -> triage -> case_manager -> order_status        (where is my order: template, no model)
                                ^                    -> promotions_investigator -> policy_provider -> communicator
                                |                    -> plan -> schedule <-> investigate   (T2 types: case lead, c5-c7)
@@ -17,7 +19,8 @@
                                |                           -> act (c22: refund, wallet credit or cancel, under a key)
                                |                           -> review (c20, a case the router gates) -> act | to_person
                                |                           -> to_person (a person decides; the decision is kept)
-                               |                           -> explain (nothing owed, or already refunded)
+                               |                           -> explain (nothing owed, already refunded, or a
+                               |                                      cancellation an earlier run already made)
                                |                    -> waiting_for_person  (a case type with no path yet, or a plan
                                |                                           whose minimum checks cannot run)
                                |     then close_case moves the case to where its part of the reply left it; a
@@ -31,7 +34,8 @@ other issues that need one wait in it.
 
 rules choose the path; no model does, except the case lead, which only proposes checks (the validator decides what
 runs), and the evidence reconciler, whose follow-ups go back to the case lead. a node that cannot reach the backend or the model raises, and the chat service answers with the "having
-trouble" reply instead of a guess.
+trouble" reply instead of a guess; when intake's models have all used up their daily quota, a person reads the
+message instead.
 """
 
 import random
@@ -55,7 +59,7 @@ from hivemind_agents.capabilities.registry import Capability, CheckInput
 from hivemind_agents import scheduler
 from hivemind_agents.case_store import CaseStore, LeaseLost
 from hivemind_agents.contracts import CaseRef, Chip, Decision, Finding, Issue, Plan, Reply, RunState, TaskOutcome
-from hivemind_agents.llm import ModelRouter
+from hivemind_agents.llm import AllUsedUp, ModelRouter
 from hivemind_agents.reply_stream import ReplyStream
 from hivemind_agents.tracing import Tracer, set_output
 
@@ -82,6 +86,9 @@ class RunContext:
     stop_judge: StopJudge | None = reconciler.stop_judge  # none: every planned check runs
     case_lead: bool = True  # false: the minimum plan only, never revised (an evaluation run, blueprint b.6)
     reviewer: bool = True  # false: a case the router gates for review is acted on alone (an evaluation run, 4.4)
+    again: bool = False  # the message is run again: its first run was cut off (sweep.py)
+    message_seq: int | None = None  # the customer's message being answered, once it is kept
+    hand_over: Callable[[dict], None] | None = None  # saves a hand-over before its case goes to a person
     _stops: dict[str, threading.Event] = field(default_factory=dict)
     _seen: dict[str, list[Finding]] = field(default_factory=dict)  # grounded findings so far, for the stop judge
     _lock: threading.Lock = field(default_factory=threading.Lock)
@@ -140,14 +147,20 @@ def intake_node(state: RunState, runtime: Run) -> dict:
     ctx = runtime.context
     with ctx.tracer.capability("intake_triage", uses_llm=True) as span:
         recent = triage.recent_orders(ctx.backend)
-        result = intake.intake(state["guard"].sanitised_text, state.get("hint"), state.get("pending"),
-                               state.get("history", []), recent, ctx.llm, state.get("photos"))
+        try:
+            result = intake.intake(state["guard"].sanitised_text, state.get("hint"), state.get("pending"),
+                                   state.get("history", []), recent, ctx.llm, state.get("photos"))
+        except AllUsedUp as exc:  # no model can read it today: a person reads it (a short busy spell still fails)
+            span.set_attribute("hivemind.intake.unread", str(exc)[:300])
+            return {"recent_orders": recent, "unread": True, "todo": []}
         span.set_attribute("hivemind.intake.source", result.source)
         set_output(span, result.model_dump())
         return {"recent_orders": recent, "intake": result, "todo": list(result.issues)}
 
 
 def after_intake(state: RunState) -> str:
+    if state.get("unread"):
+        return "unread"
     result = state["intake"]
     if result.ask_again:
         return "ask_again"
@@ -199,9 +212,14 @@ def fixed_reply_node(state: RunState, runtime: Run) -> dict:
         return {"reply": reply}
 
 
+NO_TICKET = {"safety": replies.SAFETY_NO_TICKET, "legal": replies.LEGAL_NO_TICKET, "unread": replies.UNREAD_NO_TICKET}
+TO_A_PERSON = {"safety": replies.SAFETY, "legal": replies.LEGAL, "unread": replies.UNREAD}
+
+
 def _for_a_person(state: RunState, runtime: Run, scope: str) -> dict:
-    """a safety or legal message: a case of its own, straight to a person with a ticket (high priority); the
-    customer's words go with it. when the business cannot open it, the customer is pointed to the app's help."""
+    """a safety or legal message (high priority), or one no model could read: a case of its own, straight to a
+    person with a ticket; the customer's words go with it. when the business cannot open it, the customer is
+    pointed to the app's help."""
     ctx = runtime.context
     words = state["guard"].sanitised_text
     with ctx.tracer.capability("escalation_ticketing") as span:
@@ -213,20 +231,26 @@ def _for_a_person(state: RunState, runtime: Run, scope: str) -> dict:
                     ctx.backend.ticket_event(row["ticket_id"], {"type": "customer_followup", "text": words[:2000]})
                 return {"reply": Reply(kind=scope, text=replies.STILL_WITH_PERSON, case_id=row["case_id"],
                                        case_state=row["state"])}
+            identity = state["identity"]
+            handover = {"case_id": row["case_id"], "case_type": scope, "order_id": None,
+                        "conversation_id": state["conversation_id"], "customer_id": identity.customer_id,
+                        "session_id": identity.session_id, "person_state": "ESCALATED", "reason": scope,
+                        "case_file": escalation.special(row["case_id"], scope, scope, words), "risk": None}
+            if ctx.hand_over is not None:
+                ctx.hand_over(handover)
             ctx.backend.move_case(row["case_id"], "ESCALATED", scope)
         except (BackendError, ActionRefused) as exc:
             span.set_attribute("hivemind.ticket.refused", str(exc)[:200])
-            text = replies.SAFETY_NO_TICKET if scope == "safety" else replies.LEGAL_NO_TICKET
-            return {"reply": Reply(kind=scope, text=text)}
+            return {"reply": Reply(kind=scope, text=NO_TICKET[scope])}
         span.set_attribute("hivemind.case_id", row["case_id"])
-        identity = state["identity"]
-        handover = {"case_id": row["case_id"], "case_type": scope, "order_id": None,
-                    "conversation_id": state["conversation_id"], "customer_id": identity.customer_id,
-                    "session_id": identity.session_id, "person_state": "ESCALATED", "reason": scope,
-                    "case_file": escalation.special(row["case_id"], scope, scope, words), "risk": None}
-        text = replies.SAFETY if scope == "safety" else replies.LEGAL
-        return {"reply": Reply(kind=scope, text=text, case_id=row["case_id"], case_state="ESCALATED"),
+        return {"reply": Reply(kind=scope, text=TO_A_PERSON[scope], case_id=row["case_id"], case_state="ESCALATED"),
                 "handovers": [handover]}
+
+
+def unread_node(state: RunState, runtime: Run) -> dict:
+    """every model intake may ask has said its daily quota is used up: a person reads the message instead of a
+    guess from rules."""
+    return _for_a_person(state, runtime, "unread")
 
 
 def _fixed_reply(state: RunState) -> Reply:
@@ -291,7 +315,7 @@ def triage_node(state: RunState, runtime: Run) -> dict:
     ctx = runtime.context
     issue, rest = state["todo"][0], state["todo"][1:]
     update: dict = {"todo": rest, "issue": None, "case": None, "finding": None, "policy": None, "piece": None,
-                    "fact_sheet": None, "decision": None}
+                    "fact_sheet": None, "decision": None, "unconfirmed": None}
     with ctx.tracer.capability("triage") as span:
         result = triage.triage(issue, state["recent_orders"], ctx.backend)
         issue = result.issue
@@ -327,7 +351,7 @@ def after_triage(state: RunState) -> str:
 def case_manager_node(state: RunState, runtime: Run) -> dict:
     ctx = runtime.context
     with ctx.tracer.capability("case_manager") as span:
-        case = case_manager.open_case(state["issue"], ctx.backend)
+        case = case_manager.open_case(state["issue"], ctx.backend, again=ctx.again)
         span.set_attribute("hivemind.case_id", case.case_id)
         span.set_attribute("hivemind.case.opened", case.opened)
         span.set_attribute("hivemind.case.disputes", case.disputes)
@@ -341,7 +365,7 @@ def case_manager_node(state: RunState, runtime: Run) -> dict:
                 except ActionRefused as exc:
                     span.set_attribute("hivemind.ticket.refused", exc.detail[:200])
             return {"case": case, "piece": Reply(kind="already_with_person", text=text)}
-        lease = None if case.state in case_manager.IN_HAND else ctx.cases.acquire(case.case_id)
+        lease = None if case_manager.in_hand(case) else ctx.cases.acquire(case.case_id)
         if lease is None:
             span.set_attribute("hivemind.case.busy", True)
             return {"case": case, "piece": Reply(kind="case_busy", text=replies.CASE_BUSY)}
@@ -757,10 +781,29 @@ def to_person_node(state: RunState, runtime: Run) -> dict:
 
 
 def explain_node(state: RunState, runtime: Run) -> dict:
-    """nothing is owed, or it was already refunded: the decision is kept and the reply says so, from a template."""
+    """nothing is owed, or it was already refunded: the decision is kept and the reply says so, from a template. a
+    cancellation an earlier run was making finds its order cancelled: if that run cancelled it, the reply says what
+    was done (the business hands back its first answer under the case's key)."""
     ctx, case, decision = runtime.context, state["case"], state["decision"]
     parts = decision.eligibility.get("parts", [])
     outcome = "already_refunded" if decision.route == "already_refunded" else "nothing_owed"
+    if case.case_type == "cancellation" and case.was_acting and parts and parts[0]["why"] == "order_cancelled":
+        with ctx.tracer.capability("action_gateway") as span:
+            case = case_manager.move(case, "ACTIONING", ctx.backend, "acting")
+            state = {**state, "case": case}
+            try:
+                made = action_gateway.cancelled_before(case.case_id, decision.inputs, _record(state), ctx.backend,
+                                                       ctx.retry_sleep)
+            except action_gateway.StillPending as exc:
+                span.set_attribute("hivemind.action.pending", str(exc)[:200])
+                return {"case": case, "unconfirmed": exc.request,
+                        "piece": Reply(kind="pending_system", text=replies.PENDING_SYSTEM,
+                                       case_state="PENDING_SYSTEM", meta=_decision_meta(state))}
+            span.set_attribute("hivemind.action.replayed", made is not None)
+        if made is not None:
+            meta = {**_decision_meta(state), "action": made, "decision_record_id": made["decision_record_id"]}
+            text = replies.cancelled(case.order_id, made["refund"])
+            return {"case": case, "piece": Reply(kind="cancelled", text=text, case_state="RESOLVED", meta=meta)}
     with ctx.tracer.capability("customer_communicator") as span:
         kept = _keep_outcome(state, runtime, outcome, _record(state))
         if outcome == "already_refunded":
@@ -770,7 +813,8 @@ def explain_node(state: RunState, runtime: Run) -> dict:
         else:
             text = replies.nothing_owed_payment(case.order_id)
         span.set_attribute("hivemind.reply.kind", outcome)
-        return {"piece": Reply(kind=outcome, text=text, case_state="RESOLVED", meta={**_decision_meta(state), **kept})}
+        return {"case": case, "piece": Reply(kind=outcome, text=text, case_state="RESOLVED",
+                                             meta={**_decision_meta(state), **kept})}
 
 
 def act_node(state: RunState, runtime: Run) -> dict:
@@ -789,8 +833,10 @@ def act_node(state: RunState, runtime: Run) -> dict:
             return {"case": case, **_with_a_person(state, runtime, {"refused": exc.detail})}
         except action_gateway.StillPending as exc:
             span.set_attribute("hivemind.action.pending", str(exc)[:200])
-            return {"case": case, "piece": Reply(kind="pending_system", text=replies.PENDING_SYSTEM,
-                                                 case_state="PENDING_SYSTEM", meta=_decision_meta(state))}
+            parts = [p.model_dump() for p in decision.proposal.parts]
+            return {"case": case, "unconfirmed": {**exc.request, "parts": parts},
+                    "piece": Reply(kind="pending_system", text=replies.PENDING_SYSTEM,
+                                   case_state="PENDING_SYSTEM", meta=_decision_meta(state))}
         span.set_attribute("hivemind.action.replayed", made["replayed"])
         set_output(span, made)
     runtime.stream_writer(progress_reporter.event("action", "finished"))
@@ -855,9 +901,21 @@ def close_case_node(state: RunState, runtime: Run) -> dict:
     update: dict = {}
     with ctx.tracer.capability("case_manager") as span:
         if piece.case_state and piece.case_state != case.state:
-            case = case_manager.move(case, piece.case_state, ctx.backend, _reason(piece))
-            if case.state in case_manager.WITH_A_PERSON:
-                update["handovers"] = [_handover(state, ctx, case, piece)]
+            if piece.case_state in case_manager.WITH_A_PERSON and ctx.hand_over is not None:
+                handover = _handover(state, ctx, case.model_copy(update={"state": piece.case_state}), piece)
+                ctx.hand_over(handover)  # saved first: a process that dies after the move still gets the ticket
+                case = case_manager.move(case, piece.case_state, ctx.backend, _reason(piece))
+                update["handovers"] = [handover]
+            else:
+                case = case_manager.move(case, piece.case_state, ctx.backend, _reason(piece))
+                if case.state in case_manager.WITH_A_PERSON:
+                    update["handovers"] = [_handover(state, ctx, case, piece)]
+        unconfirmed = state.get("unconfirmed")
+        if unconfirmed and case.state == "PENDING_SYSTEM" and case.case_id in ctx.cases.leases:
+            # kept under this run's lease, for the sweep to send again (sweep.py)
+            ctx.cases.keep_unconfirmed(ctx.cases.leases[case.case_id], state["conversation_id"], ctx.message_seq,
+                                       unconfirmed)
+            update["unconfirmed"] = None
         case_manager.finish(case, ctx.backend)
         ctx.cases.release(case.case_id)
         span.set_attribute("hivemind.case_id", case.case_id)
@@ -901,6 +959,7 @@ def build_graph():
     graph.add_node("intake", intake_node)
     graph.add_node("pass_answer", pass_answer_node)
     graph.add_node("fixed_reply", fixed_reply_node)
+    graph.add_node("unread", unread_node)
     graph.add_node("ask_again", ask_again_node)
     graph.add_node("triage", triage_node)
     graph.add_node("case_manager", case_manager_node)
@@ -926,8 +985,9 @@ def build_graph():
     graph.add_edge(START, "input_guard")
     graph.add_conditional_edges("input_guard", after_guard, ["pass_answer", "intake"])
     graph.add_edge("pass_answer", END)
-    graph.add_conditional_edges("intake", after_intake, ["ask_again", "fixed_reply", "triage"])
+    graph.add_conditional_edges("intake", after_intake, ["ask_again", "fixed_reply", "unread", "triage"])
     graph.add_edge("fixed_reply", END)
+    graph.add_edge("unread", END)
     graph.add_edge("ask_again", END)
     graph.add_conditional_edges("triage", after_triage, ["case_manager", "triage", "reply"])
     graph.add_conditional_edges("case_manager", after_case_manager,

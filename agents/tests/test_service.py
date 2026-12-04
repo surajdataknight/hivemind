@@ -11,6 +11,7 @@ from hivemind_agents import replies
 from hivemind_agents.api import create_app
 from hivemind_agents.capabilities.identity import NotSignedIn
 from hivemind_agents.chat import Busy, NotYours
+from hivemind_agents.llm import ProviderBusy, QuotaUsedUp
 from scripted import draft, issue
 
 pytestmark = pytest.mark.db
@@ -208,6 +209,45 @@ def test_the_backend_being_down_is_trouble_not_a_guess(service, chat_as, data):
         service.deps.http = working
     assert done["message"]["kind"] == "trouble"
     assert chat.stored()[1]["text"] == "where is my order"
+
+
+# every free model's daily quota used up
+
+
+def used_up(model: str) -> QuotaUsedUp:
+    return QuotaUsedUp(f"429 {model}: GenerateRequestsPerDayPerProjectPerModel-FreeTier [per day]", retry_s=36000)
+
+
+def test_a_message_no_model_can_read_goes_to_a_person_with_a_ticket(chat_as, data, model, cases, rows):
+    model.intakes += [used_up("gemini-3.5-flash-lite"), used_up("gemini-3.1-flash-lite")]
+    chat = chat_as(data.orders[0]["customer_id"])
+    done = chat.say("My butter was missing from yesterday's order")
+    assert done["message"]["kind"] == "unread" and done["message"]["text"] == replies.UNREAD
+    assert [c["model"] for c in model.calls] == ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+    (case,) = cases()
+    assert (case["issue_type"], case["state"], case["order_id"]) == ("unread", "ESCALATED", None)
+    assert done["message"]["case_id"] == case["case_id"] and done["case_state"] == "ESCALATED"
+    (ticket,) = rows("select * from support.tickets where case_id = %s", case["case_id"])
+    assert (ticket["priority"], ticket["reason"], ticket["status"]) == ("normal", "unread", "OPEN")
+    assert ticket["handoff"]["customer_words"] == "My butter was missing from yesterday's order"
+    assert "daily quota" in ticket["summary"] and "nothing can be paid" in ticket["summary"]
+    assert "summary" not in {c["kind"] for c in model.calls}  # no model is asked: code writes it
+
+    # the next message the same day: no model is asked at all, and it joins the same ticket
+    done = chat.say("Hello? It was the Amul butter")
+    assert done["message"]["kind"] == "unread" and done["message"]["text"] == replies.STILL_WITH_PERSON
+    assert len(model.calls) == 2 and len(cases()) == 1
+    events = rows("select type, payload from support.ticket_events where ticket_id = %s order by seq",
+                  ticket["ticket_id"])
+    assert [e["payload"].get("text") for e in events if e["type"] == "customer_followup"] == [
+        "Hello? It was the Amul butter"]
+
+
+def test_a_short_busy_spell_is_still_trouble_not_a_ticket(service, chat_as, data, model, cases):
+    service.deps.llm._sleep = lambda s: None
+    model.intakes += [ProviderBusy("503 UNAVAILABLE")] * 3  # the first try and its two waits
+    done = chat_as(data.orders[0]["customer_id"]).say("My butter was missing from yesterday's order")
+    assert done["message"]["kind"] == "trouble" and cases() == []
 
 
 # what the models are shown

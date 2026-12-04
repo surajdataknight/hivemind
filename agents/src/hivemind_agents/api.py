@@ -11,7 +11,8 @@ the panel shows what hivemind found, the risk check included, so a customer's se
 needs the panel key (HM_PANEL_KEY in .env); with none set, the panel is off.
 
 with a relay given, the service also reads the business's events while it runs (relay.py): an executive's decision
-resumes its case, and a settled refund is told in the chat. the chat screen looks for those messages itself.
+resumes its case, and a settled refund is told in the chat. with a sweep given, it finishes what a run cut off by a
+process that died left, at the start and every 30 s (sweep.py). the chat screen looks for those messages itself.
 """
 
 import json
@@ -33,6 +34,7 @@ from hivemind_agents.chat import Busy, ChatService, NotYours
 from hivemind_agents.contracts import IntentHint
 from hivemind_agents.panel import PanelReader
 from hivemind_agents.relay import Relay
+from hivemind_agents.sweep import Sweep
 
 log = logging.getLogger("hivemind_agents")
 
@@ -56,16 +58,17 @@ def sse(event: dict) -> str:
 
 
 def create_app(service: ChatService, panel: PanelReader | None = None, panel_key: str | None = None,
-               relay: Relay | None = None) -> FastAPI:
+               relay: Relay | None = None, sweep: Sweep | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         stop = threading.Event()
-        worker = threading.Thread(target=relay.run, args=(stop,), name="relay", daemon=True) if relay else None
-        if worker:
+        workers = [threading.Thread(target=part.run, args=(stop,), name=name, daemon=True)
+                   for name, part in (("relay", relay), ("sweep", sweep)) if part is not None]
+        for worker in workers:
             worker.start()
         yield
         stop.set()
-        if worker:
+        for worker in workers:
             worker.join(timeout=10)
 
     app = FastAPI(title="HiveMind chat service", version="0.3.0", lifespan=lifespan)

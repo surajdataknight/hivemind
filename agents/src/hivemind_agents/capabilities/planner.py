@@ -102,16 +102,15 @@ def _status(outcomes: dict[str, TaskOutcome], task_id: str) -> str:
 
 
 def _ask(prompt: str, llm: ModelRouter) -> tuple[PlanV1 | None, str]:
-    """the model's plan and a note: why there is none, or that it came from the fallback model."""
-    before = llm.fallbacks
+    """the model's plan and a note: why there is none, or which other model it came from and why."""
     try:
         answer = llm.structured("case_lead", SYSTEM, prompt, PlanV1)
     except LLMUnavailable as exc:
         return None, f"no usable plan from the case lead: {exc}"
-    if llm.fallbacks > before:
-        job = llm.models.job("case_lead")
-        where = job.fallback_provider or job.provider
-        return answer, f"the case lead's plan came from {where} {job.fallback}: {job.model} was busy"
+    provider, model, why = llm.answered_by() or ("", "", "")
+    if why:
+        own = llm.models.job("case_lead").model
+        return answer, f"the case lead's plan came from {provider} {model}: {own} was {why}"
     return answer, ""
 
 

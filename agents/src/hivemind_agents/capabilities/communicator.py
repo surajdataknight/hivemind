@@ -189,15 +189,17 @@ def compose(customer_text: str, finding: PromotionFinding, policy: list[PolicySe
 def write(customer_text: str, facts: str, must: set[int], template: str, llm: ModelRouter,
           emit: Callable[[dict], None]) -> tuple[str, dict]:
     """(the reply, how it was made). `emit` gets each checked sentence as it is ready. a reply that states what the
-    facts do not hold, or leaves out an amount in `must`, gets one more try, then `template`."""
+    facts do not hold, or leaves out an amount in `must`, gets one more try, then `template`. both tries share the
+    reply's time limit (models.toml); out of time: `template`."""
     prompt = f'Facts:\n{facts}\n\nThe customer wrote:\n"""\n{customer_text}\n"""\n\nWrite the reply.'
     record: dict = {"source": "llm", "tries": 0, "rejected": []}
     sent = ""
     ask = prompt
+    deadline = llm.deadline("communicator")
     for attempt in (1, 2):
         record["tries"] = attempt
         said, problems = "", []
-        stream = llm.stream("communicator", SYSTEM, ask)
+        stream = llm.stream("communicator", SYSTEM, ask, deadline=deadline)
         try:
             for sentence in _sentences(stream):
                 problems = check_reply(said + sentence, facts)

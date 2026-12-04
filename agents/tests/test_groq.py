@@ -8,8 +8,8 @@ import pytest
 
 from hivemind_agents import settings, tracing
 from hivemind_agents.contracts import PlanV1
-from hivemind_agents.llm import (LIMIT_DROPS, Completion, GroqClient, LLMUnavailable, ModelRouter, ProviderBusy,
-                                 ProviderTimeout, provider_clients, strict_schema)
+from hivemind_agents.llm import (LIMIT_DROPS, Completion, GroqClient, LLMUnavailable, MinuteFull, ModelRouter,
+                                 ProviderBusy, ProviderTimeout, QuotaUsedUp, provider_clients, strict_schema)
 from test_answer_shapes import SHAPES
 
 PLAN = {"tasks": [{"task_id": "t1", "capability": "bags", "params": {"order_id": None, "code": None},
@@ -109,12 +109,37 @@ def test_the_time_limit_goes_with_the_request():
     assert seen[0]["read"] == 12.5
 
 
-@pytest.mark.parametrize("code, kind", [(429, ProviderBusy), (503, ProviderBusy), (500, ProviderBusy),
+@pytest.mark.parametrize("code, kind", [(429, MinuteFull), (503, ProviderBusy), (500, ProviderBusy),
                                         (504, ProviderTimeout)])
 def test_busy_and_timeout_answers(code, kind):
     with pytest.raises(kind) as caught:
         client(lambda request: httpx.Response(code, text="slow down")).generate("m", "s", "p", 0.0, None, 5)
     assert caught.type is kind
+
+
+def groq_429(window: str, headers=None):
+    message = (f"Rate limit reached for model `openai/gpt-oss-120b` in organization `org_x` service tier `on_demand` "
+               f"on {window}: Limit 200000, Used 199500, Requested 900. Please try again in 7m12.5s.")
+    return lambda request: httpx.Response(429, headers=headers or {}, json={"error": {
+        "message": message, "type": "tokens", "code": "rate_limit_exceeded"}})
+
+
+def test_a_429_naming_the_day_means_the_models_quota_is_used_up():
+    with pytest.raises(QuotaUsedUp) as caught:
+        client(groq_429("tokens per day (TPD)", {"retry-after": "433"})).generate("m", "s", "p", 0.0, None, 5)
+    assert caught.value.retry_s == 433.0 and "[per day]" in str(caught.value)
+    with pytest.raises(QuotaUsedUp) as caught:
+        client(groq_429("requests per day (RPD)")).generate("m", "s", "p", 0.0, None, 5)
+    assert caught.value.retry_s is None
+
+
+def test_a_429_naming_the_minute_says_when_the_model_has_room_again():
+    with pytest.raises(MinuteFull) as caught:
+        client(groq_429("tokens per minute (TPM)", {"retry-after": "7"})).generate("m", "s", "p", 0.0, None, 5)
+    assert caught.value.retry_s == 7.0 and "[per minute]" in str(caught.value)
+    with pytest.raises(MinuteFull) as caught:
+        client(groq_429("requests per minute (RPM)")).generate("m", "s", "p", 0.0, None, 5)
+    assert caught.value.retry_s is None
 
 
 def test_a_refused_request_is_an_error_not_busy():

@@ -4,7 +4,8 @@ every action carries a key (`<case>:remedy:<n>`, `<case>:cancel`, `<case>:outcom
 for what an executive approved; a remedy's n is 1, plus one for each time the customer reopened the case, so a
 disputed case can be paid what its new decision allows).
 when the business cannot be reached or does not answer in time, the same request goes again under the same key: if
-the first one went through, the business hands back its first answer and nothing is done twice (blueprint s27). a
+the first one went through, the business hands back its first answer and nothing is done twice (blueprint s27). after
+its tries the case waits on the system, and the request is kept for the sweep to send again (sweep.py). a
 refusal (the business's own re-check says no) is not tried again; a person decides. a part already paid is never
 paid again, whichever key asks (the business's own check).
 
@@ -14,7 +15,7 @@ the decision record goes with the action: the business keeps it in the same data
 import random
 from typing import Callable
 
-from hivemind_agents.backend_client import BackendClient, BackendError
+from hivemind_agents.backend_client import ActionRefused, BackendClient, BackendError
 from hivemind_agents.contracts import CaseRef, Decision, FactSheet, Issue
 
 TRIES = 3
@@ -22,7 +23,12 @@ WAITS = (0.5, 1.5)  # seconds before the second and third tries
 
 
 class StillPending(BackendError):
-    """the business did not answer after every try: the case waits on the system."""
+    """the business did not answer after every try: the case waits on the system. `request`: what was sent
+    (operation, key, body), to send again later under the same key."""
+
+    def __init__(self, message: str, request: dict | None = None):
+        super().__init__(message)
+        self.request = request
 
 
 def remedy_key(case_id: str, disputes: int = 0) -> str:
@@ -60,15 +66,26 @@ def record(case: CaseRef, issue: Issue, sheet: FactSheet | None, decision: Decis
     return body
 
 
-def again(call: Callable[[], dict], sleep: Callable[[float], None]) -> dict:
+def again(call: Callable[[], dict], sleep: Callable[[float], None], request: dict | None = None) -> dict:
     for attempt in range(1, TRIES + 1):
         try:
             return call()
         except BackendError as exc:
             if attempt == TRIES:
-                raise StillPending(str(exc)) from exc
+                raise StillPending(str(exc), request) from exc
             sleep(WAITS[attempt - 1])
     raise AssertionError("unreachable")
+
+
+def send(backend: BackendClient, request: dict) -> dict:
+    """one try of a request (operation, key, body). raises ActionRefused or BackendError."""
+    operation = {"refund": backend.refund, "wallet_credit": backend.wallet_credit, "cancel": backend.cancel}
+    return operation[request["operation"]](request["body"], request["key"])
+
+
+def cancel_request(case_id: str, inputs: dict, body: dict) -> dict:
+    return {"operation": "cancel", "key": f"{case_id}:cancel",
+            "body": {"case_id": case_id, "eligibility": inputs, "decision": body}}
 
 
 def act(case_id: str, decision: Decision, body: dict, backend: BackendClient,
@@ -76,12 +93,25 @@ def act(case_id: str, decision: Decision, body: dict, backend: BackendClient,
     """the refund, wallet credit or cancellation the decision proposes. raises ActionRefused or StillPending."""
     p = decision.proposal
     if p.kind == "cancel":
-        request = {"case_id": case_id, "eligibility": decision.inputs, "decision": body}
-        return again(lambda: backend.cancel(request, f"{case_id}:cancel"), sleep)
-    request = {"case_id": case_id, "parts": [{"part": x.part, "amount_paise": x.amount_paise} for x in p.parts],
-               "eligibility": decision.inputs, "decision": body}
-    pay = backend.refund if p.destination == "refund_to_source" else backend.wallet_credit
-    return again(lambda: pay(request, remedy_key(case_id, disputes)), sleep)
+        request = cancel_request(case_id, decision.inputs, body)
+    else:
+        request = {"operation": "refund" if p.destination == "refund_to_source" else "wallet_credit",
+                   "key": remedy_key(case_id, disputes),
+                   "body": {"case_id": case_id,
+                            "parts": [{"part": x.part, "amount_paise": x.amount_paise} for x in p.parts],
+                            "eligibility": decision.inputs, "decision": body}}
+    return again(lambda: send(backend, request), sleep, request)
+
+
+def cancelled_before(case_id: str, inputs: dict, body: dict, backend: BackendClient,
+                     sleep: Callable[[float], None]) -> dict | None:
+    """the case's own cancellation, if an earlier run made it: the same key gets the business's first answer back.
+    None when it never went through (the business's re-check refuses). raises StillPending."""
+    request = cancel_request(case_id, inputs, body)
+    try:
+        return again(lambda: send(backend, request), sleep, request)
+    except ActionRefused:
+        return None
 
 
 def keep_outcome(case_id: str, outcome: str, body: dict, backend: BackendClient, rng: random.Random,

@@ -3863,7 +3863,8 @@
               "delivery_partner_behaviour",
               "offers_coupons",
               "safety",
-              "legal"
+              "legal",
+              "unread"
             ],
             "title": "Issue Type"
           },
@@ -3933,7 +3934,8 @@
               "delivery_partner_behaviour",
               "offers_coupons",
               "safety",
-              "legal"
+              "legal",
+              "unread"
             ],
             "title": "Issue Type"
           },
@@ -5083,7 +5085,8 @@
               "delivery_partner_behaviour",
               "offers_coupons",
               "safety",
-              "legal"
+              "legal",
+              "unread"
             ],
             "title": "Issue Type"
           },

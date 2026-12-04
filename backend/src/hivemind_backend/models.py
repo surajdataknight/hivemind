@@ -494,9 +494,10 @@ CaseState = Literal["OPEN", "INVESTIGATING", "DECIDING", "AWAITING_CUSTOMER", "A
                     "ACTIONING", "ESCALATED", "RESOLVED", "CLOSED", "REOPENED"]
 
 
-# a case is about one of the case types, or is a safety or legal message a person takes up (record 008)
+# a case is about one of the case types, or is a safety or legal message a person takes up (record 008), or a
+# message support could not read because every free model's daily quota was used up
 CaseIssueType = Literal["where_is_my_order", "item_missing_or_wrong", "quality", "cancellation", "refund",
-                        "payment_failed", "delivery_partner_behaviour", "offers_coupons", "safety", "legal"]
+                        "payment_failed", "delivery_partner_behaviour", "offers_coupons", "safety", "legal", "unread"]
 
 
 class CaseOpenRequest(BaseModel):

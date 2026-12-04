@@ -4,7 +4,7 @@ the transcript holds the token form of every message (<PHONE_1>, never the numbe
 and is read only here, to show a customer their own words.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
@@ -49,19 +49,58 @@ class ChatStore:
                 "select seq, role, text, kind, case_id, client_msg_id, meta, created_at from agent.messages "
                 "where conversation_id = %s order by seq", (conversation_id,)).fetchall()
 
-    def recent_turns(self, conversation_id: str, limit: int) -> list[Turn]:
+    def recent_turns(self, conversation_id: str, limit: int, before: int | None = None) -> list[Turn]:
+        """the last turns, or the last ones before message `before`."""
         with self._connect() as conn:
             rows = conn.execute(
-                "select role, text from agent.messages where conversation_id = %s order by seq desc limit %s",
-                (conversation_id, limit)).fetchall()
+                "select role, text from agent.messages where conversation_id = %s and seq < %s "
+                "order by seq desc limit %s", (conversation_id, before or 2**31 - 1, limit)).fetchall()
         return [Turn(role=r["role"], text=r["text"]) for r in reversed(rows)]
 
-    def last_assistant_meta(self, conversation_id: str) -> dict:
+    def last_assistant_meta(self, conversation_id: str, before: int | None = None) -> dict:
         with self._connect() as conn:
             row = conn.execute(
-                "select role, meta from agent.messages where conversation_id = %s order by seq desc limit 1",
-                (conversation_id,)).fetchone()
+                "select role, meta from agent.messages where conversation_id = %s and seq < %s "
+                "order by seq desc limit 1", (conversation_id, before or 2**31 - 1)).fetchone()
         return row["meta"] if row and row["role"] == "assistant" else {}
+
+    def started_by(self, conversation_id: str) -> tuple[str, str]:
+        """the customer and the session that started the chat."""
+        with self._connect() as conn:
+            row = conn.execute("select customer_id, session_id from agent.conversations where conversation_id = %s",
+                               (conversation_id,)).fetchone()
+        return row["customer_id"], row["session_id"]
+
+    def message(self, conversation_id: str, seq: int) -> dict | None:
+        with self._connect() as conn:
+            return conn.execute(
+                "select seq, role, text, kind, case_id, client_msg_id, meta, created_at from agent.messages "
+                "where conversation_id = %s and seq = %s", (conversation_id, seq)).fetchone()
+
+    # a customer's message whose run was cut off (its process died) has no reply: the sweep runs it again
+
+    def unanswered(self, older_than: timedelta, within: timedelta) -> list[tuple[str, int]]:
+        """(chat, seq) of each customer message with no reply, oldest first: written more than `older_than` ago
+        (the run that kept it is over) and less than `within`; not run again yet; no case held by a run of its chat;
+        and the customer has had no answer since but "already looking into this"."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "select m.conversation_id, m.seq from agent.messages m where m.role = 'customer' "
+                "and m.created_at < now() - %s and m.created_at > now() - %s and not (m.meta ? 'run_again') "
+                "and not exists (select 1 from agent.messages r where r.conversation_id = m.conversation_id "
+                "  and r.role = 'assistant' and (r.meta ->> 'reply_to')::int = m.seq) "
+                "and not exists (select 1 from agent.messages r where r.conversation_id = m.conversation_id "
+                "  and r.role = 'assistant' and (r.meta ->> 'reply_to')::int > m.seq and r.kind <> 'case_busy') "
+                "and not exists (select 1 from agent.case_leases l where l.holder like m.conversation_id || ':%%' "
+                "  and l.expires_at > now()) "
+                "order by m.created_at", (older_than, within)).fetchall()
+        return [(r["conversation_id"], r["seq"]) for r in rows]
+
+    def mark_run_again(self, conversation_id: str, seq: int) -> None:
+        """kept before the message runs again, so it runs again once at most."""
+        with self._connect() as conn:
+            conn.execute("update agent.messages set meta = meta || %s where conversation_id = %s and seq = %s",
+                         (Jsonb({"run_again": datetime.now(timezone.utc).isoformat()}), conversation_id, seq))
 
     def find_submit(self, conversation_id: str, client_msg_id: str) -> tuple[int, dict | None] | None:
         """an earlier submit of the same message: (its seq, the reply to it if there is one yet)."""
@@ -79,17 +118,60 @@ class ChatStore:
 
     def add_message(self, conversation_id: str, role: str, text: str, kind: str, *, case_id: str | None = None,
                     client_msg_id: str | None = None, meta: dict[str, Any] | None = None) -> dict:
-        now = datetime.now(timezone.utc)
         with self._connect() as conn:
-            # the conversation row is the lock: two writers cannot take the same seq
-            conn.execute("select 1 from agent.conversations where conversation_id = %s for update",
-                         (conversation_id,))
+            return self._insert_message(conn, conversation_id, role, text, kind, case_id, client_msg_id, meta)
+
+    @staticmethod
+    def _insert_message(conn: psycopg.Connection, conversation_id: str, role: str, text: str, kind: str,
+                        case_id: str | None, client_msg_id: str | None, meta: dict[str, Any] | None) -> dict:
+        # the conversation row is the lock: two writers cannot take the same seq
+        conn.execute("select 1 from agent.conversations where conversation_id = %s for update", (conversation_id,))
+        return conn.execute(
+            "insert into agent.messages (conversation_id, seq, role, text, kind, case_id, client_msg_id, meta, "
+            "created_at) select %s, coalesce(max(seq), 0) + 1, %s, %s, %s, %s, %s, %s, %s from agent.messages "
+            "where conversation_id = %s returning seq, role, text, kind, case_id, client_msg_id, meta, created_at",
+            (conversation_id, role, text, kind, case_id, client_msg_id, Jsonb(meta or {}),
+             datetime.now(timezone.utc), conversation_id)).fetchone()
+
+    # an action the business did not confirm (kept by the run, case_store.py): the sweep sends it again
+
+    def unconfirmed(self, within: timedelta) -> list[dict]:
+        """the actions not settled yet, kept less than `within` ago, oldest first."""
+        with self._connect() as conn:
             return conn.execute(
-                "insert into agent.messages (conversation_id, seq, role, text, kind, case_id, client_msg_id, meta, "
-                "created_at) select %s, coalesce(max(seq), 0) + 1, %s, %s, %s, %s, %s, %s, %s from agent.messages "
-                "where conversation_id = %s returning seq, role, text, kind, case_id, client_msg_id, meta, created_at",
-                (conversation_id, role, text, kind, case_id, client_msg_id, Jsonb(meta or {}), now,
-                 conversation_id)).fetchone()
+                "select case_id, conversation_id, message_seq, operation, key, body, parts, fence, tries, made "
+                "from agent.unconfirmed_actions where finished_at is null and created_at > now() - %s "
+                "order by created_at", (within,)).fetchall()
+
+    def unconfirmed_tried(self, case_id: str, fence: int) -> None:
+        """a try starts, under the lease with this fencing number."""
+        with self._connect() as conn:
+            conn.execute("update agent.unconfirmed_actions set fence = %s, tries = tries + 1, tried_at = now() "
+                         "where case_id = %s", (fence, case_id))
+
+    def unconfirmed_made(self, case_id: str, made: dict) -> None:
+        """the business answered: what it did, kept before the case moves on."""
+        with self._connect() as conn:
+            conn.execute("update agent.unconfirmed_actions set made = %s where case_id = %s", (Jsonb(made), case_id))
+
+    def close_unconfirmed(self, case_id: str, outcome: str) -> None:
+        with self._connect() as conn:
+            conn.execute("update agent.unconfirmed_actions set finished_at = now(), outcome = %s where case_id = %s",
+                         (outcome, case_id))
+
+    def tell_confirmed(self, conversation_id: str, case_id: str, text: str, kind: str, meta: dict) -> dict:
+        """tells the customer what the business did, in the same step that closes the action, so it is told once.
+        a question the chat's last message asked still waits for its answer."""
+        with self._connect() as conn:
+            last = conn.execute(
+                "select role, meta from agent.messages where conversation_id = %s order by seq desc limit 1",
+                (conversation_id,)).fetchone()
+            if last and last["role"] == "assistant" and last["meta"].get("pending"):
+                meta = {**meta, "pending": last["meta"]["pending"]}
+            told = self._insert_message(conn, conversation_id, "assistant", text, kind, case_id, None, meta)
+            conn.execute("update agent.unconfirmed_actions set finished_at = now(), outcome = 'told' "
+                         "where case_id = %s", (case_id,))
+        return told
 
     # which chat a case was last raised in, so a message written later (a person's decision, a refund settled) goes
     # there

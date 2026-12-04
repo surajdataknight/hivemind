@@ -17,11 +17,26 @@ class Job:
     model: str
     temperature: float
     timeout_s: float = TIMEOUT_S
-    retry_timeouts: bool = True  # false: one timeout ends the call (a slow model is not asked again)
+    # true: a timeout goes to the job's next model at once, or to the same one after a wait; false: one timeout
+    # ends the call
+    retry_timeouts: bool = True
     total_s: float | None = None  # all tries of one call together, waits included; none: no shared limit
     fallback: str | None = None   # the model asked at once when this job's model says it is busy (record 013)
     fallback_provider: str | None = None  # the fallback's provider; none: the job's own
-    busy_waits: tuple[float, ...] | None = None  # seconds before each retry after a busy answer; none: the router's
+    # seconds before each retry after a busy answer (a model whose per-minute limit is reached is waited for the time
+    # it states); their number caps the tries. none: the router's
+    busy_waits: tuple[float, ...] | None = None
+    # (provider, model) pairs of the same kind, asked in turn after the job's own model and its fallback when one is
+    # busy, full for this minute, resting or used up for the day; empty: none
+    chain: tuple[tuple[str, str], ...] = ()
+
+    def models_in_turn(self) -> list[tuple[str, str]]:
+        """every (provider, model) this job may ask, in order: its own, its fallback, then its chain."""
+        order = [(self.provider, self.model)]
+        if self.fallback is not None:
+            order.append((self.fallback_provider or self.provider, self.fallback))
+        order += self.chain
+        return list(dict.fromkeys(order))
 
 
 @dataclass(frozen=True)
@@ -40,18 +55,32 @@ def load_models(text: str | None = None) -> ModelSettings:
         text = (resources.files("hivemind_agents") / "models.toml").read_text(encoding="utf-8")
     data = tomllib.loads(text)
     providers = data.get("providers", {})
+    chains = {}
+    for chain, entries in data.get("chains", {}).items():
+        pairs = []
+        for entry in entries:
+            provider, _, model = entry.partition(":")
+            if not model or provider not in providers:
+                raise ValueError(f"the chain {chain!r} has {entry!r}: it must be provider:model with a provider "
+                                 "models.toml lists")
+            pairs.append((provider, model))
+        chains[chain] = tuple(pairs)
     jobs = {}
     for name, row in data.get("jobs", {}).items():
         for key in ("provider", "fallback_provider"):
             if key in row and row[key] not in providers:
                 raise ValueError(f"job {name!r} names the provider {row[key]!r}, which models.toml does not list")
+        if "chain" in row and row["chain"] not in chains:
+            raise ValueError(f"job {name!r} names the chain {row['chain']!r}, which models.toml does not "
+                             "list")
         jobs[name] = Job(name=name, provider=row["provider"], model=row["model"],
                          temperature=float(row.get("temperature", 0.0)),
                          timeout_s=float(row.get("timeout_s", TIMEOUT_S)),
                          retry_timeouts=bool(row.get("retry_timeouts", True)),
                          total_s=float(row["total_s"]) if "total_s" in row else None,
                          fallback=row.get("fallback"), fallback_provider=row.get("fallback_provider"),
-                         busy_waits=tuple(float(w) for w in row["busy_waits"]) if "busy_waits" in row else None)
+                         busy_waits=tuple(float(w) for w in row["busy_waits"]) if "busy_waits" in row else None,
+                         chain=chains.get(row.get("chain"), ()))
     return ModelSettings(jobs=jobs, key_envs={name: row["key_env"] for name, row in providers.items()})
 
 

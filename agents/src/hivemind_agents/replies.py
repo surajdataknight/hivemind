@@ -42,6 +42,14 @@ ENGLISH_ONLY = "Sorry, I can only help in English for now. Please write your mes
 TROUBLE = ("Sorry, I'm having trouble on my side right now and couldn't work on your message. Please try again in a "
            "little while.")
 
+# every free model's daily quota is used up, so no model can read the message: it goes to a person with a ticket;
+# when the ticket cannot be opened, the customer is pointed to the app's Help instead
+UNREAD = (f"Sorry, I can't read messages by myself right now, so I've passed yours to a person at {BUSINESS_NAME}, "
+          "who will reply here in this chat.")
+
+UNREAD_NO_TICKET = ("Sorry, I can't read messages right now, and I couldn't pass yours to a person either. Please use "
+                    f"Help in the {BUSINESS_NAME} app, or write to me again later.")
+
 NO_ORDERS = "I couldn't find any orders on your account, so there is nothing for me to check."
 
 ALREADY_WITH_PERSON = ("This is already recorded for a person in customer care to review. You'll get the update "
@@ -91,8 +99,13 @@ def with_a_person(case_type: str) -> str:
             "review, and you'll get the update here in this chat.")
 
 
-PENDING_SYSTEM = ("I've asked for this to be put right, but our system hasn't confirmed it yet. Please check back here "
-                  "in a little while; nothing will be done twice.")
+PENDING_SYSTEM = ("I've asked for this to be put right, but our system hasn't confirmed it yet. I'll keep trying and "
+                  "tell you here once it's done; nothing will be done twice.")
+
+
+def confirmed(done: str) -> str:
+    """the update after PENDING_SYSTEM, once the business answered: what was done, from a template."""
+    return f"Our system has now confirmed it. {done}"
 
 
 def cancelled(order_id: str, refund: dict | None) -> str:
@@ -211,7 +224,7 @@ def taken_up(case_type: str) -> str:
     if case_type == "delivery_partner_behaviour":
         return ("A person in customer care has looked at your report about the delivery partner and taken it up "
                 "with the delivery team. Thank you for telling us.")
-    if case_type in ("safety", "legal"):
+    if case_type in ("safety", "legal", "unread"):
         return f"A person at {BUSINESS_NAME} has taken up your message and will follow it up with you."
     return (f"A person in customer care has looked at your case about {CASE_LABELS.get(case_type, 'your order')} "
             "and taken it up. Nothing more is needed from you.")

@@ -7,6 +7,8 @@ findings on the case board. one store per run, on one connection, opened at the 
 - findings: the board's findings as they were posted, for anyone reading the case after the run.
 - plans and fact sheets: the run's plan with what became of each check, and the evidence reconciler's sheet per
   round; both written under the run's lease.
+- an action the business did not confirm: kept under the run's lease with its fencing number, for the sweep to send
+  again; any run of the case after it takes it over (sweep.py).
 """
 
 import functools
@@ -159,6 +161,24 @@ class CaseStore:
                 "%s, %s, now()) on conflict (case_id, fence, round) do update set verdict = excluded.verdict, "
                 "sheet = excluded.sheet", (lease.case_id, lease.fence, sheet.round, sheet.verdict,
                                            Jsonb(sheet.model_dump(mode="json"))))
+
+    @_locked
+    def keep_unconfirmed(self, lease: Lease, conversation_id: str, message_seq: int | None, request: dict) -> None:
+        """an action the business did not confirm (operation, key, body, parts), while the lease holds, for the sweep
+        to send again; `message_seq`: the customer's message the run answers. a later one for the same case replaces
+        it."""
+        conn = self._db()
+        with conn.transaction():
+            self._held(conn, lease)
+            conn.execute(
+                "insert into agent.unconfirmed_actions (case_id, conversation_id, message_seq, operation, key, body, "
+                "parts, fence, created_at) values (%s, %s, %s, %s, %s, %s, %s, %s, now()) on conflict (case_id) do "
+                "update set conversation_id = excluded.conversation_id, message_seq = excluded.message_seq, "
+                "operation = excluded.operation, key = excluded.key, body = excluded.body, parts = excluded.parts, "
+                "fence = excluded.fence, created_at = excluded.created_at, tries = 0, tried_at = null, made = null, "
+                "finished_at = null, outcome = null",
+                (lease.case_id, conversation_id, message_seq, request["operation"], request["key"],
+                 Jsonb(request["body"]), Jsonb(request.get("parts", [])), lease.fence))
 
     @_locked
     def fact_sheets(self, case_id: str) -> list[FactSheet]:

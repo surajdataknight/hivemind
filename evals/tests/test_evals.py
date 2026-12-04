@@ -333,6 +333,7 @@ def test_same_model_puts_the_case_lead_and_the_baseline_on_one_model_with_no_fal
     for name in ("case_lead", "baseline_agent"):
         job = models.job(name)
         assert (job.provider, job.model, job.fallback) == ("groq", "openai/gpt-oss-120b", None)
+        assert job.models_in_turn() == [("groq", "openai/gpt-oss-120b")]
     assert models.job("intake") == settings.load_models().job("intake")
     with pytest.raises(SystemExit):
         same_model(settings.load_models(), "openai:gpt-5")

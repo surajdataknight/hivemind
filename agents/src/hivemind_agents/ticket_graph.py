@@ -1,11 +1,15 @@
 """the paused case (blueprint d3 3.6, c23): a case a person decides waits here, from its ticket to the executive's
 decision, and then carries the decision back to the customer.
 
-    hand_over -> wait (interrupt) -> carry -> wait   (the executive asked the customer, or the action was refused)
-                                           -> end    (paid, cancelled, rejected, or taken up)
+    write -> hand_over -> wait (interrupt) -> carry -> wait   (the executive asked the customer, or the action
+                                                              was refused)
+                                                    -> end    (paid, cancelled, rejected, or taken up)
 
 one thread per case (thread id: the case id), checkpointed in postgres (the agent schema): after a restart, or in
 another process, the case is picked up where it waited. the state is plain json: ids, the case file, the last event.
+the hand-over is saved before its case goes to a person (`prepare`), and the summary before the ticket is asked for.
+a case cut off between two saves (its process died) is carried on from the last one by the sweep (`carry_on`); so is
+a hand-over whose ticket could not be opened, for a day. any other step that went wrong and raised is not.
 
 the executive's decision reaches it as a business event (`ticket.updated`), read by the relay: `resume`. an approval
 is acted on through the action gateway under its own key, with the business checking the records again (s33); a
@@ -17,6 +21,7 @@ import random
 import threading
 import time
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, TypedDict
 
 from langgraph.checkpoint.postgres import PostgresSaver
@@ -36,11 +41,12 @@ from hivemind_agents.store import ChatStore
 from hivemind_agents.tracing import Tracer, set_output
 
 SETTLES = {"source": "3-5 business days", "wallet": "right away"}
+OPEN_FOR = timedelta(days=1)  # how long a hand-over whose ticket would not open is tried again
 
 
 class TicketState(TypedDict, total=False):
     case_id: str
-    case_type: str              # a case type, or safety / legal
+    case_type: str              # a case type, or safety / legal / unread
     order_id: str | None
     conversation_id: str
     customer_id: str
@@ -50,6 +56,8 @@ class TicketState(TypedDict, total=False):
     case_file: dict
     risk: dict | None
     ticket_id: str | None
+    summary: str
+    explanation: str | None
     summary_by: str
     event: dict | None          # the business event being carried
     seen: list[str]             # events carried, so one read twice is carried once
@@ -70,7 +78,7 @@ class TicketContext:
 
     def backend(self, state: TicketState) -> BackendClient:
         _, token = self.verifier.mint_case_token(state["customer_id"], state["session_id"], state["conversation_id"])
-        return BackendClient(self.http, token, self.tracer)
+        return BackendClient(self.http, token, self.tracer, sleep=self.retry_sleep)
 
     def tell(self, state: TicketState, text: str, kind: str, meta: dict | None = None) -> None:
         """a message in the case's chat, written after the customer's last one."""
@@ -90,26 +98,38 @@ class TicketContext:
 Run = Runtime[TicketContext]
 
 
-def hand_over_node(state: TicketState, runtime: Run) -> dict:
-    """c23: the summary and the risk explanation, then the ticket; the case's chat is kept for the answer."""
+def write_node(state: TicketState, runtime: Run) -> dict:
+    """c23: the summary and the risk explanation, saved before the ticket is asked for, so a ticket tried again asks
+    no model."""
     ctx = runtime.context
     with ctx.tracer.capability("escalation_ticketing", uses_llm=ctx.llm is not None) as span:
         span.set_attribute("hivemind.case_id", state["case_id"])
-        span.set_attribute("hivemind.ticket.reason", state["reason"])
-        ctx.store.link_case(state["case_id"], state["conversation_id"])
         text, by = escalation.summary(state["case_file"], ctx.llm)
         explanation, risk_by = escalation.risk_explanation(state.get("risk"), ctx.llm)
-        ticket = escalation.open_ticket(ctx.backend(state), state["case_id"], state["reason"], text,
-                                        state["case_file"], explanation, ctx.retry_sleep)
-        span.set_attribute("hivemind.ticket_id", ticket["ticket_id"])
         span.set_attribute("hivemind.ticket.summary_by", by)
         span.set_attribute("hivemind.ticket.risk_by", risk_by)
-        set_output(span, {"ticket_id": ticket["ticket_id"], "opened": ticket["opened"], "summary": text})
-    return {"ticket_id": ticket["ticket_id"], "summary_by": by, "seen": state.get("seen") or [], "outcome": None}
+    return {"summary": text, "explanation": explanation, "summary_by": by}
+
+
+def hand_over_node(state: TicketState, runtime: Run) -> dict:
+    """c23: the case with the person (already there: no change), then its ticket; the case's chat is kept for the
+    answer."""
+    ctx = runtime.context
+    with ctx.tracer.capability("escalation_ticketing") as span:
+        span.set_attribute("hivemind.case_id", state["case_id"])
+        span.set_attribute("hivemind.ticket.reason", state["reason"])
+        ctx.store.link_case(state["case_id"], state["conversation_id"])
+        backend = ctx.backend(state)
+        backend.move_case(state["case_id"], state["person_state"], state["reason"])
+        ticket = escalation.open_ticket(backend, state["case_id"], state["reason"], state["summary"],
+                                        state["case_file"], state.get("explanation"), ctx.retry_sleep)
+        span.set_attribute("hivemind.ticket_id", ticket["ticket_id"])
+        set_output(span, {"ticket_id": ticket["ticket_id"], "opened": ticket["opened"], "summary": state["summary"]})
+    return {"ticket_id": ticket["ticket_id"], "seen": state.get("seen") or [], "outcome": None}
 
 
 def start(state: TicketState) -> str:
-    return "wait" if state.get("ticket_id") else "hand_over"
+    return "wait" if state.get("ticket_id") else "write"
 
 
 def wait_node(state: TicketState) -> dict:
@@ -207,10 +227,12 @@ def after_carry(state: TicketState) -> str:
 
 def build_ticket_graph(checkpointer: PostgresSaver):
     graph = StateGraph(TicketState, context_schema=TicketContext)
+    graph.add_node("write", write_node)
     graph.add_node("hand_over", hand_over_node)
     graph.add_node("wait", wait_node)
     graph.add_node("carry", carry_node)
-    graph.add_conditional_edges(START, start, ["hand_over", "wait"])
+    graph.add_conditional_edges(START, start, ["write", "wait"])
+    graph.add_edge("write", "hand_over")
     graph.add_edge("hand_over", "wait")
     graph.add_edge("wait", "carry")
     graph.add_conditional_edges("carry", after_carry, ["wait", END])
@@ -234,6 +256,22 @@ class Tickets:
         self.saver = PostgresSaver(pool)
         self.saver.setup()
         self.graph = build_ticket_graph(self.saver)
+        self._running: dict[str, int] = {}  # the cases with a step running in this process
+        self._running_guard = threading.Lock()
+
+    def _begin(self, case_id: str, alone: bool = False) -> bool:
+        """marks a step of the case running here; with `alone`, only when none is (false then)."""
+        with self._running_guard:
+            if alone and self._running.get(case_id):
+                return False
+            self._running[case_id] = self._running.get(case_id, 0) + 1
+            return True
+
+    def _end(self, case_id: str) -> None:
+        with self._running_guard:
+            self._running[case_id] -= 1
+            if not self._running[case_id]:
+                del self._running[case_id]
 
     def close(self) -> None:
         self.pool.close()
@@ -252,23 +290,84 @@ class Tickets:
     def state(self, case_id: str) -> dict:
         return dict(self.graph.get_state(self.config(case_id)).values)
 
-    def start(self, state: TicketState) -> dict:
-        """hands the case over (c23) and leaves it waiting; a case already waiting is left as it is."""
-        found = self.waiting(state["case_id"])
-        if found is not None:
-            return found
-        with self.ctx.tracer.run(state["conversation_id"], state["customer_id"], "") as span:
-            span.set_attribute("hivemind.case_id", state["case_id"])
+    def prepare(self, state: TicketState) -> None:
+        """saves the hand-over before its case goes to a person, so the sweep opens its ticket if this process dies
+        first. the case is marked running here until `start(prepared=True)` or `let_go`; a case already waiting is
+        left as it is."""
+        self._begin(state["case_id"])
+        if self.waiting(state["case_id"]) is None:
             self.graph.invoke({**state, "ticket_id": None, "event": None, "outcome": None},
-                              self.config(state["case_id"]), context=self.ctx)
-        return self.waiting(state["case_id"]) or {}
+                              self.config(state["case_id"]), context=self.ctx, interrupt_before=["write"])
+
+    def let_go(self, case_id: str) -> None:
+        """a prepared case whose run went no further: the sweep may take it."""
+        self._end(case_id)
+
+    def start(self, state: TicketState, prepared: bool = False) -> dict:
+        """hands the case over (c23) and leaves it waiting; a case already waiting is left as it is. a prepared
+        hand-over goes on from its save."""
+        case_id = state["case_id"]
+        if not prepared:
+            self._begin(case_id)
+        try:
+            found = self.waiting(case_id)
+            if found is not None:
+                return found
+            with self.ctx.tracer.run(state["conversation_id"], state["customer_id"], "") as span:
+                span.set_attribute("hivemind.case_id", case_id)
+                if prepared and self.graph.get_state(self.config(case_id)).next:
+                    self.graph.invoke(None, self.config(case_id), context=self.ctx)
+                else:
+                    self.graph.invoke({**state, "ticket_id": None, "event": None, "outcome": None},
+                                      self.config(case_id), context=self.ctx)
+        finally:
+            self._end(case_id)
+        return self.waiting(case_id) or {}
 
     def resume(self, case_id: str, event: dict) -> dict[str, Any] | None:
         """carries the executive's decision; none when the case was not waiting (or no longer is)."""
         if self.waiting(case_id) is None:
             return None
         values = self.state(case_id)
-        with self.ctx.tracer.run(values["conversation_id"], values["customer_id"], "") as span:
-            span.set_attribute("hivemind.case_id", case_id)
-            self.graph.invoke(Command(resume=event), self.config(case_id), context=self.ctx)
+        self._begin(case_id)
+        try:
+            with self.ctx.tracer.run(values["conversation_id"], values["customer_id"], "") as span:
+                span.set_attribute("hivemind.case_id", case_id)
+                self.graph.invoke(Command(resume=event), self.config(case_id), context=self.ctx)
+        finally:
+            self._end(case_id)
         return self.state(case_id)
+
+    def cut_off(self) -> list[str]:
+        """the cases whose last run stopped between two saves with no error (its process died there), and the
+        hand-overs saved in the last day whose ticket could not be opened."""
+        with self.pool.connection() as conn:
+            threads = [r["thread_id"] for r in conn.execute("select distinct thread_id from checkpoints")]
+        return [case_id for case_id in threads if self._is_cut_off(case_id)]
+
+    def _is_cut_off(self, case_id: str) -> bool:
+        snapshot = self.graph.get_state(self.config(case_id))
+        if not snapshot.next or snapshot.interrupts:
+            return False
+        if not any(t.error for t in snapshot.tasks):
+            return True
+        saved = datetime.fromisoformat(snapshot.created_at)
+        return snapshot.next[0] in ("write", "hand_over") and datetime.now(timezone.utc) - saved < OPEN_FOR
+
+    def carry_on(self, case_id: str) -> bool:
+        """carries a cut-off case on from its last save: the step it was in runs again (a ticket is opened once per
+        case, an approved action goes under its own key). false when a step of it is running here now, or it is no
+        longer cut off."""
+        if not self._begin(case_id, alone=True):
+            return False
+        try:
+            if not self._is_cut_off(case_id):
+                return False
+            values = self.state(case_id)
+            with self.ctx.tracer.run(values["conversation_id"], values["customer_id"], "") as span:
+                span.set_attribute("hivemind.case_id", case_id)
+                span.set_attribute("hivemind.ticket.carried_on", True)
+                self.graph.invoke(None, self.config(case_id), context=self.ctx)
+            return True
+        finally:
+            self._end(case_id)

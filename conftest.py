@@ -19,6 +19,17 @@ def pytest_addoption(parser):
                           "chat text to google")
     parser.addoption("--live-pause", type=float, default=5.0,
                      help="seconds to wait after each live chat, to stay inside the free per-minute limits")
+    parser.addoption("--l7", action="store_true", default=False,
+                     help="also run the fault-injection suite (tests marked l7; several minutes)")
+
+
+def pytest_collection_modifyitems(config, items):
+    if config.getoption("--l7"):
+        return
+    skip = pytest.mark.skip(reason="the fault-injection suite runs only with --l7")
+    for item in items:
+        if "l7" in item.keywords:
+            item.add_marker(skip)
 
 
 @pytest.fixture(scope="session")
@@ -109,7 +120,7 @@ def clean_chat_state(test_db, test_db_name):
         conn.execute(f"delete from support.cases where case_id in ({MADE_IN_TESTS})")
         conn.execute("truncate agent.pii_vault, agent.messages, agent.conversations, agent.case_leases, "
                      "agent.evidence_ledger, agent.findings, agent.case_plans, agent.fact_sheets, agent.case_chats, "
-                     "agent.relay")
+                     "agent.relay, agent.unconfirmed_actions")
         for table in ("checkpoints", "checkpoint_blobs", "checkpoint_writes"):  # the paused cases' checkpoints
             if conn.execute("select to_regclass(%s)", (f"agent.{table}",)).fetchone()[0] is not None:
                 conn.execute(f"truncate agent.{table}")

@@ -101,6 +101,9 @@ class CaseRef(BaseModel):
     disputes: int = Field(default=0, description="how many times the customer reopened this case after it was "
                                                  "resolved (blueprint 4.5: the second goes to a person)")
     ticket_id: str | None = Field(default=None, description="the case's ticket, once a person was asked to decide")
+    ticket_status: str | None = Field(default=None, description="APPROVED while the approved action is being made")
+    was_acting: bool = Field(default=False, description="an earlier run was acting on it (cut off, or the business "
+                                                        "did not answer): its action may already be done")
 
 
 class Lease(BaseModel):
@@ -418,6 +421,7 @@ class RunState(TypedDict, total=False):
     guard: GuardResult
     recent_orders: list[OrderRef]
     intake: IntakeV1
+    unread: bool                      # no model could read the message: every free model's daily quota is used up
     todo: list[Issue]                 # issues not worked yet, in the order the customer wrote them
     seen: list[str]                   # case type and order of each issue worked in this run
     ask: Reply | None                 # the one question this reply ends with; later issues that need one wait in it
@@ -433,6 +437,7 @@ class RunState(TypedDict, total=False):
     follow_ups: list[str] | None      # what the evidence reconciler still needs once the checks are done (c5 revises)
     fact_sheet: FactSheet | None      # the reconciler's latest sheet for the case being worked (c17)
     decision: Decision | None         # what the rules allow and how the case goes (c18, c19, c21)
+    unconfirmed: dict | None          # the action the business did not confirm (operation, key, body, parts)
     # what the run adds up
     pieces: Annotated[list[Reply], add_pieces]
     boards: Annotated[dict[str, list[Finding]], add_to_boards]

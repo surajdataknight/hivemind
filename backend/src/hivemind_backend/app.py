@@ -18,7 +18,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException
 
-from hivemind_backend import auth, cases, db, eligibility, gateway, models, photos, promotions, tickets
+from hivemind_backend import auth, cases, db, eligibility, faults, gateway, models, photos, promotions, tickets
 from hivemind_backend.auth import Caller, scope
 from hivemind_backend.evidence import evidence_id
 
@@ -45,6 +45,10 @@ app = FastAPI(
         "needs a case token (`Authorization: Bearer ...`); the customer comes from that token, never from the url."
     ),
 )
+
+# a fault made on purpose for fault-injection tests; off unless HM_FAULTS=on (faults.py)
+app.add_middleware(faults.FaultMiddleware)
+app.include_router(faults.router)
 
 PROBLEM = {"model": models.Problem}
 ERRORS = {401: PROBLEM, 403: PROBLEM, 404: PROBLEM, 422: PROBLEM}

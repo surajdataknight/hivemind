@@ -68,6 +68,8 @@ class ScriptedModel:
         if not self.intakes:
             raise AssertionError(f"the model was asked to read a message the test did not expect:\n{prompt}")
         answer = self.intakes.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
         return Completion(answer if isinstance(answer, str) else json.dumps(answer), 400, 60)
 
     def stream(self, model, system, prompt, temperature, on_done, timeout_s=None):

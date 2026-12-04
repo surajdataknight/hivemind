@@ -1,5 +1,5 @@
-"""hm-agents: run the chat service (with the relay), carry the business's events once, make signing keys, check the
-model names."""
+"""hm-agents: run the chat service (with the relay and the sweep), carry the business's events once, make signing
+keys, check the model names."""
 
 import argparse
 import secrets
@@ -10,6 +10,7 @@ def build_service():
     import httpx
 
     from hivemind_agents import settings, tracing
+    from hivemind_agents.backend_client import CALL_S
     from hivemind_agents.capabilities.identity import IdentityVerifier
     from hivemind_agents.chat import ChatService, Deps
     from hivemind_agents.llm import ModelRouter
@@ -19,7 +20,7 @@ def build_service():
     endpoint = settings.traces_endpoint()
     tracer = tracing.Tracer(tracing.make_provider(tracing.otlp_exporter(endpoint) if endpoint else None))
     verifier = IdentityVerifier(settings.signing_key("HM_SESSION_SECRET"), settings.signing_key("HM_CASE_TOKEN_SECRET"))
-    http = httpx.Client(base_url=settings.backend_url(), timeout=10.0)
+    http = httpx.Client(base_url=settings.backend_url(), timeout=CALL_S)
     llm = ModelRouter(settings.load_models(), tracer)
     store = ChatStore(settings.agent_conninfo())
     tickets = Tickets(TicketContext(http=http, store=store, tracer=tracer, verifier=verifier, llm=llm),
@@ -34,10 +35,11 @@ def app():
     from hivemind_agents.api import create_app
     from hivemind_agents.panel import PanelReader
     from hivemind_agents.relay import Relay
+    from hivemind_agents.sweep import Sweep
 
     service = build_service()
     return create_app(service, PanelReader(settings.agent_conninfo()), settings.panel_key(),
-                      Relay(service.deps.tickets))
+                      Relay(service.deps.tickets), Sweep(service))
 
 
 def new_keys() -> str:

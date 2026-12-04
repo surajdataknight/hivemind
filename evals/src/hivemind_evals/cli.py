@@ -49,7 +49,8 @@ def same_model(models, pick: str, jobs_on_it: tuple[str, ...] = SAME_MODEL_JOBS)
         raise SystemExit(f"the model must be provider:model with a provider in models.toml, not {pick!r}")
     jobs = {**models.jobs}
     for name in jobs_on_it:
-        jobs[name] = replace(jobs[name], provider=provider, model=model, fallback=None, fallback_provider=None)
+        jobs[name] = replace(jobs[name], provider=provider, model=model, fallback=None, fallback_provider=None,
+                             chain=())
     return replace(models, jobs=jobs)
 
 

@@ -97,9 +97,14 @@ class Router:
     def __init__(self, *replies):
         self.replies = list(replies)
         self.prompts = []
+        self.deadlines = []
 
-    def stream(self, job, system, prompt):
+    def deadline(self, job):
+        return 1000.0 if job == "communicator" else None
+
+    def stream(self, job, system, prompt, deadline=None):
         self.prompts.append(prompt)
+        self.deadlines.append(deadline)
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
             raise reply
@@ -142,6 +147,11 @@ def test_two_bad_replies_fall_back_to_the_template():
     assert text == communicator.template_reply(finding(), [TERMS])
     assert events[-1] == {"type": "replace", "text": text}
     assert all("5,000" not in e["text"] and "₹50 " not in e["text"] for e in events)
+
+
+def test_both_writes_share_the_replys_time_limit():
+    _, _, _, router = compose(BAD, GOOD)
+    assert router.deadlines == [1000.0, 1000.0]
 
 
 def test_no_model_means_the_template_straight_away():

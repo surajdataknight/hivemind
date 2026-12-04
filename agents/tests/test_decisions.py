@@ -389,6 +389,48 @@ def test_an_order_not_packed_yet_is_cancelled_and_refunded(chat_as, data, model,
     assert "order.cancelled" in types
 
 
+def test_a_cancellation_whose_answers_were_lost_is_told_as_made_once_the_business_answers(
+        chat_as, data, model, cases, rows, service, backend_http):
+    """the cancel went through but no answer came back; the next message found the order cancelled and said there
+    was nothing to cancel"""
+    service.deps.http = LosesAnswers(backend_http, lose=action_gateway.TRIES, path="/v1/actions/cancellations")
+    order = next(o for o in data.orders if o["status"] in ("PLACED", "CONFIRMED"))
+    chat = chat_as(order["customer_id"])
+    text = f"Please cancel my order {order['order_id']}"
+
+    def say() -> dict:
+        model.intakes.append(draft(issues=[issue("cancellation", order_id=order["order_id"])]))
+        return chat.say(text)
+
+    first = say()
+    assert (first["message"]["kind"], first["case_state"]) == ("pending_system", "PENDING_SYSTEM")
+    assert rows("select status from orders.orders where order_id = %s", order["order_id"])[0]["status"] == "CANCELLED"
+    service.deps.http.lose = action_gateway.TRIES  # still no answer: the case waits on the business again
+    again = say()
+    assert (again["message"]["kind"], again["case_state"]) == ("pending_system", "PENDING_SYSTEM")
+    done = say()
+    assert (done["message"]["kind"], done["case_state"]) == ("cancelled", "RESOLVED"), done["message"]
+    (case,) = cases()
+    (refund,) = refunds_of(rows, case["case_id"])
+    assert done["message"]["text"] == replies.cancelled(order["order_id"], {
+        "amount_paise": refund["amount_paise"], "expected_settlement": "3-5 business days"})
+    assert len(records_of(rows, case["case_id"])) == 1
+    assert service.deps.http.sent == 2 * action_gateway.TRIES
+
+
+def test_an_order_cancelled_elsewhere_has_nothing_to_cancel_and_no_cancel_is_sent(chat_as, data, model, service,
+                                                                                   backend_http, test_db_name):
+    service.deps.http = LosesAnswers(backend_http, lose=1, path="/v1/actions/cancellations")
+    order = next(o for o in data.orders if o["status"] in ("PLACED", "CONFIRMED"))
+    with db.connect("admin", dbname=test_db_name) as conn:
+        conn.execute("update orders.orders set status = 'CANCELLED', cancelled_at = (select now from public.sim_clock) "
+                     "where order_id = %s", (order["order_id"],))
+    done = cancel(chat_as, model, order)
+    assert (done["message"]["kind"], done["case_state"]) == ("nothing_owed", "RESOLVED")
+    assert done["message"]["text"] == replies.nothing_to_cancel(order["order_id"], "order_cancelled")
+    assert service.deps.http.sent == 0
+
+
 def test_an_order_being_packed_goes_to_a_person(chat_as, data, model, cases, rows):
     order = data.order_with_status("PACKING")
     done = cancel(chat_as, model, order)
