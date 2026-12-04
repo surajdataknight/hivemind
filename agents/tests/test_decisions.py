@@ -353,7 +353,8 @@ def test_retries_never_pay_twice(data, rows, backend_http, chat_as, test_db):
         http = LosesAnswers(backend_http, lose=rng.randint(0, 4), before=rng.random() < 0.5)
         client = BackendClient(http, token, tracer)
         try:
-            made.add(action_gateway.act(case["case_id"], decision, {"fuzz": True}, client, lambda s: None)["refund_id"])
+            made.add(action_gateway.act(action_gateway.request_for(case["case_id"], decision, {"fuzz": True}), client,
+                                        lambda s: None)["refund_id"])
         except BackendError:
             pass  # every try lost: the case would wait on the system; the next round tries again
     assert len(made) == 1

@@ -438,6 +438,7 @@ class RunState(TypedDict, total=False):
     fact_sheet: FactSheet | None      # the reconciler's latest sheet for the case being worked (c17)
     decision: Decision | None         # what the rules allow and how the case goes (c18, c19, c21)
     unconfirmed: dict | None          # the action the business did not confirm (operation, key, body, parts)
+    acted: dict | None                # the action the business answered (operation, key, body, parts, made)
     # what the run adds up
     pieces: Annotated[list[Reply], add_pieces]
     boards: Annotated[dict[str, list[Finding]], add_to_boards]

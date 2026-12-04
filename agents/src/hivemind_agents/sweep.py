@@ -13,6 +13,8 @@
   a button press for it would, so the rules decide on the records as they are now; no answer, the case waits on the
   system again and the sweep stops trying others until the next one. any run of the case after the one that kept
   the action takes it over: the sweep leaves it.
+- so is an action whose case could not be moved after it (the business went down), its case still acting; one the
+  business answered then is not sent again: the case is resolved and the customer told.
 """
 
 import logging

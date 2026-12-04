@@ -315,7 +315,7 @@ def triage_node(state: RunState, runtime: Run) -> dict:
     ctx = runtime.context
     issue, rest = state["todo"][0], state["todo"][1:]
     update: dict = {"todo": rest, "issue": None, "case": None, "finding": None, "policy": None, "piece": None,
-                    "fact_sheet": None, "decision": None, "unconfirmed": None}
+                    "fact_sheet": None, "decision": None, "unconfirmed": None, "acted": None}
     with ctx.tracer.capability("triage") as span:
         result = triage.triage(issue, state["recent_orders"], ctx.backend)
         issue = result.issue
@@ -791,9 +791,9 @@ def explain_node(state: RunState, runtime: Run) -> dict:
         with ctx.tracer.capability("action_gateway") as span:
             case = case_manager.move(case, "ACTIONING", ctx.backend, "acting")
             state = {**state, "case": case}
+            request = action_gateway.cancel_request(case.case_id, decision.inputs, _record(state))
             try:
-                made = action_gateway.cancelled_before(case.case_id, decision.inputs, _record(state), ctx.backend,
-                                                       ctx.retry_sleep)
+                made = action_gateway.cancelled_before(request, ctx.backend, ctx.retry_sleep)
             except action_gateway.StillPending as exc:
                 span.set_attribute("hivemind.action.pending", str(exc)[:200])
                 return {"case": case, "unconfirmed": exc.request,
@@ -803,7 +803,8 @@ def explain_node(state: RunState, runtime: Run) -> dict:
         if made is not None:
             meta = {**_decision_meta(state), "action": made, "decision_record_id": made["decision_record_id"]}
             text = replies.cancelled(case.order_id, made["refund"])
-            return {"case": case, "piece": Reply(kind="cancelled", text=text, case_state="RESOLVED", meta=meta)}
+            return {"case": case, "acted": {**request, "made": made},
+                    "piece": Reply(kind="cancelled", text=text, case_state="RESOLVED", meta=meta)}
     with ctx.tracer.capability("customer_communicator") as span:
         kept = _keep_outcome(state, runtime, outcome, _record(state))
         if outcome == "already_refunded":
@@ -825,26 +826,27 @@ def act_node(state: RunState, runtime: Run) -> dict:
     with ctx.tracer.capability("action_gateway") as span:
         case = case_manager.move(case, "ACTIONING", ctx.backend, "acting")
         state = {**state, "case": case}
+        request = action_gateway.request_for(case.case_id, decision, _record(state), case.disputes)
+        parts = [p.model_dump() for p in decision.proposal.parts]
         try:
-            made = action_gateway.act(case.case_id, decision, _record(state), ctx.backend, ctx.retry_sleep,
-                                      case.disputes)
+            made = action_gateway.act(request, ctx.backend, ctx.retry_sleep)
         except ActionRefused as exc:
             span.set_attribute("hivemind.action.refused", exc.detail[:200])
             return {"case": case, **_with_a_person(state, runtime, {"refused": exc.detail})}
         except action_gateway.StillPending as exc:
             span.set_attribute("hivemind.action.pending", str(exc)[:200])
-            parts = [p.model_dump() for p in decision.proposal.parts]
-            return {"case": case, "unconfirmed": {**exc.request, "parts": parts},
+            return {"case": case, "unconfirmed": {**request, "parts": parts},
                     "piece": Reply(kind="pending_system", text=replies.PENDING_SYSTEM,
                                    case_state="PENDING_SYSTEM", meta=_decision_meta(state))}
         span.set_attribute("hivemind.action.replayed", made["replayed"])
         set_output(span, made)
     runtime.stream_writer(progress_reporter.event("action", "finished"))
     meta = {**_decision_meta(state), "action": made, "decision_record_id": made["decision_record_id"]}
+    acted = {**request, "parts": parts, "made": made}
     if decision.proposal.kind == "cancel":
-        return {"case": case, "piece": Reply(kind="cancelled", text=replies.cancelled(case.order_id, made["refund"]),
-                                             case_state="RESOLVED", meta=meta)}
-    parts = [p.model_dump() for p in decision.proposal.parts]
+        return {"case": case, "acted": acted,
+                "piece": Reply(kind="cancelled", text=replies.cancelled(case.order_id, made["refund"]),
+                               case_state="RESOLVED", meta=meta)}
     with ctx.tracer.capability("customer_communicator", uses_llm=True) as span:
         text, how = communicator.compose_refund(state["guard"].sanitised_text, made, parts,
                                                 decision.proposal.explanation_points, ctx.llm,
@@ -852,8 +854,8 @@ def act_node(state: RunState, runtime: Run) -> dict:
         span.set_attribute("hivemind.reply.source", how["source"])
         set_output(span, text)
     kind = "wallet_credited" if made["destination"] == "wallet" else "refunded"
-    return {"case": case, "piece": Reply(kind=kind, text=text, case_state="RESOLVED",
-                                         meta={**meta, "communicator": how})}
+    return {"case": case, "acted": acted, "piece": Reply(kind=kind, text=text, case_state="RESOLVED",
+                                                         meta={**meta, "communicator": how})}
 
 
 def _reason(piece: Reply) -> str:
@@ -896,9 +898,12 @@ def _handover(state: RunState, ctx: RunContext, case: CaseRef, piece: Reply) -> 
 
 def close_case_node(state: RunState, runtime: Run) -> dict:
     """the case manager moves the case to where its part of the reply left it and lets go of it; the part carries
-    the case with it. a case it hands to a person goes on the hand-over list with its case file."""
+    the case with it. a case it hands to a person goes on the hand-over list with its case file. an action the
+    business did not confirm is kept for the sweep; so is one it answered when the case cannot be moved after it
+    (the business went down): the case stays acting and the customer hears it is not confirmed yet."""
     ctx, case, piece = runtime.context, state["case"], state["piece"]
     update: dict = {}
+    keep = None  # the action kept for the sweep (sweep.py)
     with ctx.tracer.capability("case_manager") as span:
         if piece.case_state and piece.case_state != case.state:
             if piece.case_state in case_manager.WITH_A_PERSON and ctx.hand_over is not None:
@@ -907,15 +912,25 @@ def close_case_node(state: RunState, runtime: Run) -> dict:
                 case = case_manager.move(case, piece.case_state, ctx.backend, _reason(piece))
                 update["handovers"] = [handover]
             else:
-                case = case_manager.move(case, piece.case_state, ctx.backend, _reason(piece))
+                try:
+                    case = case_manager.move(case, piece.case_state, ctx.backend, _reason(piece))
+                except BackendError as exc:
+                    keep = state.get("unconfirmed") or state.get("acted")
+                    if case.state != "ACTIONING" or keep is None or case.case_id not in ctx.cases.leases:
+                        raise
+                    span.set_attribute("hivemind.case.not_moved", str(exc)[:200])
+                    piece = Reply(kind="pending_system", text=replies.PENDING_SYSTEM, case_state=case.state,
+                                  meta=_decision_meta(state))
+                    ctx.out.part_replaced(runtime.stream_writer, piece.text)
                 if case.state in case_manager.WITH_A_PERSON:
                     update["handovers"] = [_handover(state, ctx, case, piece)]
-        unconfirmed = state.get("unconfirmed")
-        if unconfirmed and case.state == "PENDING_SYSTEM" and case.case_id in ctx.cases.leases:
-            # kept under this run's lease, for the sweep to send again (sweep.py)
+        if keep is None and case.state == "PENDING_SYSTEM":
+            keep = state.get("unconfirmed")
+        if keep and case.case_id in ctx.cases.leases:
+            # kept under this run's lease: a later run of the case takes it over
             ctx.cases.keep_unconfirmed(ctx.cases.leases[case.case_id], state["conversation_id"], ctx.message_seq,
-                                       unconfirmed)
-            update["unconfirmed"] = None
+                                       keep)
+            update["unconfirmed"] = update["acted"] = None
         case_manager.finish(case, ctx.backend)
         ctx.cases.release(case.case_id)
         span.set_attribute("hivemind.case_id", case.case_id)

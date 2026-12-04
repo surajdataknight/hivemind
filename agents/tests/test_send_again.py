@@ -3,9 +3,10 @@
 
 from datetime import timedelta
 
+import httpx
 import pytest
 
-from hivemind_agents import replies
+from hivemind_agents import backend_client, replies
 from hivemind_agents.capabilities import action_gateway
 from hivemind_agents.case_store import CaseStore
 from hivemind_agents.store import ChatStore
@@ -13,7 +14,8 @@ from hivemind_agents.sweep import Sweep
 from hivemind_backend import db
 from scripted import NO_EXTRA_CHECKS, careful_sheet, draft, issue
 from test_decisions import LosesAnswers, claim_item, fault_of, records_of, refunds_of
-from test_sweep import Killed, cancellation, death, leases_run_out, order_status, restart  # noqa: F401 - fixtures
+from test_sweep import (Killed, cancellation, death, leases_run_out, missing_item, order_status,  # noqa: F401
+                        restart)
 
 pytestmark = [pytest.mark.db]
 
@@ -269,3 +271,146 @@ def test_the_update_keeps_a_question_still_waiting(chat_as, data, service, rows)
     assert told["meta"]["pending"] == pending
     assert store.last_assistant_meta(chat.conversation_id)["pending"] == pending
     assert [r["outcome"] for r in kept(rows)] == ["told"]
+
+
+# the business goes down after acting: the case cannot be moved on, so the run keeps the action itself
+
+
+class GoesDown:
+    """the backend, until the business goes down, once, at the first call `at` matches (with after, once that call
+    went through): from then on no call gets an answer, until `up()`."""
+
+    def __init__(self, inner, at, after: bool = False):
+        self.inner, self.at, self.after = inner, at, after
+        self.down = self.went_down = False
+
+    def request(self, method, url, **kwargs):
+        if not self.went_down and self.at(url, kwargs.get("json") or {}):
+            self.down = self.went_down = True
+            if self.after:
+                return self.inner.request(method, url, **kwargs)
+        if self.down:
+            raise httpx.ConnectError("the business is down")
+        return self.inner.request(method, url, **kwargs)
+
+    def up(self) -> None:
+        self.down = False
+
+
+ACTION_PATH = {"refund": "/v1/actions/refunds", "cancel": "/v1/actions/cancellations"}
+
+
+def at_action(name: str):
+    return lambda url, body: url == ACTION_PATH[name]
+
+
+def down_after_acting(name, after, chat_as, data, model, service, backend_http, monkeypatch):
+    """the refund or cancel of a case the rules settle alone, with the business going down at its call (with
+    after: right after it, so the move after it fails). (chat, text, queue, order, the first reply)"""
+    monkeypatch.setattr(backend_client, "WAITS", (0.0, 0.0))
+    monkeypatch.setattr(action_gateway, "WAITS", (0.0, 0.0))
+    if name == "refund":
+        customer, text, queue = missing_item(data, model)
+        order_id = None
+    else:
+        customer, order_id, text, queue = cancellation(data, model)
+    service.deps.http = GoesDown(backend_http, at_action(name), after=after)
+    chat = chat_as(customer)
+    queue()
+    done = chat.say(text)
+    return chat, text, queue, order_id, done
+
+
+@pytest.mark.parametrize("after", [False, True], ids=["down at the action", "down right after it"])
+@pytest.mark.parametrize("name", ["refund", "cancel"])
+def test_the_business_down_after_acting_keeps_the_action_and_the_sweep_tells_once(
+        name, after, chat_as, data, model, cases, rows, service, backend_http, monkeypatch):
+    chat, _, _, order_id, done = down_after_acting(name, after, chat_as, data, model, service, backend_http,
+                                                   monkeypatch)
+    assert (done["message"]["kind"], done["message"]["text"]) == ("pending_system", replies.PENDING_SYSTEM)
+    assert chat.streamed_text() in ("", replies.PENDING_SYSTEM)  # a refund already written is replaced
+    (case,) = cases()
+    assert state_of(rows, case["case_id"]) == "ACTIONING"
+    assert [(r["operation"], r["tries"], r["made"], r["outcome"]) for r in kept(rows)] == [(name, 0, after, None)]
+    assert len(refunds_of(rows, case["case_id"])) == (1 if after else 0)
+
+    service.deps.http.up()
+    assert sweep(service) == {"carried_on": 0, "run_again": 0, "told": 1, "worked_again": 0}
+    (refund,) = refunds_of(rows, case["case_id"])
+    (said,) = told_after(chat, done["message"]["seq"])
+    assert said["kind"] == ("refunded" if name == "refund" else "cancelled")
+    assert said["text"].startswith("Our system has now confirmed it. ")
+    assert said["meta"]["action"]["decision_record_id"] and said["meta"]["sent_again"]
+    assert state_of(rows, case["case_id"]) == "RESOLVED"
+    assert len(records_of(rows, case["case_id"])) == 1
+    if order_id:
+        assert order_status(rows, order_id) == "CANCELLED"
+    assert sweep(service)["told"] == 0
+    assert len(told_after(chat, done["message"]["seq"])) == 1 and refunds_of(rows, case["case_id"]) == [refund]
+
+
+def test_a_refund_written_before_the_business_went_down_is_replaced_on_the_screen(
+        chat_as, data, model, service, backend_http, monkeypatch):
+    chat, _, _, _, done = down_after_acting("refund", True, chat_as, data, model, service, backend_http, monkeypatch)
+    assert any(e["type"] == "token" for e in chat.events)
+    assert chat.streamed_text() == done["message"]["text"] == replies.PENDING_SYSTEM
+
+
+def test_while_the_business_stays_down_the_kept_action_is_tried_each_sweep(chat_as, data, model, cases, rows,
+                                                                            service, backend_http, monkeypatch):
+    chat, _, _, _, done = down_after_acting("refund", False, chat_as, data, model, service, backend_http,
+                                            monkeypatch)
+    (case,) = cases()
+    for tries in (1, 2):
+        assert sweep(service)["told"] == 0
+        assert state_of(rows, case["case_id"]) == "ACTIONING"
+        assert [(r["tries"], r["outcome"]) for r in kept(rows)] == [(tries, None)]
+    assert refunds_of(rows, case["case_id"]) == [] and told_after(chat, done["message"]["seq"]) == []
+    service.deps.http.up()
+    assert sweep(service)["told"] == 1
+    assert len(refunds_of(rows, case["case_id"])) == 1 and state_of(rows, case["case_id"]) == "RESOLVED"
+
+
+def test_a_message_while_the_business_is_still_down_leaves_the_action_to_the_sweep(
+        chat_as, data, model, cases, rows, service, backend_http, monkeypatch):
+    chat, text, queue, _, done = down_after_acting("cancel", True, chat_as, data, model, service, backend_http,
+                                                   monkeypatch)
+    queue()
+    assert chat.say(text)["message"]["kind"] == "trouble"
+    service.deps.http.up()
+    assert sweep(service)["told"] == 1
+    (case,) = cases()
+    assert [m["kind"] for m in told_after(chat, done["message"]["seq"]) if m["role"] == "assistant"] == \
+        ["trouble", "cancelled"]
+    assert len(refunds_of(rows, case["case_id"])) == 1 and state_of(rows, case["case_id"]) == "RESOLVED"
+
+
+@pytest.mark.parametrize("name", ["refund", "cancel"])
+def test_a_message_once_the_business_is_back_finishes_the_case_and_the_sweep_leaves_it(
+        name, chat_as, data, model, cases, rows, service, backend_http, monkeypatch):
+    chat, text, queue, _, done = down_after_acting(name, False, chat_as, data, model, service, backend_http,
+                                                   monkeypatch)
+    service.deps.http.up()
+    queue()
+    again = chat.say(text)
+    assert again["message"]["kind"] == ("refunded" if name == "refund" else "cancelled")
+    assert again["case_state"] == "RESOLVED"
+    assert sweep(service)["told"] == 0
+    assert [r["outcome"] for r in kept(rows)] == ["taken_over"]
+    (case,) = cases()
+    assert len(refunds_of(rows, case["case_id"])) == 1
+    assert [m["kind"] for m in told_after(chat, done["message"]["seq"]) if m["role"] == "assistant"] == \
+        [again["message"]["kind"]]
+
+
+def test_the_business_down_before_anything_was_sent_keeps_nothing(chat_as, data, model, cases, rows, service,
+                                                                 backend_http, monkeypatch):
+    monkeypatch.setattr(backend_client, "WAITS", (0.0, 0.0))
+    customer, text, queue = missing_item(data, model)
+    service.deps.http = GoesDown(backend_http, lambda url, body: body.get("state") == "ACTIONING")
+    chat = chat_as(customer)
+    queue()
+    assert chat.say(text)["message"]["kind"] == "trouble"
+    assert kept(rows) == []
+    (case,) = cases()
+    assert refunds_of(rows, case["case_id"]) == []

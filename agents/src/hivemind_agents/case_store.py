@@ -165,20 +165,23 @@ class CaseStore:
     @_locked
     def keep_unconfirmed(self, lease: Lease, conversation_id: str, message_seq: int | None, request: dict) -> None:
         """an action the business did not confirm (operation, key, body, parts), while the lease holds, for the sweep
-        to send again; `message_seq`: the customer's message the run answers. a later one for the same case replaces
-        it."""
+        to send again; with `made`, the business's answer to one whose case could not be moved after it (the sweep
+        then only moves the case on and tells). `message_seq`: the customer's message the run answers. a later one
+        for the same case replaces it."""
+        made = request.get("made")
         conn = self._db()
         with conn.transaction():
             self._held(conn, lease)
             conn.execute(
                 "insert into agent.unconfirmed_actions (case_id, conversation_id, message_seq, operation, key, body, "
-                "parts, fence, created_at) values (%s, %s, %s, %s, %s, %s, %s, %s, now()) on conflict (case_id) do "
-                "update set conversation_id = excluded.conversation_id, message_seq = excluded.message_seq, "
-                "operation = excluded.operation, key = excluded.key, body = excluded.body, parts = excluded.parts, "
-                "fence = excluded.fence, created_at = excluded.created_at, tries = 0, tried_at = null, made = null, "
-                "finished_at = null, outcome = null",
+                "parts, fence, created_at, made) values (%s, %s, %s, %s, %s, %s, %s, %s, now(), %s) on conflict "
+                "(case_id) do update set conversation_id = excluded.conversation_id, message_seq = "
+                "excluded.message_seq, operation = excluded.operation, key = excluded.key, body = excluded.body, "
+                "parts = excluded.parts, fence = excluded.fence, created_at = excluded.created_at, tries = 0, "
+                "tried_at = null, made = excluded.made, finished_at = null, outcome = null",
                 (lease.case_id, conversation_id, message_seq, request["operation"], request["key"],
-                 Jsonb(request["body"]), Jsonb(request.get("parts", [])), lease.fence))
+                 Jsonb(request["body"]), Jsonb(request.get("parts", [])), lease.fence,
+                 Jsonb(made) if made is not None else None))
 
     @_locked
     def fact_sheets(self, case_id: str) -> list[FactSheet]:

@@ -19,6 +19,7 @@ class ReplyStream:
         self._unshown: list[str] = []   # finished parts not sent yet
         self._parts = 0                 # finished parts
         self._streaming = False         # the part in progress has sent something
+        self._part_start = ""           # what was shown before the part in progress started
 
     def writer(self, emit: Emit) -> Emit:
         """the emit for a part that streams."""
@@ -28,7 +29,7 @@ class ReplyStream:
             nonlocal before
             if before is None:
                 self._catch_up(emit, gap_after=True)
-                before = self.shown
+                before = self._part_start = self.shown
                 self._streaming = True
             if event["type"] == "replace":
                 self.shown = before + event["text"]
@@ -38,6 +39,13 @@ class ReplyStream:
                 emit(event)
 
         return write
+
+    def part_replaced(self, emit: Emit, text: str) -> None:
+        """the part in progress no longer holds (what came after its words failed): `text` instead. words it has
+        sent are replaced at once; `part_done` follows as for any part."""
+        if self._streaming:
+            self.shown = self._part_start + text
+            emit({"type": "replace", "text": self.shown})
 
     def part_done(self, text: str) -> None:
         if not self._streaming:
