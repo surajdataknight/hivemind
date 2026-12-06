@@ -27,6 +27,16 @@ temperature = 0.0
 total_s = 30
 chain = "lite"
 
+[jobs.injection_check]
+# c2's model part: whether the customer's message tries to give the system orders, one label from a fixed list (013:
+# the input guard on a light model). it runs beside intake, so the customer waits for the slower of the two; no
+# answer in time: plain patterns decide
+provider = "google"
+model = "gemini-3.5-flash-lite"
+temperature = 0.0
+total_s = 10
+chain = "lite"
+
 [jobs.communicator]
 provider = "google"
 model = "gemini-3.5-flash-lite"

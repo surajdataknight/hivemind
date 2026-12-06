@@ -31,6 +31,14 @@ async function json<T>(response: Response): Promise<T> {
 
 const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
 
+// what the chat says when a message could not be sent; a refusal over the service's limits (429) has its own words
+export function sendProblem(problem: unknown): string {
+  if (problem instanceof ApiError && problem.status === 409)
+    return "Still working on your last message. Try again in a moment.";
+  if (problem instanceof ApiError && problem.status === 429) return problem.message;
+  return "Couldn't send that. Try again.";
+}
+
 export async function signInOptions(): Promise<SignInOption[]> {
   const body = await json<{ customers: SignInOption[] }>(await fetch("/shop/v1/identity/sign-in-options"));
   return body.customers;

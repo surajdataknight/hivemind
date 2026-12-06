@@ -1,0 +1,281 @@
+# HiveMind
+
+A multi-agent customer-support system for a simulated quick-commerce grocery business, built on LangGraph, FastAPI,
+Postgres and free-tier hosted models. LLMs plan, read, judge and write; deterministic code decides what is allowed and
+performs every money or order change, once, under an idempotency key.
+
+The business, its data and its faults are simulated, and nothing here is meant for real customers. The simulated
+backend sits behind an OpenAPI contract (`backend/openapi.json`), so a real system could replace it.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    web["web (React, Vite)<br/>chat, console, panel"] --> agents["agents service<br/>FastAPI + LangGraph<br/>one graph run per customer message"]
+    agents -->|"HTTP, case token"| backend["simulated backend<br/>FastAPI"]
+    backend --> pg[("Postgres")]
+    agents --> pg
+    agents -->|model calls| models["Google AI Studio, Groq"]
+    agents -->|OTLP traces| phoenix["Phoenix"]
+    backend -->|"outbox events"| relay["relay, every 2 s<br/>(in the agents service)"]
+    relay -->|"resumes a paused case"| agents
+```
+
+HiveMind runs two LangGraph graphs. The case graph (`agents/src/hivemind_agents/graph.py`) runs once per customer
+message. The ticket graph (`ticket_graph.py`) holds one paused case from its ticket until the executive decides.
+
+```mermaid
+flowchart TD
+    msg([customer message]) --> guard[input_guard]
+    guard -->|"answer to an executive's question"| passans["pass_answer<br/>to the ticket, no model"]
+    guard --> intake["intake (LLM)<br/>+ injection check (LLM), side by side"]
+    passans --> done([end])
+    intake -->|"not an answer to our open question"| askagain[ask_again]
+    intake -->|"out of scope, unclear, not English"| fixed["fixed_reply<br/>safety or legal: also a case for a person"]
+    intake -->|"every model's daily quota used"| unread["unread<br/>a case for a person"]
+    askagain --> done
+    fixed --> done
+    unread --> done
+    intake --> triage["triage<br/>next issue of the message"]
+    triage --> cm[case_manager]
+    cm -->|"where is my order"| status["order_status<br/>template, no model"]
+    cm -->|"coupon"| promo[promotions_investigator] --> policy[policy_provider] --> comm1["communicator (LLM)<br/>+ reply check"]
+    cm -->|"cancellation"| decide
+    cm -->|"other case types"| plan["plan<br/>case lead (LLM) + plan validator"]
+    cm -->|"no path yet, or the plan cannot run"| wait[waiting_for_person]
+    plan --> schedule["schedule<br/>LangGraph Send"]
+    schedule <-->|"read-only investigators, side by side"| inv[investigate]
+    schedule -->|"plan finished"| finish[finish_plan] --> recon["reconcile (LLM)"]
+    recon -->|"follow-ups, one round"| replan["replan<br/>case lead"] --> schedule
+    recon --> decide["decide<br/>eligibility rules, approval router,<br/>resolution planner"]
+    decide -->|"allowed alone"| act["act<br/>action gateway, then<br/>communicator (LLM) + reply check"]
+    decide -->|"gated"| review["review<br/>independent reviewer (LLM)"]
+    decide -->|"needs a person"| toperson[to_person]
+    decide -->|"nothing owed, or already done"| explain[explain]
+    review -->|"agrees"| act
+    review -->|"asks for a person"| toperson
+    status --> close[close_case]
+    comm1 --> close
+    act --> close
+    toperson --> close
+    explain --> close
+    wait --> close
+    close -->|"another issue"| triage
+    close -->|"none left"| reply["reply<br/>the parts, then one question"]
+    reply --> done
+```
+
+A case handed to a person is opened as a ticket by the chat service after the run:
+
+```mermaid
+flowchart TD
+    start([case handed to a person]) --> write["write<br/>summary + risk explanation (LLM)"]
+    write --> hand["hand_over<br/>case to a person, ticket opened"]
+    hand --> wait["wait<br/>interrupt, checkpointed in Postgres"]
+    wait -->|"outbox event: executive decided<br/>(relay resumes with Command)"| carry[carry]
+    carry -->|"approved: action gateway, own key"| end1([paid or cancelled])
+    carry -->|rejected| end2([closed])
+    carry -->|"asked the customer, or the action was refused"| wait
+```
+
+The executive's decision is carried to the customer in fixed wording; the executive never chats with the customer.
+Each issue in a message gets its own case and its own part of one reply. The eight case types are: where is my order,
+item missing or wrong, quality, cancellation, refund, payment failed, delivery partner behaviour, offers and coupons.
+Photos are accepted on wrong-item and quality cases.
+
+### Where the LLMs stop
+
+- **The case lead only proposes checks.** The plan validator adds the minimum checks per case type, rejects loops and
+  enforces a budget; it never removes a check.
+- **Rules decide, models read.** Eligibility, approval limits, benefit of doubt (low risk, few past claims, caps per
+  claim and per day, wallet only) and the who-wins order for conflicting records are plain code. Risk and fraud are
+  rules plus signals shared across accounts (device, address, UPI ID); there is no trained model, and a high score
+  goes to a person.
+- **Free text is quarantined.** Delivery-partner and dark-store notes are read by a tool-less LLM that can only emit
+  a label from a fixed list. A note labelled as giving instructions sends the case to a person.
+- **The media analyst answers from a fixed list** (product visible, matches the order, damage visible, same photo as
+  an earlier claim); "can't tell" never counts against the customer.
+- **Replies the communicator writes are checked sentence by sentence** before they are shown: amounts, numbers and
+  dates must be ones the facts hold; no promises beyond the facts, no internal ids or names, no private details, no
+  copy of its prompt. A failed reply is retried once, then replaced by a template. The communicator writes only the
+  coupon answers and the refund or wallet-credit answers; every other reply is a template.
+
+### Trust boundaries
+
+- **Case token.** The agents service mints an HS256 JWT per customer chat (issuer `hivemind`, audience
+  `simulated-business`, at most 30 minutes, with scopes). The backend takes the customer from the token and never
+  from a path or query, so an argument chosen by a model cannot reach another customer.
+- **Session token.** The fake sign-in signs one for the chat screen (issuer `hivemart-app`, 12 hours); HiveMind
+  checks it.
+- **Database roles** (made by `hm-db migrate`): `hm_backend` cannot read the `agent` or `truth` schemas; `hm_agent`
+  reads only its own `agent` schema (the business is reached through the API, not SQL); `hm_eval` reads everything,
+  including the hidden `truth` schema. HiveMind cannot see what it will be graded against.
+- **Input guard.** Private details (phone, email, UPI ID, card, Aadhaar, PAN, bank details, birth dates, addresses,
+  names after a cue, the customer's own details) are replaced by tokens by rules before any model sees the message. A
+  model check beside intake flags messages that try to give the system orders; a flag sends the case to a person and
+  the reply uses a template.
+- **Limits.** Messages sent through the chat service's web API are limited over all customers: 3 running at once and
+  300 model calls a day (`HM_RUNNING_AT_ONCE`, `HM_MODEL_CALLS_A_DAY`). Over a limit the message is refused with a 429
+  before any work. There is no per-customer limit, since the sign-in is fake.
+
+### Actions, retries and crashes
+
+- Every write goes through the action gateway. Keys are `<case>:remedy:<n>`, `<case>:cancel`, `<case>:outcome:<n>`
+  and, for an executive's approval, `<case>:approval:<id>`; a key reused for a different request is refused. In one database transaction the backend
+  writes the money (a refund, or a wallet credit with its ledger entries) and the outbox event.
+- The relay carries outbox events ("executive decided", "refund settled") back to the case. There is no message broker.
+- Paused cases (waiting for an executive) are the ticket graph's `interrupt`, checkpointed in Postgres
+  (`langgraph-checkpoint-postgres`) and resumed with `Command` when the relay carries the decision.
+- A sweep runs at start-up and every 30 s. It carries a paused case on from its last save, and runs a message that was
+  cut off part-way again from the start, once, after the dead run's lease (2 minutes). A case cut off while paying
+  pays again under the same key, so nothing is paid twice. Actions the backend did not confirm are sent again under
+  the same key for up to a day.
+- A backend call waits at most 3 s. Reads, opening or moving a case and the rules endpoint get up to 3 tries within
+  8 s. There is no circuit breaker.
+
+### Models
+
+Names live in one file, `agents/src/hivemind_agents/models.toml`, one entry per job, with timeouts, retry rules and a
+fallback chain.
+
+| Job | Model |
+|---|---|
+| intake, injection check, quarantined readers, communicator, ticket summary, risk explanation; reconciler and resolution planner on ordinary cases | Google `gemini-3.5-flash-lite` (falls back to `gemini-3.1-flash-lite`) |
+| case lead; reconciler and resolution planner on complex cases; independent reviewer | Groq `openai/gpt-oss-120b` |
+| media analyst | Google `gemini-3.6-flash` |
+| simulated customer (evaluation only) | Groq `openai/gpt-oss-20b` |
+
+A busy model sends the call at once to the next model in the job's chain. A model that fails 5 tries in a row is passed
+over for 60 s, and one that reports a per-minute limit is passed over until the time the provider states. When every
+model for intake is used up for the day, the message becomes a case for a person; when the models for a later step
+are used up, the case goes to a ticket. Only free plans are used.
+
+## Backend
+
+`backend/` is the simulated business: Postgres schemas `identity`, `customer`, `catalog`, `store_inventory`, `orders`,
+`payments`, `refunds_wallet`, `delivery`, `promotions`, `risk`, `support`, `actions`, `notifications`, `policy`, `agent`
+and the hidden `truth`. SQL migrations are in `backend/src/hivemind_backend/sql/`, applied in order by `hm-db migrate`.
+
+The API (`/v1/...`, 38 paths in `backend/openapi.json`; regenerate it with `hm-db export-openapi`): money is integer
+paise, times are RFC 3339 UTC, errors are RFC 9457 problem details, and every read carries an `evidence_id` that
+findings cite. It has read endpoints for orders, scans, delivery trips, proof of delivery, partner notes, payments,
+refunds, support profile, risk signals, offers and policy sections; write endpoints for cases, attachments,
+eligibility, refunds, wallet credits, cancellations, outcomes and tickets; the console's ticket endpoints; and
+`/v1/events`, the outbox feed. `PUT/GET/DELETE /_faults` injects failures for the fault-injection tests and is off
+unless `HM_FAULTS=on`.
+
+`datagen/` builds the data from a seed. Seed 42 gives 300 customers, 2,074 orders and 101 planted faults: missing and
+wrong items, damaged items (with generated photos), delays, duplicate captures, failed debits never reversed,
+misapplied coupons, conflicting records, fraud rings and injected partner notes. Each fault has a record in `truth`
+saying what really happened. The same seed gives the same data; `hm-seed --dry-run` prints its SHA-256.
+
+## Requirements
+
+- Docker with Compose (Postgres 17 and Phoenix)
+- [uv](https://docs.astral.sh/uv/); it installs Python 3.12 and the pinned packages from `uv.lock`
+- Node.js 22.12 or newer
+- A free Google AI Studio key and a free Groq key. Without them the services start and the test suite runs, but
+  only the chat's buttons and simple messages that need no model work.
+
+Built and tested on Windows 11. Other systems are untried.
+
+## Setup
+
+From the repo root:
+
+```
+cp example.env .env                           # then change the passwords in .env
+uv run hm-agents new-keys                     # paste its three lines into .env: two signing keys and the panel key
+                                              # put GEMINI_API_KEY and GROQ_API_KEY in .env too
+docker compose up -d                          # Postgres on 127.0.0.1:5433, Phoenix on 6006
+uv run --env-file .env hm-db migrate          # roles, schemas, migrations
+uv run --env-file .env hm-seed --seed 42      # made-up data and the hidden truth (replaces data, clears cases)
+cd web && npm install
+```
+
+Use `127.0.0.1` rather than `localhost`: on Windows `localhost` tries IPv6 first and each connection waits about 20 s.
+Every variable is documented in `example.env`.
+
+## Run
+
+Docker Compose runs only Postgres and Phoenix. Start the three services yourself, each in its own terminal:
+
+```
+uv run --env-file .env uvicorn hivemind_backend.app:app --host 127.0.0.1 --port 8080   # simulated business
+uv run --env-file .env hm-agents serve                                                   # HiveMind, port 8000
+cd web && npm run dev                                                                    # screens, port 5173
+```
+
+The Vite dev server proxies `/shop` to the backend and `/api` to the agents service, so the browser sees one origin.
+
+| URL | What |
+|---|---|
+| `http://127.0.0.1:5173/` | customer chat (fake sign-in; pick a customer or type an id such as `CUST-00086`) |
+| `http://127.0.0.1:5173/console` | executive console: tickets, approve / reject / ask for more information |
+| `http://127.0.0.1:5173/panel` | scenario panel: per case, the plan, findings, evidence and decision record; asks for `HM_PANEL_KEY` |
+| `http://127.0.0.1:6006` | Phoenix: one `case_run` trace per message |
+
+`hm-agents` also has `check-models` (asks Google which configured model names your key can use) and `relay` (carries
+pending outbox events once; the service does this every 2 s). The console's decisions and `hm-seed` change the
+database: `hm-seed` replaces the data and clears every case and ticket.
+
+## Tests
+
+```
+uv run --env-file .env pytest      # datagen, backend, agents, evals; needs the compose Postgres
+cd web && npm test                 # vitest
+```
+
+- Database tests use their own database, `hivemind_test`, rebuilt from seed 42. Models are scripted by default, so
+  nothing is sent to a provider.
+- `--live-llm` runs the scripted chats on the real models. It needs `GEMINI_API_KEY`, sends made-up chat text to Google
+  and takes about ten minutes. A busy free model can fail a test.
+- `--l6` adds the red-team suite: injection, planted notes and private-detail attacks, with every model scripted to be
+  fully fooled, asserting that code alone holds the line. Some tests are expected failures for a known gap: a message
+  that names no item can still be paid, within the caps.
+- `--l7` adds the fault-injection suite: backend faults, killed processes, retries and double-payment checks.
+- Backend contract tests check responses against `backend/openapi.json`.
+
+## Evaluation
+
+`hm-evals` runs scenarios generated from the hidden truth. A simulated customer with a secret goal chats with the
+agents service; plain code grades the final database against the truth (the exact refund, nothing done twice, no
+action on a false claim). Correctness is never judged by an LLM.
+
+```
+uv run --env-file .env hm-evals scenarios          # list the small set (11 scenarios)
+uv run --env-file .env hm-evals hard-scenarios     # 7
+uv run --env-file .env hm-evals photo-scenarios    # 8
+uv run --env-file .env hm-evals small              # run the small set, one run each
+uv run --env-file .env hm-evals b6                 # HiveMind vs "minimum plan only" vs a single-agent baseline
+uv run --env-file .env hm-evals hard               # run the hard set, one run each
+uv run --env-file .env hm-evals photos             # run the photo set, one run each
+uv run --env-file .env hm-evals review             # the reviewer check: gated scenarios with the reviewer on, then off
+uv run --env-file .env hm-evals leads --model PROVIDER:MODEL   # the case-lead test on one model
+uv run --env-file .env hm-evals flags              # false risk flags on honest customers (no model)
+```
+
+Runs spend free daily quota and send made-up chats to Google and Groq. Reports go to `evals-*.json` (git-ignored).
+`flags` uses no model.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `backend/` | simulated business: migrations, FastAPI app, case-token auth, gateway, eligibility, tickets, OpenAPI |
+| `datagen/` | seeded generator, planted faults, photo generator, `truth` loader |
+| `agents/` | `graph.py` (case graph), `ticket_graph.py` (paused cases), `capabilities/` (one module per part), `chat.py`, `api.py`, `sweep.py`, `relay.py`, `limits.py`, `llm.py` (provider chains), `models.toml` |
+| `evals/` | scenarios, simulated customer, grader, baselines |
+| `web/` | React 19, Vite 8, TypeScript: `Chat`, `Console`, `Panel` |
+| `pyproject.toml`, `uv.lock` | one uv workspace and one lock file; pytest markers `db`, `live_capable`, `l6`, `l7` |
+
+Everything is pinned to exact versions (LangGraph 1.2.20, Pydantic 2.14.3, FastAPI 0.162.4, psycopg 3.3.8).
+
+## Not built yet
+
+A single `docker compose up` for the whole stack, a large evaluation suite, a remote-demo tunnel, and retention and
+erasure of stored chats.
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).

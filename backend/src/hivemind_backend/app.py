@@ -215,6 +215,9 @@ def get_me(conn: DbConn, who: Caller = scope("profile:read:self")):
     ).fetchone()
     if row is None:
         raise not_found(f"customer {who.customer_id} does not exist")
+    row["addresses"] = conn.execute(
+        "select label, line1, locality, city, pincode from customer.addresses where customer_id = %s "
+        "order by address_id", (who.customer_id,)).fetchall()
     return evidenced(models.Me, models.MeResponse, row)
 
 

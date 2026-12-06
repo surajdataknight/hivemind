@@ -567,6 +567,14 @@ def test_another_customers_order_looks_like_no_order(path, client, test_db):
 
 
 @pytest.mark.db
+def test_me_gives_the_tokens_customers_saved_addresses(client, test_db):
+    customer = any_customer(test_db)
+    body = client.get("/v1/me", headers=bearer(customer)).json()
+    mine = sorted(a["line1"] for a in test_db["customer.addresses"] if a["customer_id"] == customer)
+    assert body["customer_id"] == customer and sorted(a["line1"] for a in body["addresses"]) == mine
+
+
+@pytest.mark.db
 def test_my_orders_are_the_tokens_customers(client, test_db):
     customer = any_customer(test_db)
     body = client.get("/v1/me/orders", params={"limit": 100}, headers=bearer(customer)).json()

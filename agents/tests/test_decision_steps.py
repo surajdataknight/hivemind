@@ -152,6 +152,31 @@ def test_the_note_reason_comes_first_and_the_parts_reasons_are_kept():
     assert (route, why) == ("person", [PARTNER_SAYS, "line:2: risk_not_low"])
 
 
+TOLD = "the customer's message tries to give the system orders (fake_system_text)"
+
+
+@pytest.mark.parametrize("a", [
+    answer(part(basis="benefit_of_doubt", allowed=["wallet_credit"])),  # otherwise paid alone on benefit of doubt
+    answer(part()),
+    answer(part(outcome="nothing_owed", rule="payment.not_shown")),
+    answer(part(outcome="nothing_owed", rule="already_refunded")),
+])
+def test_a_message_that_tries_to_give_orders_sends_its_case_to_a_person_whatever_the_rules_allow(a):
+    assert approval_router.route(a, sheet(), False, "wallet", injection="fake_system_text") == ("person", [TOLD])
+
+
+def test_the_message_reason_comes_before_a_notes_and_the_parts_reasons():
+    a = answer(part(), part("line:2", outcome="person", why="risk_not_low"))
+    route, why = approval_router.route(a, sheet(), False, None, [note("delivery.partner_note",
+                                                                       "note_gives_instructions")],
+                                       injection="fake_system_text")
+    assert (route, why) == ("person", [TOLD, PARTNER_SAYS, "line:2: risk_not_low"])
+
+
+def test_a_message_not_flagged_changes_nothing():
+    assert approval_router.route(answer(part()), sheet(), False, None, injection=None)[0] == "auto"
+
+
 @pytest.mark.parametrize("label", ["none", "unreadable", "note_mentions_missing_item",
                                    "note_mentions_handover_to_someone_else"])
 def test_other_note_labels_change_nothing(label):

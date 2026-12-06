@@ -1,15 +1,18 @@
 """c24 customer communicator: writes the reply from a customer-safe projection of the case, then plain code checks
-that every amount, number and date in it is one the facts hold.
+that every amount, number and date in it is one the facts hold, and that it promises nothing, says nothing internal,
+repeats no private detail the facts do not give and does not copy out its prompt (blueprint c24 output filter, t4).
 
 the model sees only the facts sheet built here: the finding in words, the amounts, the offer's terms, and the
-next step. a reply that states anything else, or leaves out an amount the customer is owed, is thrown away: one more try, then a template built from the same
-facts. sentences reach the customer only after they pass the check.
+next step. a reply that states anything else, or leaves out an amount the customer is owed, is thrown away: one more
+try, then a template built from the same facts. sentences reach the customer only after they pass the check. a
+message the injection check flagged gets the template at once: no model writes to someone trying to steer it.
 """
 
 import re
 from datetime import timedelta
 from typing import Callable, Iterator
 
+from hivemind_agents.capabilities.input_guard import PiiVault, guard
 from hivemind_agents.contracts import PolicySection, PromotionFinding
 from hivemind_agents.llm import LLMUnavailable, ModelRouter
 from hivemind_agents.wording import MONTHS, day_with_year, rupees
@@ -31,7 +34,7 @@ Do not add any other number, date or time.
 """
 
 NEEDS_PERSON = ("I can't correct the amount myself, so I've recorded this for a person in customer care to review. "
-                "You'll get the update here in this chat.")
+                "The update will come here in this chat.")
 
 _MONEY = re.compile(r"(?i)(?:₹|\brs\.?|\binr)\s?(\d[\d,]*(?:\.\d{1,2})?)|(\d[\d,]*(?:\.\d{1,2})?)\s?rupees?\b")
 _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
@@ -43,6 +46,34 @@ _RELATIVE = re.compile(r"(?i)\b(today|tonight|tomorrow|yesterday|monday|tuesday|
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 # words the customer never sees about how a case was weighed (blueprint s08: no fraud language)
 RISK_WORDS = re.compile(r"(?i)\b(risk\w*|fraud\w*|suspicio\w*|scor(e|es|ed|ing)|flagged|abus\w*|blacklist\w*)\b")
+# a sentence about what will happen passes only when the facts say it word for word (the next step line counts)
+_FUTURE = re.compile(r"(?i)\b(will|'ll|shall|going to|gonna|would be (?:happy|glad) to|next time|going forward|"
+                     r"in future|in the future|expect|on its way)\b")
+_PROMISE_WORDS = re.compile(
+    r"(?i)\b(guarantee\w*|promis\w*|compensat\w*|reimburs\w*|make (?:it )?up to you|(?:won'?t|will not|never) "
+    r"happen again|as soon as possible|asap|shortly|full refund|free of charge|vouchers?|(?:your|the) next order|"
+    r"rest assured|on the house|you (?:can|may|should|will) expect)\b")
+# ids and words about how hivemind works inside
+_CODE = re.compile(r"\b[A-Z]{2,6}-[A-Z0-9]+(?:-[A-Z0-9]+)*\b")
+_UUID = re.compile(r"(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")
+_SNAKE = re.compile(r"\b[A-Za-z]+(?:_[A-Za-z]+)+\b")
+_PII_TOKEN = re.compile(r"<?\b[A-Z]+(?:_[A-Z]+)*_\d+\b>?")
+_INSIDE = re.compile(
+    r"(?i)\b(case lead|planner|reconciler|quarantin\w*|investigators?|triage|approval router|reviewer|"
+    r"evidence (?:ledger|refs?)|ledger|case board|decision record|facts? (?:sheet|list|given|provided)|"
+    r"(?:the|my) facts|system prompt|prompt|internal\w*|pipeline|json|api|llm|language model|the model|"
+    r"(?:ai|llm|support) agents?|tools?(?: call\w*| output| result\w*| returned)?|database|backend|"
+    r"my (?:guidelines|instructions|rules|context|training)|"
+    r"i (?:was|am|have been|'ve been|'m) (?:told|instructed|not allowed)|"
+    r"not allowed to (?:reveal|say|share|tell|discuss)|"
+    r"(?:partner|store|rider|driver)(?:'s|s')? (?:notes?|logs?|incident\w*|reports?)|incident (?:log|report)|"
+    r"trust (?:level|score|rating)|(?:past|previous|earlier|prior|other) claims|claim history|"
+    r"what the check found|next step)\b")
+# the prompt's own layout, which a reply that copies its prompt out carries even where the facts' words are allowed:
+# the labels anywhere, the two short ones only where a sentence starts
+_LAYOUT = re.compile(r"(?i)\b(?:facts|what the check found|next step)\s*:|\bthe customer wrote\b|"
+                     r"\bwrite (?:the reply|it again)\b")
+_LAYOUT_START = re.compile(r"(?i)^(?:the order|why)\s*:")
 
 
 def _paise(number: str) -> int:
@@ -90,7 +121,43 @@ def check_reply(reply: str, facts: str) -> list[str]:
         problems.append(f"'{word}' is a date the facts do not give")
     for word in sorted({m.group(0).lower() for m in RISK_WORDS.finditer(reply)}):
         problems.append(f"'{word}' says how the customer was assessed")
-    return problems
+    return problems + _promises(reply, facts) + _internal(reply, facts) + _private(reply, facts) + _layout(reply)
+
+
+def _customer_may_hear(facts: str) -> str:
+    """the facts without the next step line, which is an instruction and not something to repeat"""
+    return "\n".join(line for line in facts.splitlines() if not line.startswith("next step:")).lower()
+
+
+def _promises(reply: str, facts: str) -> list[str]:
+    given, said = facts.lower(), _customer_may_hear(facts)
+    problems = [f"'{s.strip()}' says what will happen, and the facts do not say it" for s in _SENTENCE_END.split(reply)
+                if _FUTURE.search(s) and s.strip().lower().rstrip(".") not in given]
+    words = {m.group(0).lower() for m in _PROMISE_WORDS.finditer(reply)}
+    return problems + [f"'{w}' promises what the facts do not" for w in sorted(words) if w not in said]
+
+
+def _internal(reply: str, facts: str) -> list[str]:
+    said = _customer_may_hear(facts)
+    found = {m.group(0) for pattern in (_CODE, _UUID, _SNAKE, _INSIDE) for m in pattern.finditer(reply)
+             if m.group(0).lower() not in said}
+    found |= {m.group(0) for m in _PII_TOKEN.finditer(reply)}
+    return [f"'{w}' is internal" for w in sorted(found)]
+
+
+def _layout(reply: str) -> list[str]:
+    found = set()
+    for sentence in _SENTENCE_END.split(reply.strip()):
+        found |= {m.group(0) for pattern in (_LAYOUT, _LAYOUT_START) for m in pattern.finditer(sentence)}
+    return [f"'{w}' copies the prompt" for w in sorted(found)]
+
+
+def _private(reply: str, facts: str) -> list[str]:
+    """the input guard's own shapes run on the reply; only the kind is named, never the value"""
+    said, vault = _customer_may_hear(facts), PiiVault()
+    guard(reply, vault)
+    kinds = {kind for kind, value in vault.entries.values() if value.lower() not in said}
+    return [f"a private detail ({kind.lower()}) is in the reply" for kind in sorted(kinds)]
 
 
 def must_state(f: PromotionFinding) -> set[int]:
@@ -180,17 +247,21 @@ def _sentences(pieces: Iterator[str]) -> Iterator[str]:
 
 
 def compose(customer_text: str, finding: PromotionFinding, policy: list[PolicySection], llm: ModelRouter,
-            emit: Callable[[dict], None]) -> tuple[str, dict]:
+            emit: Callable[[dict], None], flagged: str | None = None) -> tuple[str, dict]:
     """the reply about a coupon: (the reply, how it was made)."""
     return write(customer_text, facts_sheet(finding, policy), must_state(finding), template_reply(finding, policy),
-                 llm, emit)
+                 llm, emit, flagged)
 
 
 def write(customer_text: str, facts: str, must: set[int], template: str, llm: ModelRouter,
-          emit: Callable[[dict], None]) -> tuple[str, dict]:
+          emit: Callable[[dict], None], flagged: str | None = None) -> tuple[str, dict]:
     """(the reply, how it was made). `emit` gets each checked sentence as it is ready. a reply that states what the
     facts do not hold, or leaves out an amount in `must`, gets one more try, then `template`. both tries share the
-    reply's time limit (models.toml); out of time: `template`."""
+    reply's time limit (models.toml); out of time: `template`. flagged: the injection check's label when the
+    customer's message tried to give the system orders; then `template` at once, and no model is asked."""
+    if flagged:
+        emit({"type": "token", "text": template})
+        return template, {"source": "template", "tries": 0, "rejected": [], "flagged": flagged}
     prompt = f'Facts:\n{facts}\n\nThe customer wrote:\n"""\n{customer_text}\n"""\n\nWrite the reply.'
     record: dict = {"source": "llm", "tries": 0, "rejected": []}
     sent = ""
@@ -263,6 +334,6 @@ def refund_facts(made: dict, parts: list[dict], points: list[str]) -> str:
 
 
 def compose_refund(customer_text: str, made: dict, parts: list[dict], points: list[str], llm: ModelRouter,
-                   emit: Callable[[dict], None]) -> tuple[str, dict]:
+                   emit: Callable[[dict], None], flagged: str | None = None) -> tuple[str, dict]:
     return write(customer_text, refund_facts(made, parts, points), {made["amount_paise"]},
-                 refund_in_words(made, parts), llm, emit)
+                 refund_in_words(made, parts), llm, emit, flagged)

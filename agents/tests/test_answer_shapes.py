@@ -12,6 +12,7 @@ from google import genai
 from google.genai import _transformers  # the sdk's schema conversion (google-genai is pinned in pyproject)
 
 from hivemind_agents.capabilities.escalation import HandoffSummary, RiskNote
+from hivemind_agents.capabilities.injection_check import InjectionLabel
 from hivemind_agents.capabilities.intake import IntakeDraft
 from hivemind_agents.capabilities.media_analyst import PhotoReading
 from hivemind_agents.capabilities.quarantined_reader import PartnerNoteLabel, StoreNoteLabel
@@ -21,7 +22,8 @@ from hivemind_agents.contracts import PlanV1
 
 SHAPES = {"IntakeDraft": IntakeDraft, "PlanV1": PlanV1, "PartnerNoteLabel": PartnerNoteLabel,
           "StoreNoteLabel": StoreNoteLabel, "ReconcilerAnswer": ReconcilerAnswer, "ReviewAnswer": ReviewAnswer,
-          "PhotoReading": PhotoReading, "HandoffSummary": HandoffSummary, "RiskNote": RiskNote}
+          "PhotoReading": PhotoReading, "HandoffSummary": HandoffSummary, "RiskNote": RiskNote,
+          "InjectionLabel": InjectionLabel}
 
 
 def shapes_asked_for() -> set[str]:

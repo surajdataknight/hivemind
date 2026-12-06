@@ -32,15 +32,20 @@ each issue in a message gets its own case and its own part of one reply (bluepri
 question (which order? which coupon? which item? a photo?) waits for the answer; the reply ends with one question, and the
 other issues that need one wait in it.
 
+intake reads a typed message while the injection check (c2) looks at it side by side; the issues of a message it
+flags go to a person at the approval router.
+
 rules choose the path; no model does, except the case lead, which only proposes checks (the validator decides what
 runs), and the evidence reconciler, whose follow-ups go back to the case lead. a node that cannot reach the backend or the model raises, and the chat service answers with the "having
 trouble" reply instead of a guess; when intake's models have all used up their daily quota, a person reads the
 message instead.
 """
 
+import contextvars
 import random
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -51,9 +56,9 @@ from langgraph.types import Send
 from hivemind_agents import board, replies
 from hivemind_agents.backend_client import ActionRefused, BackendClient, BackendError
 from hivemind_agents.capabilities import (action_gateway, approval_router, case_manager, communicator, eligibility,
-                                          escalation, input_guard, intake, order_status, planner, policy_provider,
-                                          progress_reporter, promotions_investigator, reconciler, resolver, reviewer,
-                                          triage)
+                                          escalation, injection_check, input_guard, intake, order_status, planner,
+                                          policy_provider, progress_reporter, promotions_investigator, reconciler,
+                                          resolver, reviewer, triage)
 from hivemind_agents.capabilities import registry as check_registry
 from hivemind_agents.capabilities.registry import Capability, CheckInput
 from hivemind_agents import scheduler
@@ -79,6 +84,7 @@ class RunContext:
     vault: input_guard.PiiVault
     tracer: Tracer
     cases: CaseStore
+    known: tuple[tuple[str, str], ...] = ()  # the customer's own details the guard hides (input_guard.known_details)
     out: ReplyStream = field(default_factory=ReplyStream)
     checks: dict[str, Capability] = field(default_factory=lambda: check_registry.CAPABILITIES)  # c5, c6
     retry_sleep: Callable[[float], None] = time.sleep
@@ -115,7 +121,7 @@ Run = Runtime[RunContext]
 
 def guard_node(state: RunState, runtime: Run) -> dict:
     with runtime.context.tracer.capability("input_guard") as span:
-        result = input_guard.guard(state["raw_text"], runtime.context.vault)
+        result = input_guard.guard(state["raw_text"], runtime.context.vault, runtime.context.known)
         set_output(span, result.model_dump())
         return {"guard": result}
 
@@ -143,19 +149,51 @@ def pass_answer_node(state: RunState, runtime: Run) -> dict:
                                case_state=pending["back_to"])}
 
 
+def _injection_check(ctx: RunContext, cleaned: str, written: str) -> tuple[str, str]:
+    with ctx.tracer.capability("input_guard", uses_llm=True) as span:
+        label, source = injection_check.check(cleaned, written, ctx.llm)
+        span.set_attribute("hivemind.injection.label", label)
+        span.set_attribute("hivemind.injection.source", source)
+        return label, source
+
+
 def intake_node(state: RunState, runtime: Run) -> dict:
-    ctx = runtime.context
-    with ctx.tracer.capability("intake_triage", uses_llm=True) as span:
-        recent = triage.recent_orders(ctx.backend)
-        try:
-            result = intake.intake(state["guard"].sanitised_text, state.get("hint"), state.get("pending"),
-                                   state.get("history", []), recent, ctx.llm, state.get("photos"))
-        except AllUsedUp as exc:  # no model can read it today: a person reads it (a short busy spell still fails)
-            span.set_attribute("hivemind.intake.unread", str(exc)[:300])
-            return {"recent_orders": recent, "unread": True, "todo": []}
-        span.set_attribute("hivemind.intake.source", result.source)
-        set_output(span, result.model_dump())
-        return {"recent_orders": recent, "intake": result, "todo": list(result.issues)}
+    """a message intake's model reads gets the injection check (c2) side by side, so neither waits on the other; one
+    the rules read at once (a greeting, where is my order, a clean answer to our question) gets the patterns, and a
+    button press, which carries no words the customer typed, nothing. a message that tries to give the system orders
+    marks its issues, and the approval router sends their cases to a person."""
+    ctx, hint, pending = runtime.context, state.get("hint"), state.get("pending")
+    cleaned, written = state["guard"].sanitised_text, state["raw_text"]
+    pool = asked = None
+    label = "none"
+    if intake.reads_by_rules(cleaned, hint, pending, state.get("photos")):
+        label = "none" if hint is not None else injection_check.by_patterns(written)
+    else:
+        pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="injection")
+        asked = pool.submit(contextvars.copy_context().run, _injection_check, ctx, cleaned, written)
+    try:
+        with ctx.tracer.capability("intake_triage", uses_llm=True) as span:
+            recent = triage.recent_orders(ctx.backend)
+            try:
+                result = intake.intake(cleaned, hint, pending, state.get("history", []), recent, ctx.llm,
+                                       state.get("photos"))
+            except AllUsedUp as exc:  # no model can read it today: a person reads it (a short busy spell still fails)
+                span.set_attribute("hivemind.intake.unread", str(exc)[:300])
+                if asked is not None:
+                    asked.result()  # its own models are used up too: it ends at once
+                return {"recent_orders": recent, "unread": True, "todo": []}
+            span.set_attribute("hivemind.intake.source", result.source)
+            set_output(span, result.model_dump())
+            if asked is not None:
+                label, _ = asked.result()
+            span.set_attribute("hivemind.injection.label", label)
+    finally:
+        if pool is not None:
+            pool.shutdown(wait=False)  # a read that failed does not wait for it
+    if label != "none":
+        result = result.model_copy(update={"issues": [
+            i if i.injection_suspect else i.model_copy(update={"injection_suspect": label}) for i in result.issues]})
+    return {"recent_orders": recent, "intake": result, "todo": list(result.issues)}
 
 
 def after_intake(state: RunState) -> str:
@@ -272,11 +310,11 @@ def _fixed_reply(state: RunState) -> Reply:
 
 
 def _claim_words(issue: Issue) -> dict:
-    """what the customer said about the problem itself, and the photos they sent, kept with a question so the
-    answer does not lose it."""
+    """what the customer said about the problem itself, the photos they sent, and whether that message tried to give
+    the system orders, kept with a question so the answer does not lose it."""
     return {"items_mentioned": issue.items_mentioned, "claimed_amount_paise": issue.claimed_amount_paise,
             "money_to": issue.money_to, "wrong_item": issue.wrong_item, "photo_ids": issue.photo_ids,
-            "photo_asked": issue.photo_asked}
+            "photo_asked": issue.photo_asked, "injection_suspect": issue.injection_suspect}
 
 
 def _question(result: triage.Triage, issue: Issue, backend: BackendClient) -> Reply:
@@ -424,7 +462,7 @@ def communicator_node(state: RunState, runtime: Run) -> dict:
     ctx, finding, policy = runtime.context, state["finding"], state["policy"]
     with ctx.tracer.capability("customer_communicator", uses_llm=True) as span:
         text, record = communicator.compose(state["guard"].sanitised_text, finding, policy, ctx.llm,
-                                            ctx.out.writer(runtime.stream_writer))
+                                            ctx.out.writer(runtime.stream_writer), state["issue"].injection_suspect)
         span.set_attribute("hivemind.reply.source", record["source"])
         set_output(span, text)
         meta = {"finding": finding.model_dump(mode="json"), "policy_refs": [s.ref for s in policy],
@@ -678,7 +716,7 @@ def decide_node(state: RunState, runtime: Run) -> dict:
         set_output(span, answer)
     with ctx.tracer.capability("approval_router") as span:
         route, why = approval_router.route(answer, sheet, several, issue.money_to, board_now,
-                                           disputed=case.disputes > 0)
+                                           disputed=case.disputes > 0, injection=issue.injection_suspect)
         if route == "review" and not ctx.reviewer:  # the reviewer switched off: what it would have looked at goes
             route, why = "auto", why + ["review: switched off (an evaluation run)"]  # ahead as the rules allow
         span.set_attribute("hivemind.route", route)
@@ -850,7 +888,8 @@ def act_node(state: RunState, runtime: Run) -> dict:
     with ctx.tracer.capability("customer_communicator", uses_llm=True) as span:
         text, how = communicator.compose_refund(state["guard"].sanitised_text, made, parts,
                                                 decision.proposal.explanation_points, ctx.llm,
-                                                ctx.out.writer(runtime.stream_writer))
+                                                ctx.out.writer(runtime.stream_writer),
+                                                state["issue"].injection_suspect)
         span.set_attribute("hivemind.reply.source", how["source"])
         set_output(span, text)
     kind = "wallet_credited" if made["destination"] == "wallet" else "refunded"

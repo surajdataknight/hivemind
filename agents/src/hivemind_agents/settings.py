@@ -108,6 +108,24 @@ def panel_key() -> str | None:
     return key or None
 
 
+def screen_limits() -> tuple[int, int]:
+    """the limits on messages sent through the web api (limits.py): how many run at once (HM_RUNNING_AT_ONCE) and the
+    model calls they may use in a day (HM_MODEL_CALLS_A_DAY); the defaults when they are not set."""
+    from hivemind_agents.limits import MODEL_CALLS_A_DAY, RUNNING_AT_ONCE
+
+    return (_at_least_one("HM_RUNNING_AT_ONCE", RUNNING_AT_ONCE),
+            _at_least_one("HM_MODEL_CALLS_A_DAY", MODEL_CALLS_A_DAY))
+
+
+def _at_least_one(name: str, default: int) -> int:
+    value = os.environ.get(name)
+    if not value:
+        return default
+    if not value.strip().isdigit() or int(value) < 1:
+        raise RuntimeError(f"{name} must be a whole number of at least 1, not {value!r}")
+    return int(value)
+
+
 def backend_url() -> str:
     return env("HM_BACKEND_URL", "http://127.0.0.1:8080")
 

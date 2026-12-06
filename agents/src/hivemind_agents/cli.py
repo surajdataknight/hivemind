@@ -33,13 +33,14 @@ def app():
     """for `uvicorn --factory hivemind_agents.cli:app`."""
     from hivemind_agents import settings
     from hivemind_agents.api import create_app
+    from hivemind_agents.limits import Limits
     from hivemind_agents.panel import PanelReader
     from hivemind_agents.relay import Relay
     from hivemind_agents.sweep import Sweep
 
     service = build_service()
     return create_app(service, PanelReader(settings.agent_conninfo()), settings.panel_key(),
-                      Relay(service.deps.tickets), Sweep(service))
+                      Relay(service.deps.tickets), Sweep(service), Limits(*settings.screen_limits()))
 
 
 def new_keys() -> str:

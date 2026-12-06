@@ -77,7 +77,7 @@ def test_the_minimum_checks_run_and_their_findings_are_kept(chat_as, data, model
     checks()
     done, fault = say_missing_item(chat_as, data, model, NO_EXTRA_CHECKS)
     assert done["message"]["kind"] == "waiting_for_person"
-    assert done["llm_calls"] == 3  # the intake, the case lead, then the reconciler
+    assert done["llm_calls"] == 4  # the intake and the injection check, the case lead, then the reconciler
     (case,) = cases()
     assert (case["state"], case["order_id"]) == ("AWAITING_HUMAN", fault["order_id"])
     assert sorted(f.capability for f in findings_of(case["case_id"])) == sorted(MISSING)
@@ -124,7 +124,7 @@ def test_a_model_plan_with_a_loop_and_another_order_adds_nothing_that_runs(chat_
     ], "stop_condition": "", "rationale_summary": "loop and another order"}
     done, _ = say_missing_item(chat_as, data, model, plan)
     assert done["message"]["kind"] == "waiting_for_person"
-    assert done["llm_calls"] == 3
+    assert done["llm_calls"] == 4
     planned = span_named(spans, "case_lead")[0].attributes
     assert planned["hivemind.plan.checks"] == len(MISSING)  # the loop and the other order are not run
     (case,) = cases()
@@ -190,7 +190,7 @@ def test_the_case_lead_revises_the_plan_once_for_the_reconcilers_follow_ups(chat
     done, _ = say_missing_item(chat_as, data, model, NO_EXTRA_CHECKS, then=[revision])
     assert done["message"]["kind"] == "waiting_for_person"
     # the intake, the case lead, the reconciler, one revision, the reconciler again (no follow-ups allowed now)
-    assert done["llm_calls"] == 5
+    assert done["llm_calls"] == 6
     first, second = calls_of(model, "reconcile")
     assert "you may ask for up to 3 more checks" in first["prompt"] and "- bags:" in first["prompt"]
     assert "no follow-ups are allowed now" in second["prompt"]
@@ -223,7 +223,7 @@ def test_with_the_case_lead_switched_off_only_the_minimum_plan_runs(chat_as, dat
     model.intakes.append(draft(issues=[issue("item_missing_or_wrong", order_id=fault["order_id"], items=["butter"])]))
     done = chat_as(fault["customer_id"]).say(f"Butter was missing from my order {fault['order_id']}.")
     assert done["message"]["kind"] == "waiting_for_person"
-    assert done["llm_calls"] == 2  # the intake and the reconciler
+    assert done["llm_calls"] == 3  # the intake, the injection check and the reconciler
     (lead,) = span_named(spans, "case_lead")
     assert lead.attributes["hivemind.plan.source"] == "minimum"
     (case,) = cases()

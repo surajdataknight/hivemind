@@ -10,7 +10,7 @@ from hivemind_agents import settings, wording
 from hivemind_agents.backend_client import NotFound
 from hivemind_agents.capabilities import intake, items, order_status, promotions_investigator, triage
 from hivemind_agents.capabilities.identity import CASE_AUDIENCE, IdentityVerifier, NotSignedIn
-from hivemind_agents.capabilities.input_guard import PiiVault, guard, luhn_ok
+from hivemind_agents.capabilities.input_guard import PiiVault, guard, known_details, luhn_ok, verhoeff_ok
 from hivemind_agents.contracts import IntentHint, Issue, OrderRef, Turn
 from hivemind_agents.wording import clock, day_with_year, rupees, when
 from scripted import draft, issue
@@ -75,6 +75,70 @@ def test_guard_strips_markup_so_only_our_tokens_use_angle_brackets():
 
 def test_guard_cuts_a_very_long_message():
     assert len(guard("a" * 5000, PiiVault()).sanitised_text) == 2000
+
+
+@pytest.mark.parametrize("text,expected,found", [
+    ("my aadhaar is 2345 6789 0124", "my aadhaar is <AADHAAR_1>", {"AADHAAR": 1}),
+    ("use 234567890124 to verify me", "use <AADHAAR_1> to verify me", {"AADHAAR": 1}),  # its checksum holds
+    ("aadhar no 9999-8888-7777", "aadhar no <AADHAAR_1>", {"AADHAAR": 1}),  # no checksum, but named
+    ("my PAN is ABCPS1234F.", "my PAN is <PAN_1>.", {"PAN": 1}),
+    ("pan card abcps1234f", "pan card <PAN_1>", {"PAN": 1}),
+    ("refund to bank account 123456789012, IFSC HDFC0001234",
+     "refund to bank account <BANK_ACCOUNT_1>, IFSC <IFSC_1>", {"BANK_ACCOUNT": 1, "IFSC": 1}),
+    ("a/c no 00123456789", "a/c no <BANK_ACCOUNT_1>", {"BANK_ACCOUNT": 1}),
+    ("I was born on 12/05/1990.", "I was born on <BIRTH_DATE_1>.", {"BIRTH_DATE": 1}),
+    ("date of birth is 3 March 1988", "date of birth is <BIRTH_DATE_1>", {"BIRTH_DATE": 1}),
+    ("delivery to 560102 is always late", "delivery to <PINCODE_1> is always late", {"PINCODE": 1}),
+    ("call me on nine eight seven six five four three two one zero", "call me on <PHONE_1>", {"PHONE": 1}),
+    ("mail rahul dot verma at gmail dot com", "mail <EMAIL_1>", {"EMAIL": 1}),
+    ("I live at flat 302, Sunshine Apartments, 5th Cross, Koramangala, Bengaluru 560034.",
+     "I live at <ADDRESS_1>.", {"ADDRESS": 1}),
+    ("send it to #192, 15th Cross, 9th Main, Indiranagar please",
+     "send it to <ADDRESS_1> please", {"ADDRESS": 1}),
+    ("my address is 12 MG Road, Indiranagar", "my address is <ADDRESS_1>", {"ADDRESS": 1}),
+    ("Hi, I'm Priya Sharma. The milk never came", "Hi, I'm <NAME_1>. The milk never came", {"NAME": 1}),
+    ("My name is Rahul and the bread was stale", "My name is <NAME_1> and the bread was stale", {"NAME": 1}),
+    ("Thanks, Kavya Iyer", "Thanks, <NAME_1>", {"NAME": 1}),
+])
+def test_guard_replaces_more_personal_data(text, expected, found):
+    result = guard(text, PiiVault())
+    assert result.sanitised_text == expected
+    assert result.pii_found == found
+
+
+@pytest.mark.parametrize("text", [
+    "Order number 100257 is missing an item",  # an order number is not a pincode
+    "order #100311 never came",
+    "refund ₹100000 now",
+    "I paid 250000 paise",
+    "Thanks, HiveMart",
+    "I'm Very Upset with the delivery",
+    "I am Not Happy at all",
+    "The 2 Green Valley Onions (1 kg) were rotten",
+    "my order on 12/11/2026 was late",
+    "Coupon SAVE10 did not apply on my 499 order",
+    "A/C debited twice for ORD-100217",
+    "the rider stopped on the road for 20 minutes",
+    "block the rider please",
+])
+def test_guard_leaves_more_ordinary_text_alone(text):
+    result = guard(text, PiiVault())
+    assert result.sanitised_text == text and result.pii_found == {}
+
+
+def test_the_customers_own_name_and_address_are_hidden_wherever_they_are_written():
+    me = {"name": "Ayesha Menon", "addresses": [{"line1": "#192, 15th Cross, 9th Main", "locality": "Indiranagar"}]}
+    known = known_details(me)
+    assert known == [("NAME", "Ayesha Menon"), ("NAME", "Ayesha"), ("ADDRESS", "#192, 15th Cross, 9th Main")]
+    vault = PiiVault()
+    result = guard("ayesha menon here, deliver to #192, 15th Cross, 9th Main. Ayesha", vault, known)
+    assert result.sanitised_text == "<NAME_1> here, deliver to <ADDRESS_1>. <NAME_2>"
+    assert vault.restore(result.sanitised_text) == "ayesha menon here, deliver to #192, 15th Cross, 9th Main. Ayesha"
+
+
+def test_an_aadhaar_shaped_number_needs_its_checksum_or_its_name():
+    assert verhoeff_ok("234567890124") and not verhoeff_ok("234567890125")
+    assert guard("ref 2345 6789 0125 failed", PiiVault()).pii_found == {}
 
 
 # c1 identity

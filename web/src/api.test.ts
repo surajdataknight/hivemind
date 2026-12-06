@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_PHOTO_BYTES, photoProblem, toBase64 } from "./api";
+import { ApiError, MAX_PHOTO_BYTES, photoProblem, sendProblem, toBase64 } from "./api";
 
 describe("photos", () => {
   it("takes a jpeg or png of at most 2 MB, and says why it takes nothing else", () => {
@@ -15,5 +15,17 @@ describe("photos", () => {
     const big = new Uint8Array(0x8000 * 2 + 5).map((_, i) => i % 256);
     expect(atob(toBase64(big)).length).toBe(big.length);
     expect(atob(toBase64(big)).charCodeAt(0x8000 + 1)).toBe((0x8000 + 1) % 256);
+  });
+});
+
+describe("a message that could not be sent", () => {
+  it("says the service's own words when over its limits, and fixed words otherwise", () => {
+    const limit = "I'm answering a lot of messages right now. Please try again in a moment.";
+    expect(sendProblem(new ApiError(429, limit))).toBe(limit);
+    expect(sendProblem(new ApiError(409, "still working on the previous message"))).toBe(
+      "Still working on your last message. Try again in a moment.",
+    );
+    expect(sendProblem(new ApiError(422, "a message needs 1 to 2000 characters"))).toBe("Couldn't send that. Try again.");
+    expect(sendProblem(new TypeError("Failed to fetch"))).toBe("Couldn't send that. Try again.");
   });
 });

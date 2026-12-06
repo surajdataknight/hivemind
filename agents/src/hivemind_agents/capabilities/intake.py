@@ -155,12 +155,12 @@ def waiting(pending: dict[str, Any] | None) -> list[Issue]:
 
 
 def _claim_words(pending: dict[str, Any]) -> dict:
-    """the items, amount and way to pay the customer named before our question, and the photos they sent (or that
-    we asked for one), kept with it (graph._question)."""
+    """the items, amount and way to pay the customer named before our question, the photos they sent (or that we
+    asked for one), and whether that message tried to give the system orders, kept with it (graph._question)."""
     return {"items_mentioned": list(pending.get("items_mentioned") or []),
             "claimed_amount_paise": pending.get("claimed_amount_paise"), "money_to": pending.get("money_to"),
             "wrong_item": bool(pending.get("wrong_item")), "photo_ids": list(pending.get("photo_ids") or []),
-            "photo_asked": bool(pending.get("photo_asked"))}
+            "photo_asked": bool(pending.get("photo_asked")), "injection_suspect": pending.get("injection_suspect")}
 
 
 def answers_button(hint: IntentHint, pending: dict[str, Any] | None) -> bool:
@@ -323,6 +323,17 @@ def check_draft(draft: IntakeDraft, text: str, history: list[Turn]) -> IntakeV1:
         scope=draft.scope, issues=fold_refunds(issues), sentiment=draft.sentiment, urgency=draft.urgency,
         language=draft.language.strip().lower()[:8] or "en",
         needs_clarification=draft.needs_clarification or (draft.scope == "in_scope" and not issues), source="llm")
+
+
+def reads_by_rules(text: str, hint: IntentHint | None, pending: dict[str, Any] | None,
+                   photos: list[str] | None = None) -> bool:
+    """whether intake reads the message without its model: a button, a clean answer to our question, the question
+    asked once more, a greeting, thanks or where is my order. the same order of steps as intake below."""
+    if hint is not None or from_pending(pending, text, photos) is not None:
+        return True
+    if pending and not pending.get("asked_again"):
+        return True
+    return from_rules(text) is not None
 
 
 def intake(text: str, hint: IntentHint | None, pending: dict[str, Any] | None, history: list[Turn],

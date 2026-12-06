@@ -51,6 +51,9 @@ class Issue(BaseModel):
     photo_ids: list[str] = Field(default_factory=list, max_length=3,
                                  description="the photos the customer sent for this problem (the business's ids)")
     photo_asked: bool = Field(default=False, description="we asked once for a photo; never again for this problem")
+    injection_suspect: str | None = Field(
+        default=None, description="the injection check's label when a message about this problem tried to give the "
+                                  "system orders (capabilities/injection_check.py); its case then goes to a person")
 
 
 class IntakeV1(BaseModel):

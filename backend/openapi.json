@@ -4856,6 +4856,39 @@
         ],
         "title": "LinkedAccounts"
       },
+      "MeAddress": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "line1": {
+            "type": "string",
+            "title": "Line1"
+          },
+          "locality": {
+            "type": "string",
+            "title": "Locality"
+          },
+          "city": {
+            "type": "string",
+            "title": "City"
+          },
+          "pincode": {
+            "type": "string",
+            "title": "Pincode"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label",
+          "line1",
+          "locality",
+          "city",
+          "pincode"
+        ],
+        "title": "MeAddress"
+      },
       "MeResponse": {
         "properties": {
           "evidence_id": {
@@ -4874,6 +4907,14 @@
           "language": {
             "type": "string",
             "title": "Language"
+          },
+          "addresses": {
+            "items": {
+              "$ref": "#/components/schemas/MeAddress"
+            },
+            "type": "array",
+            "title": "Addresses",
+            "description": "the saved addresses, so hivemind can hide them in what it sends to a model"
           }
         },
         "type": "object",
@@ -4881,7 +4922,8 @@
           "evidence_id",
           "customer_id",
           "name",
-          "language"
+          "language",
+          "addresses"
         ],
         "title": "MeResponse"
       },

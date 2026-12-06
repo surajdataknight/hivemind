@@ -374,10 +374,20 @@ class Session(BaseModel):
     expires_at: UtcDatetime
 
 
+class MeAddress(BaseModel):
+    label: str
+    line1: str
+    locality: str
+    city: str
+    pincode: str
+
+
 class Me(BaseModel):
     customer_id: str
     name: str
     language: str
+    addresses: list[MeAddress] = Field(description="the saved addresses, so hivemind can hide them in what it sends "
+                                                   "to a model")
 
 
 class MeResponse(Me, Evidenced):

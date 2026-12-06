@@ -240,7 +240,8 @@ def test_the_repair_try_stays_on_the_fallback():
 
 def test_only_the_jobs_on_groq_have_a_fallback():
     jobs = settings.load_models().jobs
-    assert {name: job.fallback for name, job in jobs.items()} == {"intake": None, "communicator": None,
+    assert {name: job.fallback for name, job in jobs.items()} == {"intake": None, "injection_check": None,
+                                                                  "communicator": None,
                                                                   "quarantined_reader": None,
                                                                   "case_lead": "gemini-3.5-flash-lite",
                                                                   "reconciler": None,
@@ -267,7 +268,8 @@ def test_a_timeout_with_time_left_goes_to_the_next_model_at_once(job):
 
 def test_each_job_has_its_own_time_limit():
     jobs = settings.load_models().jobs
-    assert {name: job.timeout_s for name, job in jobs.items()} == {"intake": 20, "communicator": 20,
+    assert {name: job.timeout_s for name, job in jobs.items()} == {"intake": 20, "injection_check": 20,
+                                                                   "communicator": 20,
                                                                    "quarantined_reader": 6, "case_lead": 45,
                                                                    "reconciler": 20, "reconciler_complex": 20,
                                                                    "resolution_planner": 20,
@@ -336,8 +338,10 @@ def timed_router(provider, seconds_per_request=10.0):
 def test_only_the_case_lead_has_45_seconds_for_all_its_tries():
     jobs = settings.load_models().jobs
     # the quarantined reader has 6 s in all and the media analyst 7 s, inside their check's 8 s; the reconciler
-    # 20 s, then the code's sheet; the ticket's summary and risk explanation 15 s, then code's
-    assert {name: job.total_s for name, job in jobs.items()} == {"intake": 30, "communicator": 20,
+    # 20 s, then the code's sheet; the ticket's summary and risk explanation 15 s, then code's; the injection check
+    # 10 s beside intake, then the patterns
+    assert {name: job.total_s for name, job in jobs.items()} == {"intake": 30, "injection_check": 10,
+                                                                 "communicator": 20,
                                                                  "quarantined_reader": 6, "case_lead": 45,
                                                                  "reconciler": 20, "reconciler_complex": 20,
                                                                  "resolution_planner": 20,
@@ -493,7 +497,7 @@ def chain_router(provider, now=None):
 def test_each_job_asks_its_models_in_this_order():
     jobs = settings.load_models().jobs
     assert {name: [m for _, m in job.models_in_turn()] for name, job in jobs.items()} == {
-        "intake": LITE, "communicator": LITE, "quarantined_reader": LITE, "reconciler": LITE,
+        "intake": LITE, "injection_check": LITE, "communicator": LITE, "quarantined_reader": LITE, "reconciler": LITE,
         "resolution_planner": LITE, "ticket_summary": LITE, "risk_explanation": LITE,
         "case_lead": [BIG] + LITE, "reconciler_complex": [BIG] + LITE, "resolution_planner_complex": [BIG] + LITE,
         "independent_reviewer": [BIG, "gemma-4-31b-it"], "media_analyst": ["gemini-3.6-flash"],

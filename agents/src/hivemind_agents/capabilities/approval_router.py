@@ -13,7 +13,8 @@ a note from a delivery partner or the store that the quarantined reader labelled
 whole case to a person, whatever the rules allow (blueprint t1, t2): someone tried to steer this case, so nothing is
 paid on it alone, benefit of doubt least of all. the note's words still reach nothing; only its id is named. a
 photo with writing that gives instructions, or a near copy of a photo sent with another claim, does the same
-(phase 4.3, blueprint c13).
+(phase 4.3, blueprint c13). so does a customer's message the injection check (c2) flagged as trying to give the
+system orders: its case is decided by a person, whatever the rules would allow alone (blueprint t1).
 """
 
 from hivemind_agents.contracts import FactSheet, Finding
@@ -22,10 +23,13 @@ CLAIM_BASES = ("proven", "benefit_of_doubt")
 
 
 def route(answer: dict, sheet: FactSheet | None, several_issues: bool, money_to: str | None = None,
-          board: list[Finding] | None = None, disputed: bool = False) -> tuple[str, list[str]]:
-    """(auto | review | person | nothing_owed | already_refunded, why). review: the reasons it is reviewed."""
+          board: list[Finding] | None = None, disputed: bool = False,
+          injection: str | None = None) -> tuple[str, list[str]]:
+    """(auto | review | person | nothing_owed | already_refunded, why). review: the reasons it is reviewed.
+    injection: the injection check's label when the customer's message tried to give the system orders."""
     parts = answer["parts"]
-    person = (steering_notes(board or []) + photo_flags(board or [])
+    told = [f"the customer's message tries to give the system orders ({injection})"] if injection else []
+    person = (told + steering_notes(board or []) + photo_flags(board or [])
               + [f"{p['part']}: {p['why']}" for p in parts if p["outcome"] == "person"])
     if person:
         return "person", person

@@ -10,6 +10,9 @@
 the panel shows what hivemind found, the risk check included, so a customer's session token never opens it: it
 needs the panel key (HM_PANEL_KEY in .env); with none set, the panel is off.
 
+a message is refused with 429 and a wait (Retry-After) when too many are running at once, or when the messages sent
+here have used the day's model calls (limits.py); the refusal's detail is in the customer's words.
+
 with a relay given, the service also reads the business's events while it runs (relay.py): an executive's decision
 resumes its case, and a settled refund is told in the chat. with a sweep given, it finishes what a run cut off by a
 process that died left, at the start and every 30 s (sweep.py). the chat screen looks for those messages itself.
@@ -32,6 +35,7 @@ from hivemind_agents.capabilities.identity import NotSignedIn
 from hivemind_agents.capabilities.input_guard import MAX_MESSAGE_CHARS
 from hivemind_agents.chat import Busy, ChatService, NotYours
 from hivemind_agents.contracts import IntentHint
+from hivemind_agents.limits import Limits
 from hivemind_agents.panel import PanelReader
 from hivemind_agents.relay import Relay
 from hivemind_agents.sweep import Sweep
@@ -58,7 +62,9 @@ def sse(event: dict) -> str:
 
 
 def create_app(service: ChatService, panel: PanelReader | None = None, panel_key: str | None = None,
-               relay: Relay | None = None, sweep: Sweep | None = None) -> FastAPI:
+               relay: Relay | None = None, sweep: Sweep | None = None, limits: Limits | None = None) -> FastAPI:
+    limits = limits or Limits()
+
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         stop = threading.Event()
@@ -123,14 +129,20 @@ def create_app(service: ChatService, panel: PanelReader | None = None, panel_key
             service.check(token, conversation_id, body.text)
         except (NotSignedIn, NotYours, ValueError) as exc:
             raise refuse(exc) from None
+        refusal = limits.admit()
+        if refusal is not None:
+            raise HTTPException(status_code=429, detail=refusal.detail,
+                                headers={"Retry-After": str(refusal.retry_after_s)})
 
         events: queue.Queue[dict | None] = queue.Queue()
 
         def work() -> None:
             # the whole run happens on this one thread, so its trace spans nest properly
+            calls = 0
             try:
-                service.handle_message(token, conversation_id, body.text, body.client_msg_id, body.intent, events.put,
-                                       photos=body.photo_ids)
+                done = service.handle_message(token, conversation_id, body.text, body.client_msg_id, body.intent,
+                                              events.put, photos=body.photo_ids)
+                calls = done.get("llm_calls", 0)  # a repeat of a message already answered made none
             except Busy:
                 events.put({"type": "error", "code": "busy", "detail": "still working on the previous message"})
             except NotSignedIn as exc:
@@ -139,6 +151,7 @@ def create_app(service: ChatService, panel: PanelReader | None = None, panel_key
                 log.exception("chat run failed")
                 events.put({"type": "error", "code": "failed", "detail": "something went wrong on our side"})
             finally:
+                limits.finished(calls)
                 events.put(None)
 
         threading.Thread(target=work, name=f"chat-{conversation_id}", daemon=True).start()

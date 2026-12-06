@@ -18,7 +18,7 @@ from uuid import uuid4
 from hivemind_agents import replies
 from hivemind_agents.backend_client import BackendClient, BackendError, Http, NotFound
 from hivemind_agents.capabilities.identity import IdentityVerifier, NotSignedIn
-from hivemind_agents.capabilities.input_guard import MAX_MESSAGE_CHARS, PiiVault, guard
+from hivemind_agents.capabilities.input_guard import MAX_MESSAGE_CHARS, PiiVault, guard, known_details
 from hivemind_agents.capabilities.intake import HISTORY_TURNS
 from hivemind_agents.case_store import CaseStore
 from hivemind_agents.contracts import IntentHint, Reply
@@ -225,6 +225,7 @@ class ChatService:
 
             cases = CaseStore(store.conninfo, holder=f"{conversation_id}:{uuid4().hex[:12]}")
             prepared: dict[str, dict] = {}  # the hand-overs this run saved, by case
+            known: tuple[tuple[str, str], ...] = ()
 
             def hand_over(handover: dict) -> None:
                 deps.tickets.prepare(handover)
@@ -235,7 +236,8 @@ class ChatService:
                     identity, case_token = deps.verifier.mint_case_token(customer_id, session_id, conversation_id)
                     backend = BackendClient(deps.http, case_token, deps.tracer, ledger=cases.record_evidence)
                     try:
-                        backend.me()  # the business must know this customer; otherwise nothing runs
+                        # the business must know this customer; otherwise nothing runs
+                        known = tuple(known_details(backend.me()))
                     except NotFound:
                         raise NotSignedIn("the business does not know this customer") from None
                     span.set_attribute("hivemind.scopes", identity.scopes)
@@ -247,7 +249,7 @@ class ChatService:
                          "pending": asked.get("pending"),
                          "pending_chips": asked.get("chips", []) if asked.get("pending") else []}
                 context = RunContext(backend=backend, llm=llm, vault=vault, tracer=deps.tracer, cases=cases,
-                                     stop_judge=deps.stop_judge, case_lead=deps.case_lead,
+                                     known=known, stop_judge=deps.stop_judge, case_lead=deps.case_lead,
                                      reviewer=deps.reviewer, again=kept is not None, message_seq=kept,
                                      hand_over=hand_over if deps.tickets is not None else None)
                 for mode, chunk in self.graph.stream(state, {"recursion_limit": RECURSION_LIMIT}, context=context,
@@ -262,7 +264,7 @@ class ChatService:
             except (BackendError, LLMUnavailable) as exc:
                 run_span.set_attribute("hivemind.trouble", f"{type(exc).__name__}: {exc}")
                 if sent_seq is None:
-                    sent_seq = keep_customer_message(guard(text, vault))
+                    sent_seq = keep_customer_message(guard(text, vault, known))
                 reply = Reply(kind="trouble", text=replies.TROUBLE)
                 emit({"type": "replace", "text": reply.text})
             except Exception:

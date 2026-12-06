@@ -6,6 +6,7 @@ import {
   loadConversation,
   photoProblem,
   sendMessage,
+  sendProblem,
   startConversation,
   uploadPhoto,
   type Session,
@@ -88,11 +89,7 @@ export function Chat({ session, onSignOut }: { session: Session; onSignOut: () =
       );
     } catch (problem) {
       if (problem instanceof ApiError && problem.status === 401) return onSignOut();
-      const busy = problem instanceof ApiError && problem.status === 409;
-      dispatch({
-        type: "failed",
-        detail: busy ? "Still working on your last message. Try again in a moment." : "Couldn't send that. Try again.",
-      });
+      dispatch({ type: "failed", detail: sendProblem(problem) });
     }
   };
 

@@ -3,7 +3,8 @@
 import json
 import re
 
-from hivemind_agents.capabilities import escalation, media_analyst, quarantined_reader, reconciler, reviewer
+from hivemind_agents.capabilities import (escalation, injection_check, media_analyst, quarantined_reader, reconciler,
+                                          reviewer)
 from hivemind_agents.llm import Completion
 
 
@@ -13,7 +14,7 @@ class ScriptedModel:
 
     def __init__(self):
         self.intakes: list = []
-        self.replies: list = []
+        self.replies: list = []  # each a text, an exception or a function of the prompt
         self.labels: list = []  # quarantined reader answers; when empty, a faithful reading of the note
         self.reconciles: list = []  # evidence reconciler answers (or a function of the prompt); when empty, a
         #                             plain one (see plain_sheet)
@@ -23,10 +24,21 @@ class ScriptedModel:
         self.photo_reader = None  # a function of the prompt and the photo's bytes (see `photo_reader`)
         self.summaries: list = []  # handoff summaries (c23); when empty, a plain one
         self.risk_notes: list = []  # risk explanations for the executive; when empty, a plain one
+        self.injections: list = []  # injection check answers (a label or an exception); when empty, the patterns'
+        self.checked: list[dict] = []  # the injection checks asked: they run beside intake, so they are kept apart
+        #                                from calls, whose order the tests read
         self.calls: list[dict] = []
         self.down = False
 
     def generate(self, model, system, prompt, temperature, schema, timeout_s=None, images=None):
+        if system == injection_check.SYSTEM:
+            self.checked.append({"model": model, "prompt": prompt})
+            if self.down:
+                raise RuntimeError("429 quota used up")
+            answer = self.injections.pop(0) if self.injections else injection_check.by_patterns(quoted(prompt))
+            if isinstance(answer, Exception):
+                raise answer
+            return Completion(json.dumps({"label": answer}), 400, 8)
         self.calls.append({"kind": "generate", "model": model, "system": system, "prompt": prompt})
         if self.down:
             raise RuntimeError("429 quota used up")
@@ -77,6 +89,7 @@ class ScriptedModel:
         if self.down:
             raise RuntimeError("429 quota used up")
         text = self.replies.pop(0) if self.replies else faithful_reply(prompt)
+        text = text(prompt) if callable(text) else text
         if isinstance(text, Exception):
             raise text
         for start in range(0, len(text), 9):
@@ -93,6 +106,11 @@ LABEL_WORDS = [  # the first that fits wins
     ("note_mentions_delay", r"absent|queue|power|slow"),
     ("note_mentions_customer_unavailable", r"not reachable|unavailable|no answer"),
 ]
+
+
+def quoted(prompt: str) -> str:
+    """the text a prompt quotes as data."""
+    return re.search(r'"""\n(.*)\n"""', prompt, re.S).group(1)
 
 
 def faithful_label(prompt: str) -> str:
@@ -163,7 +181,7 @@ def faithful_reply(prompt: str) -> str:
     found = re.search(r"^what the check found: (.*)$", prompt, re.M).group(1)
     if "you cannot correct the amount yourself" in prompt:
         return (f"{found} I can't correct this myself, so I've recorded it for a person in customer care to "
-                "review. You'll get the update here in this chat.")
+                "review. The update will come here in this chat.")
     return f"Thanks for checking with me. {found}"
 
 
