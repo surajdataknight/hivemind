@@ -338,6 +338,10 @@ class Tickets:
             self._end(case_id)
         return self.state(case_id)
 
+    def unfinished(self, case_id: str) -> bool:
+        """whether the case's ticket path has steps left: it waits on a person, or a run of it was cut off."""
+        return bool(self.graph.get_state(self.config(case_id)).next)
+
     def cut_off(self) -> list[str]:
         """the cases whose last run stopped between two saves with no error (its process died there), and the
         hand-overs saved in the last day whose ticket could not be opened."""

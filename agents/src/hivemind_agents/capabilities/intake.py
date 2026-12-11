@@ -2,7 +2,8 @@
 
 rules first: a button already knows the case type; an answer to our own question carries it over; a message
 that does not answer it gets the question once more; a plain "where is my order" needs no model. only what the rules cannot read goes to the model, and what the model returns
-is checked by code: an order id it names must be one the customer wrote, a coupon code must look like one.
+is checked by code: an order id it names must be one the customer wrote, a coupon code must look like one, and
+every word of the items it read must be one the customer wrote, or none of its items is kept.
 """
 
 import re
@@ -297,9 +298,10 @@ def with_photos(result: IntakeV1, photos: list[str] | None) -> IntakeV1:
 
 def check_draft(draft: IntakeDraft, text: str, history: list[Turn]) -> IntakeV1:
     """code checks on what the model returned: an order id only if the customer wrote it, only well-formed codes,
-    only item words that could name a product.
+    only item words that could name a product, and an issue's items only if the customer wrote every word of them.
     whether a written order id is really the customer's is settled in triage, against the business."""
-    written = set(find_order_ids(text + " " + " ".join(t.text for t in history if t.role == "customer")))
+    customer_words = " ".join([text] + [t.text for t in history if t.role == "customer"])
+    written = set(find_order_ids(customer_words))
     in_message = find_order_ids(text)
     drafts = draft.issues if draft.scope == "in_scope" else []
     issues: list[Issue] = []
@@ -310,9 +312,12 @@ def check_draft(draft: IntakeDraft, text: str, history: list[Turn]) -> IntakeV1:
             order_id = in_message[0]  # one problem, one order id written: they go together
         code = (item.coupon_code or "").strip().upper()
         amount = item.claimed_amount_rupees
+        named = [w for w in item.items_mentioned if items.words(w)]  # "item" alone names nothing
+        if not items.in_words(named, customer_words):
+            named = []  # a word the customer never wrote: none of the reading's items is kept, and triage asks which
         issues.append(Issue(
             case_type=item.case_type, order_id=order_id,
-            items_mentioned=[w for w in item.items_mentioned if items.words(w)][:10],  # "item" alone names nothing
+            items_mentioned=named[:10],
             claimed_amount_paise=round(amount * 100) if amount is not None and 0 < amount < 1_000_000 else None,
             coupon_code=code if COUPON_CODE.match(code) else None,
             latest_order=item.about_latest_order and order_id is None,

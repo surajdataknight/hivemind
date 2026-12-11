@@ -205,6 +205,51 @@ class ChatStore:
             conn.execute("insert into agent.relay (only_row, after_seq) values (true, %s) on conflict (only_row) do "
                          "update set after_seq = greatest(agent.relay.after_seq, excluded.after_seq)", (seq,))
 
+    # keeping and forgetting chats (retention.py)
+
+    def quiet_chats(self, older_than: timedelta) -> list[str]:
+        """the chats whose last message is older than `older_than`."""
+        with self._connect() as conn:
+            return [r["conversation_id"] for r in conn.execute(
+                "select conversation_id from agent.messages group by conversation_id having max(created_at) < %s "
+                "order by max(created_at)", (datetime.now(timezone.utc) - older_than,))]
+
+    def chats_of(self, customer_id: str) -> list[str]:
+        with self._connect() as conn:
+            return [r["conversation_id"] for r in conn.execute(
+                "select conversation_id from agent.conversations where customer_id = %s order by started_at",
+                (customer_id,))]
+
+    def cases_in(self, conversation_id: str) -> list[str]:
+        """the cases raised in a chat, or answered in it."""
+        with self._connect() as conn:
+            return [r["case_id"] for r in conn.execute(
+                "select case_id from agent.case_chats where conversation_id = %s union "
+                "select case_id from agent.messages where conversation_id = %s and case_id is not null "
+                "order by case_id", (conversation_id, conversation_id))]
+
+    def busy_cases(self, case_ids: list[str]) -> set[str]:
+        """of these cases, those a run holds now or with an action the business has not confirmed yet."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "select case_id from agent.case_leases where case_id = any(%s) and expires_at > now() union "
+                "select case_id from agent.unconfirmed_actions where case_id = any(%s) and finished_at is null",
+                (case_ids, case_ids)).fetchall()
+        return {r["case_id"] for r in rows}
+
+    def forget(self, conversation_id: str, case_ids: list[str]) -> None:
+        """deletes a chat and what HiveMind keeps of it: the transcript, the vault, the cases' saved steps and
+        leases, and its kept actions. the cases, findings, fact sheets and decision records stay: they hold tokens,
+        never the values, and with the vault gone nothing turns a token back."""
+        with self._connect() as conn:
+            if conn.execute("select to_regclass('agent.checkpoints') is not null as made").fetchone()["made"]:
+                for table in ("checkpoint_writes", "checkpoint_blobs", "checkpoints"):
+                    conn.execute(f"delete from agent.{table} where thread_id = any(%s)", (case_ids,))
+            conn.execute("delete from agent.case_leases where case_id = any(%s)", (case_ids,))
+            for table in ("unconfirmed_actions", "case_chats", "pii_vault", "messages"):
+                conn.execute(f"delete from agent.{table} where conversation_id = %s", (conversation_id,))
+            conn.execute("delete from agent.conversations where conversation_id = %s", (conversation_id,))
+
     def load_vault(self, conversation_id: str) -> PiiVault:
         with self._connect() as conn:
             rows = conn.execute("select token, kind, value from agent.pii_vault where conversation_id = %s",

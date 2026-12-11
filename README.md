@@ -110,33 +110,45 @@ Photos are accepted on wrong-item and quality cases.
 - **Database roles** (made by `hm-db migrate`): `hm_backend` cannot read the `agent` or `truth` schemas; `hm_agent`
   reads only its own `agent` schema (the business is reached through the API, not SQL); `hm_eval` reads everything,
   including the hidden `truth` schema. HiveMind cannot see what it will be graded against.
-- **Input guard.** Private details (phone, email, UPI ID, card, Aadhaar, PAN, bank details, birth dates, addresses,
-  names after a cue, the customer's own details) are replaced by tokens by rules before any model sees the message. A
-  model check beside intake flags messages that try to give the system orders; a flag sends the case to a person and
-  the reply uses a template.
+- **Input guard.** Private details (phone, email, UPI ID, card and CVV, Aadhaar, PAN, bank details, birth dates,
+  addresses, names after a cue or before a common surname, any other number of 9 digits or more, the customer's own
+  details) are replaced by tokens by rules before any model sees the message. Two local models, run on the CPU of
+  the machine the agents service runs on, find names and addresses the rules miss: NVIDIA
+  [`gliner-PII`](https://huggingface.co/nvidia/gliner-PII) and
+  [`LatentAILabs/chitragupta-pii-indic`](https://huggingface.co/LatentAILabs/chitragupta-pii-indic) (addresses
+  only). What either the rules or the models find is hidden, except a find made only of words from the items and
+  coupon codes of the customer's recent orders. Some names still get through. A model check beside intake flags
+  messages that try to give the system orders; a flag sends the case to a person and the reply uses a template.
 - **Limits.** Messages sent through the chat service's web API are limited over all customers: 3 running at once and
   300 model calls a day (`HM_RUNNING_AT_ONCE`, `HM_MODEL_CALLS_A_DAY`). Over a limit the message is refused with a 429
   before any work. There is no per-customer limit, since the sign-in is fake.
+- **Retention.** A chat (its transcript, the token vault, its cases' checkpoints and its Phoenix traces) is deleted 90
+  days after its last message, unless one of its cases is still running, waiting for an executive, or has an action
+  the backend has not confirmed. Cases, findings and decision records are kept; they hold tokens, and once the vault
+  is gone no token can be resolved. `hm-agents erase-customer <customer_id>` deletes a customer's chats at once, or
+  nothing while one of their cases is still being worked. Phoenix deletes traces older than 90 days
+  (`PHOENIX_DEFAULT_RETENTION_POLICY_DAYS`, read only when its volume is created).
 
 ### Actions, retries and crashes
 
 - Every write goes through the action gateway. Keys are `<case>:remedy:<n>`, `<case>:cancel`, `<case>:outcome:<n>`
-  and, for an executive's approval, `<case>:approval:<id>`; a key reused for a different request is refused. In one database transaction the backend
-  writes the money (a refund, or a wallet credit with its ledger entries) and the outbox event.
+  and, for an executive's approval, `<case>:approval:<id>`; a key reused for a different request is refused. In one
+  database transaction the backend writes the money (a refund, or a wallet credit with its ledger entries) and the
+  outbox event.
 - The relay carries outbox events ("executive decided", "refund settled") back to the case. There is no message broker.
 - Paused cases (waiting for an executive) are the ticket graph's `interrupt`, checkpointed in Postgres
   (`langgraph-checkpoint-postgres`) and resumed with `Command` when the relay carries the decision.
 - A sweep runs at start-up and every 30 s. It carries a paused case on from its last save, and runs a message that was
   cut off part-way again from the start, once, after the dead run's lease (2 minutes). A case cut off while paying
   pays again under the same key, so nothing is paid twice. Actions the backend did not confirm are sent again under
-  the same key for up to a day.
+  the same key for up to a day. Once an hour it deletes the chats past their retention.
 - A backend call waits at most 3 s. Reads, opening or moving a case and the rules endpoint get up to 3 tries within
   8 s. There is no circuit breaker.
 
 ### Models
 
-Names live in one file, `agents/src/hivemind_agents/models.toml`, one entry per job, with timeouts, retry rules and a
-fallback chain.
+The names of the LLMs live in one file, `agents/src/hivemind_agents/models.toml`, one entry per job, with timeouts,
+retry rules and a fallback chain.
 
 | Job | Model |
 |---|---|
@@ -149,6 +161,9 @@ A busy model sends the call at once to the next model in the job's chain. A mode
 over for 60 s, and one that reports a per-minute limit is passed over until the time the provider states. When every
 model for intake is used up for the day, the message becomes a case for a person; when the models for a later step
 are used up, the case goes to a ticket. Only free plans are used.
+
+The input guard's two local models are not LLM jobs and are not in `models.toml`: they only mark words, and
+`capabilities/pii_finder.py` pins their repositories and commits.
 
 ## Backend
 
@@ -176,6 +191,8 @@ saying what really happened. The same seed gives the same data; `hm-seed --dry-r
 - Node.js 22.12 or newer
 - A free Google AI Studio key and a free Groq key. Without them the services start and the test suite runs, but
   only the chat's buttons and simple messages that need no model work.
+- About 4 GB of disk and about 5 GB of free memory (up to 6 GB seen) for the input guard's two local models (CPU
+  only; no GPU needed). `HM_PII_MODELS=off` runs the guard on its rules alone.
 
 Built and tested on Windows 11. Other systems are untried.
 
@@ -190,8 +207,15 @@ uv run hm-agents new-keys                     # paste its three lines into .env:
 docker compose up -d                          # Postgres on 127.0.0.1:5433, Phoenix on 6006
 uv run --env-file .env hm-db migrate          # roles, schemas, migrations
 uv run --env-file .env hm-seed --seed 42      # made-up data and the hidden truth (replaces data, clears cases)
+uv run hm-agents fetch-pii-models             # the input guard's two local models, about 4 GB from Hugging Face
 cd web && npm install
 ```
+
+`fetch-pii-models` downloads the two models at pinned commits into the Hugging Face cache. After that the agents
+service loads them with no network (about 25 s at start, then about 0.45 s per message) and will not start without
+them unless `HM_PII_MODELS=off`. NVIDIA's `gliner-PII` is under the
+[NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/),
+not Apache 2.0; Chitragupta is Apache 2.0. Neither is part of this repository.
 
 Use `127.0.0.1` rather than `localhost`: on Windows `localhost` tries IPv6 first and each connection waits about 20 s.
 Every variable is documented in `example.env`.
@@ -215,9 +239,10 @@ The Vite dev server proxies `/shop` to the backend and `/api` to the agents serv
 | `http://127.0.0.1:5173/panel` | scenario panel: per case, the plan, findings, evidence and decision record; asks for `HM_PANEL_KEY` |
 | `http://127.0.0.1:6006` | Phoenix: one `case_run` trace per message |
 
-`hm-agents` also has `check-models` (asks Google which configured model names your key can use) and `relay` (carries
-pending outbox events once; the service does this every 2 s). The console's decisions and `hm-seed` change the
-database: `hm-seed` replaces the data and clears every case and ticket.
+`hm-agents` also has `check-models` (asks Google which configured model names your key can use), `relay` (carries
+pending outbox events once; the service does this every 2 s), `fetch-pii-models` (downloads the input guard's local
+models) and `erase-customer` (deletes a customer's chats and their traces). The console's decisions and `hm-seed`
+change the database: `hm-seed` replaces the data and clears every case and ticket.
 
 ## Tests
 
@@ -234,6 +259,8 @@ cd web && npm test                 # vitest
   fully fooled, asserting that code alone holds the line. Some tests are expected failures for a known gap: a message
   that names no item can still be paid, within the caps.
 - `--l7` adds the fault-injection suite: backend faults, killed processes, retries and double-payment checks.
+- `--pii-models` adds the tests of the input guard's two local models; fetch them first. Every other test gives the
+  guard made-up finds.
 - Backend contract tests check responses against `backend/openapi.json`.
 
 ## Evaluation
@@ -264,17 +291,16 @@ Runs spend free daily quota and send made-up chats to Google and Groq. Reports g
 |---|---|
 | `backend/` | simulated business: migrations, FastAPI app, case-token auth, gateway, eligibility, tickets, OpenAPI |
 | `datagen/` | seeded generator, planted faults, photo generator, `truth` loader |
-| `agents/` | `graph.py` (case graph), `ticket_graph.py` (paused cases), `capabilities/` (one module per part), `chat.py`, `api.py`, `sweep.py`, `relay.py`, `limits.py`, `llm.py` (provider chains), `models.toml` |
+| `agents/` | `graph.py` (case graph), `ticket_graph.py` (paused cases), `capabilities/` (one module per part; `input_guard.py` with `pii_finder.py`), `chat.py`, `api.py`, `sweep.py`, `retention.py`, `relay.py`, `limits.py`, `llm.py` (provider chains), `models.toml` |
 | `evals/` | scenarios, simulated customer, grader, baselines |
 | `web/` | React 19, Vite 8, TypeScript: `Chat`, `Console`, `Panel` |
-| `pyproject.toml`, `uv.lock` | one uv workspace and one lock file; pytest markers `db`, `live_capable`, `l6`, `l7` |
+| `pyproject.toml`, `uv.lock` | one uv workspace and one lock file; pytest markers `db`, `live_capable`, `l6`, `l7`, `pii_models` |
 
 Everything is pinned to exact versions (LangGraph 1.2.20, Pydantic 2.14.3, FastAPI 0.162.4, psycopg 3.3.8).
 
 ## Not built yet
 
-A single `docker compose up` for the whole stack, a large evaluation suite, a remote-demo tunnel, and retention and
-erasure of stored chats.
+A single `docker compose up` for the whole stack, a large evaluation suite, and a remote-demo tunnel.
 
 ## License
 

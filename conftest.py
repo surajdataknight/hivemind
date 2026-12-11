@@ -23,16 +23,20 @@ def pytest_addoption(parser):
                      help="also run the red-team suite (tests marked l6)")
     parser.addoption("--l7", action="store_true", default=False,
                      help="also run the fault-injection suite (tests marked l7; several minutes)")
+    parser.addoption("--pii-models", action="store_true", default=False,
+                     help="also run the tests of the guard's two local models (marked pii_models; fetch them first "
+                          "with `hm-agents fetch-pii-models`)")
 
 
-SUITES = {"l6": "the red-team suite", "l7": "the fault-injection suite"}
+SUITES = {"l6": "the red-team suite", "l7": "the fault-injection suite",
+          "pii_models": "the guard's local models' tests"}
 
 
 def pytest_collection_modifyitems(config, items):
     for suite, name in SUITES.items():
-        if config.getoption(f"--{suite}"):
+        if config.getoption(suite):
             continue
-        skip = pytest.mark.skip(reason=f"{name} runs only with --{suite}")
+        skip = pytest.mark.skip(reason=f"{name} runs only with --{suite.replace('_', '-')}")
         for item in items:
             if suite in item.keywords:
                 item.add_marker(skip)

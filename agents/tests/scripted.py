@@ -15,7 +15,8 @@ class ScriptedModel:
     def __init__(self):
         self.intakes: list = []
         self.replies: list = []  # each a text, an exception or a function of the prompt
-        self.labels: list = []  # quarantined reader answers; when empty, a faithful reading of the note
+        self.labels: list = []  # quarantined reader answers (a label, or a function of the prompt); when empty, a
+        #                       faithful reading of the note
         self.reconciles: list = []  # evidence reconciler answers (or a function of the prompt); when empty, a
         #                             plain one (see plain_sheet)
         self.reviews: list = []  # independent reviewer answers (or a function of the prompt); when empty, approve
@@ -54,6 +55,7 @@ class ScriptedModel:
         if system == quarantined_reader.SYSTEM:  # notes are read side by side: answered by note, not from the queue
             self.calls[-1]["kind"] = "label"
             label = self.labels.pop(0) if self.labels else faithful_label(prompt)
+            label = label(prompt) if callable(label) else label
             return Completion(json.dumps({"label": label}), 120, 8)
         if system == reconciler.SYSTEM:
             self.calls[-1]["kind"] = "reconcile"

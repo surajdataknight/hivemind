@@ -27,6 +27,8 @@ services:
       - phoenixdata:/mnt/data
     environment:
       PHOENIX_WORKING_DIR: /mnt/data
+      # traces older than 90 days are deleted each sunday, as chats are; read only when the volume is new
+      PHOENIX_DEFAULT_RETENTION_POLICY_DAYS: "90"
 
 volumes:
   pgdata:

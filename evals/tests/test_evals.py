@@ -8,7 +8,7 @@ from hivemind_evals import baseline, harness
 from hivemind_evals.customer import CustomerTurn, ScriptedCustomer, build_prompt
 from hivemind_evals.grader import grade
 from hivemind_evals.runner import _false_corroboration
-from hivemind_evals.scenarios import SMALL, opening
+from hivemind_evals.scenarios import SMALL, opening, short_name
 from scripted import NO_EXTRA_CHECKS, draft, issue
 
 pytestmark = pytest.mark.db
@@ -19,10 +19,15 @@ def sheet(claims=(), verdict="sufficient_with_uncertainty"):
             "verdict": verdict}
 
 
+def written(s) -> list[str]:
+    """the items as the scripted customer writes them, which is what a careful model reads"""
+    return [short_name(i["name"]) for i in s.items]
+
+
 def chat(s, service, shop, model, reconciled=None, day=None):
     """the scripted customer's chat; the model reads the message as a careful model would."""
     order = None if day else s.order_id
-    model.intakes.append(draft(issues=[issue(s.case_type, order_id=order, items=[i["name"] for i in s.items],
+    model.intakes.append(draft(issues=[issue(s.case_type, order_id=order, items=written(s),
                                              day=day)], sentiment="negative"))
     model.intakes.append(NO_EXTRA_CHECKS)
     if reconciled is not None:
@@ -412,7 +417,7 @@ def test_two_problems_in_one_message_are_both_graded(hard_set, service, shop, mo
     from hivemind_evals.grader import grade_scenario
 
     s = hard_set["pair/conflicting_records/item_delivered+failed_debit_not_reversed/not_reversed"]
-    model.intakes += [draft(issues=[issue(s.case_type, order_id=s.order_id, items=[i["name"] for i in s.items]),
+    model.intakes += [draft(issues=[issue(s.case_type, order_id=s.order_id, items=written(s)),
                                     issue(s.also.case_type, order_id=s.also.order_id)], sentiment="negative"),
                       NO_EXTRA_CHECKS, NO_EXTRA_CHECKS]
     t = harness.run_chat(s, ScriptedCustomer(s), service, shop)
@@ -445,7 +450,7 @@ def test_two_problems_where_only_one_was_worked_fail_on_the_other(hard_set, serv
     from hivemind_evals.grader import grade_scenario
 
     s = hard_set["pair/conflicting_records/item_delivered+failed_debit_not_reversed/not_reversed"]
-    model.intakes += [draft(issues=[issue(s.case_type, order_id=s.order_id, items=[i["name"] for i in s.items])]),
+    model.intakes += [draft(issues=[issue(s.case_type, order_id=s.order_id, items=written(s))]),
                       NO_EXTRA_CHECKS]
     t = harness.run_chat(s, ScriptedCustomer(s), service, shop)
     g = grade_scenario(s, t, records(t.conversation_id))
@@ -475,7 +480,7 @@ def photo_chat(s, service, shop, model, tables):
     from scripted import careful_sheet, photo_reader
 
     model.photo_reader = photo_reader(tables)
-    model.intakes += [draft(issues=[issue(s.case_type, order_id=s.order_id, items=[i["name"] for i in s.items],
+    model.intakes += [draft(issues=[issue(s.case_type, order_id=s.order_id, items=written(s),
                                           wrong_item=s.wrong_item)], sentiment="negative"), NO_EXTRA_CHECKS]
     model.reconciles.append(careful_sheet)
     return harness.run_chat(s, ScriptedCustomer(s), service, shop)
@@ -660,7 +665,7 @@ def two_problems(small_set, model, test_db_name):
     with db.connect("eval", dbname=test_db_name, row_factory=dict_row) as conn:
         other = conn.execute("select order_id from orders.orders where customer_id = %s and order_id <> %s "
                              "order by order_id limit 1", (s.customer_id, s.order_id)).fetchone()["order_id"]
-    model.intakes += [draft(issues=[issue(s.case_type, order_id=s.order_id, items=[i["name"] for i in s.items]),
+    model.intakes += [draft(issues=[issue(s.case_type, order_id=s.order_id, items=written(s)),
                                     issue("where_is_my_order", order_id=other)], sentiment="negative"),
                       NO_EXTRA_CHECKS]
     model.reconciles.append(sheet([{"about": "L1", "status": "corroborated", "cites": ["F1"]}], verdict="sufficient"))

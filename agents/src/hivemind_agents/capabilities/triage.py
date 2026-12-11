@@ -3,14 +3,16 @@
 an order id the customer named is checked against their own orders. an order named by a day ("yesterday's order")
 is the one order of that day this problem can be about, by the business's clock in india; the model only reads the
 day, code picks the order. when the rules cannot tell which order is meant, the customer is asked to choose;
-nothing is guessed. a damaged item, or a different item that came, is asked for a photo once (blueprint s18), with a
-way to go on without one.
+nothing is guessed. the same for the items of a missing, wrong or damaged item: none named, or a word that fits two
+lines of the order equally ("the dal", with toor and moong dal on it), and the customer is asked which. a damaged
+item, or a different item that came, is asked for a photo once (blueprint s18), with a way to go on without one.
 """
 
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
 from hivemind_agents.backend_client import BackendClient, NotFound
+from hivemind_agents.capabilities import items
 from hivemind_agents.contracts import Issue, OrderRef
 from hivemind_agents.wording import IST
 
@@ -29,7 +31,8 @@ FITS: dict[str, tuple[str, ...] | None] = {
 }
 
 
-# the case types that are about particular items of the order: when the customer named none, they are asked which
+# the case types that are about particular items of the order: when the customer named none, or a word fits two
+# lines, they are asked which
 NAMES_ITEMS = ("item_missing_or_wrong", "quality")
 MAX_ITEM_CHIPS = 12  # buttons shown; a typed answer may name any line
 
@@ -77,8 +80,10 @@ def triage(issue: Issue, recent: list[OrderRef], backend: BackendClient) -> Tria
     settled = result.issue
     if result.ask or result.no_orders or not settled.order_id or settled.case_type not in NAMES_ITEMS:
         return result
-    if not settled.items_mentioned:
-        names = list(dict.fromkeys(line["name"] for line in backend.order(settled.order_id)["lines"]))
+    lines = backend.order(settled.order_id)["lines"]
+    named, _ = items.match(settled.items_mentioned, lines)
+    if not settled.items_mentioned or any(row["unclear"] for row in named):  # none named, or a word fits two lines
+        names = list(dict.fromkeys(line["name"] for line in lines))
         if names:
             return Triage(settled, ask="items", lines=names)
     if wants_photo(settled):

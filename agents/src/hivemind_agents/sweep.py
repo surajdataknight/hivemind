@@ -15,10 +15,12 @@
   the action takes it over: the sweep leaves it.
 - so is an action whose case could not be moved after it (the business went down), its case still acting; one the
   business answered then is not sent again: the case is resolved and the customer told.
+- once an hour, the chats kept past their time are deleted (`Retention.forget_quiet_chats`).
 """
 
 import logging
 import threading
+import time
 from datetime import timedelta
 from uuid import uuid4
 
@@ -28,20 +30,24 @@ from hivemind_agents.capabilities import action_gateway, communicator
 from hivemind_agents.case_store import LEASE_TTL, CaseStore
 from hivemind_agents.chat import ChatService
 from hivemind_agents.contracts import IntentHint
+from hivemind_agents.retention import Retention
 from hivemind_agents.tracing import set_output
 
 INTERVAL_S = 30.0
 WITHIN = timedelta(days=1)
+FORGET_EVERY_S = 3600.0
 log = logging.getLogger("hivemind_agents")
 
 
 class Sweep:
     def __init__(self, service: ChatService, interval_s: float = INTERVAL_S, older_than: timedelta = LEASE_TTL,
-                 within: timedelta = WITHIN):
+                 within: timedelta = WITHIN, retention: Retention | None = None):
         self.service = service
         self.interval_s = interval_s
         self.older_than = older_than
         self.within = within
+        self.retention = retention
+        self._forgot_at: float | None = None
 
     def sweep_once(self) -> dict[str, int]:
         """how many paused cases were carried on, messages run again, customers told of an action confirmed, and
@@ -70,11 +76,20 @@ class Sweep:
                 break
         return done
 
+    def forget_once(self) -> int:
+        """the chats kept past their time, deleted at most once an hour; how many."""
+        now = time.monotonic()
+        if self.retention is None or (self._forgot_at is not None and now - self._forgot_at < FORGET_EVERY_S):
+            return 0
+        self._forgot_at = now
+        return self.retention.forget_quiet_chats()
+
     def run(self, stop: threading.Event) -> None:
         """sweeps until stopped."""
         while not stop.is_set():
             try:
                 self.sweep_once()
+                self.forget_once()
             except Exception:  # noqa: BLE001 - the sweep must outlive a database that does not answer
                 log.exception("the sweep failed; trying again in %.0f s", self.interval_s)
             stop.wait(self.interval_s)

@@ -126,6 +126,15 @@ def _at_least_one(name: str, default: int) -> int:
     return int(value)
 
 
+def pii_models() -> bool:
+    """whether the chat service loads the guard's two local models (HM_PII_MODELS: `on`, the default, or `off` for the
+    patterns alone)."""
+    value = (os.environ.get("HM_PII_MODELS") or "on").strip().lower()
+    if value not in ("on", "off"):
+        raise RuntimeError(f"HM_PII_MODELS must be on or off, not {value!r}")
+    return value == "on"
+
+
 def backend_url() -> str:
     return env("HM_BACKEND_URL", "http://127.0.0.1:8080")
 

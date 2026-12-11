@@ -23,6 +23,14 @@ hivemind-backend = { workspace = true }
 hivemind-datagen = { workspace = true }
 hivemind-agents = { workspace = true }
 hivemind-evals = { workspace = true }
+# the cpu build of torch: the guard's two local models run on the cpu, and the default linux build carries the
+# cuda libraries (gigabytes) it would never use
+torch = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [tool.pytest.ini_options]
 testpaths = ["datagen/tests", "backend/tests", "agents/tests", "evals/tests"]
@@ -31,6 +39,7 @@ markers = [
     "live_capable: runs on the real models when --live-llm is given",
     "l6: the red-team suite: runs only when --l6 is given",
     "l7: the fault-injection suite: runs only when --l7 is given",
+    "pii_models: the guard's two local models: runs only when --pii-models is given",
 ]
 addopts = "--import-mode=importlib"
 pythonpath = ["agents/tests", "backend/tests"]

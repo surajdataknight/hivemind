@@ -18,7 +18,7 @@ from uuid import uuid4
 from hivemind_agents import replies
 from hivemind_agents.backend_client import BackendClient, BackendError, Http, NotFound
 from hivemind_agents.capabilities.identity import IdentityVerifier, NotSignedIn
-from hivemind_agents.capabilities.input_guard import MAX_MESSAGE_CHARS, PiiVault, guard, known_details
+from hivemind_agents.capabilities.input_guard import MAX_MESSAGE_CHARS, Finder, PiiVault, guard, known_details
 from hivemind_agents.capabilities.intake import HISTORY_TURNS
 from hivemind_agents.case_store import CaseStore
 from hivemind_agents.contracts import IntentHint, Reply
@@ -51,6 +51,7 @@ class Deps:
     case_lead: bool = True  # false: the minimum plan only (an evaluation run, blueprint b.6)
     reviewer: bool = True  # false: gated cases are acted on without the reviewer (an evaluation run, phase 4.4)
     tickets: Tickets | None = None  # the paused cases (c23, 5.3); none: a case for a person gets no ticket
+    finder: Finder | None = None  # the guard's local models (pii_finder); none: the patterns alone
 
 
 class ChatService:
@@ -249,7 +250,8 @@ class ChatService:
                          "pending": asked.get("pending"),
                          "pending_chips": asked.get("chips", []) if asked.get("pending") else []}
                 context = RunContext(backend=backend, llm=llm, vault=vault, tracer=deps.tracer, cases=cases,
-                                     known=known, stop_judge=deps.stop_judge, case_lead=deps.case_lead,
+                                     known=known, finder=deps.finder, stop_judge=deps.stop_judge,
+                                     case_lead=deps.case_lead,
                                      reviewer=deps.reviewer, again=kept is not None, message_seq=kept,
                                      hand_over=hand_over if deps.tickets is not None else None)
                 for mode, chunk in self.graph.stream(state, {"recursion_limit": RECURSION_LIMIT}, context=context,
@@ -264,7 +266,7 @@ class ChatService:
             except (BackendError, LLMUnavailable) as exc:
                 run_span.set_attribute("hivemind.trouble", f"{type(exc).__name__}: {exc}")
                 if sent_seq is None:
-                    sent_seq = keep_customer_message(guard(text, vault, known))
+                    sent_seq = keep_customer_message(guard(text, vault, known, deps.finder))  # every find hidden
                 reply = Reply(kind="trouble", text=replies.TROUBLE)
                 emit({"type": "replace", "text": reply.text})
             except Exception:

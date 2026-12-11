@@ -85,6 +85,7 @@ class RunContext:
     tracer: Tracer
     cases: CaseStore
     known: tuple[tuple[str, str], ...] = ()  # the customer's own details the guard hides (input_guard.known_details)
+    finder: input_guard.Finder | None = None  # the guard's local models (pii_finder); none: the patterns alone
     out: ReplyStream = field(default_factory=ReplyStream)
     checks: dict[str, Capability] = field(default_factory=lambda: check_registry.CAPABILITIES)  # c5, c6
     retry_sleep: Callable[[float], None] = time.sleep
@@ -121,7 +122,9 @@ Run = Runtime[RunContext]
 
 def guard_node(state: RunState, runtime: Run) -> dict:
     with runtime.context.tracer.capability("input_guard") as span:
-        result = input_guard.guard(state["raw_text"], runtime.context.vault, runtime.context.known)
+        ctx = runtime.context
+        result = input_guard.guard(state["raw_text"], ctx.vault, ctx.known, ctx.finder,
+                                   keep=lambda: input_guard.order_words(ctx.backend))
         set_output(span, result.model_dump())
         return {"guard": result}
 

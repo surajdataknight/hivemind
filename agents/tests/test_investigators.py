@@ -390,6 +390,25 @@ def test_item_words_match_order_lines(mention, expected):
     assert unclear == (len(expected) > 1)
 
 
+@pytest.mark.parametrize("mention, expected, unclear", [
+    ("rice", ["Hearth & Grain Basmati Rice (1 kg)"], False),  # not the ice cream ("rice" is a typo of "ice")
+    ("potatoes", ["Green Valley Potatoes (1 kg)"], False),  # not the potato chips
+    ("Sunrise Farms Eggs (12 pcs)", ["Sunrise Farms Eggs (12 pcs)"], False),  # a button's words: that line only
+    ("eggs", ["Sunrise Farms Eggs (12 pcs)", "Sunrise Farms Eggs (6 pcs)"], True),
+    ("brown bread", ["Brown Bread", "Brown Bread"], False),  # lines of one name are one item
+])
+def test_a_word_as_written_beats_a_typo_and_a_whole_name_names_its_line(mention, expected, unclear):
+    lines = [{"line_no": 1, "name": "Hearth & Grain Basmati Rice (1 kg)"},
+             {"line_no": 2, "name": "Frostbite Vanilla Ice Cream (700 ml)"},
+             {"line_no": 3, "name": "Green Valley Potatoes (1 kg)"},
+             {"line_no": 4, "name": "Crunchwell Salted Potato Chips (90 g)"},
+             {"line_no": 5, "name": "Sunrise Farms Eggs (12 pcs)"},
+             {"line_no": 6, "name": "Sunrise Farms Eggs (6 pcs)"},
+             {"line_no": 7, "name": "Brown Bread"}, {"line_no": 8, "name": "Brown Bread"}]
+    named, _, was_unclear = items.claimed_lines([mention], lines)
+    assert ([line["name"] for line in named], was_unclear) == (expected, unclear)
+
+
 def test_two_captures_of_one_amount_minutes_apart_are_a_duplicate():
     def cap(i, minute, amount=50_000, ref=None):
         at = datetime(2026, 10, 2, 10, minute, tzinfo=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
