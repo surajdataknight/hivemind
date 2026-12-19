@@ -54,6 +54,48 @@ class Issue(BaseModel):
     injection_suspect: str | None = Field(
         default=None, description="the injection check's label when a message about this problem tried to give the "
                                   "system orders (capabilities/injection_check.py); its case then goes to a person")
+    all_items: bool = Field(default=False, description="the customer said it is every item of the order; triage names "
+                                                       "the lines")
+    follows: str | None = Field(default=None, description="the case this is about, when it is a problem of this chat "
+                                                          "already worked")
+    wants: Literal["none", "update", "why", "disagrees", "adds"] = Field(
+        default="none", description="what the customer wants about a problem of this chat; none: a new problem, or "
+                                    "the answer to our question")
+    to_confirm: bool = Field(default=False, description="a cancellation the customer's own words do not ask for: "
+                                                        "they are asked before anything is cancelled")
+    another: bool = Field(default=False, description="a new claim on an order with a claim of this kind in this chat: "
+                                                     "other items, so a case of its own")
+
+
+class Problem(BaseModel):
+    """one problem a chat is about, as code recorded it: ids, codes, amounts and the order's own line names, never a
+    sentence of the customer's or a model's."""
+
+    case_type: CaseType | Literal["safety", "legal"]
+    order_id: str | None = None
+    items: list[str] = Field(default=[], description="the order lines claimed, by name")
+    coupon_code: str | None = None
+    case_id: str | None = Field(default=None, description="none: dropped before a case was opened")
+    ticket_id: str | None = None
+    stands: Literal["answered", "refunded", "cancelled", "nothing_owed", "already_refunded", "with_a_person",
+                    "refused_by_a_person", "taken_up", "pending", "dropped"]
+    amount_paise: int | None = None
+    paid_to: Literal["source", "wallet"] | None = None
+    settled: bool = Field(default=False, description="the bank has completed the refund")
+    reason: str | None = Field(default=None, description="why it was paid (the rules' basis, or person) or refused "
+                                                         "(the person's reason code)")
+    late_min: int | None = Field(default=None, description="what the customer was told about a late order: how late")
+    late_cause: Literal["store", "delivery"] | None = None
+    wrong_item: bool = False
+    photo_asked: bool = False
+    injection_suspect: str | None = None
+
+
+class ChatState(BaseModel):
+    """what a chat is about: its problems, the one talked about last first (conversation.py). kept with each reply,
+    beside the open question."""
+
+    problems: list[Problem] = []
 
 
 class IntakeV1(BaseModel):
@@ -64,10 +106,12 @@ class IntakeV1(BaseModel):
     language: str = "en"
     needs_clarification: bool = False
     source: Literal["button", "rule", "llm"] = Field(description="what read the message: a button, a rule, the model")
-    ask_again: bool = Field(default=False, description="the message does not answer our question: it is asked once "
-                                                       "more, and nothing else is read from the message")
-    still_waiting: bool = Field(default=False, description="our earlier question went unanswered twice and this "
-                                                           "message gets a fixed reply: the question follows it")
+    ask_again: bool = Field(default=False, description="the message is about our question and does not answer it: "
+                                                       "the question is asked again")
+    still_waiting: bool = Field(default=False, description="this message gets a fixed reply and leaves our question "
+                                                           "unanswered: the question follows it")
+    stopped: bool = Field(default=False, description="the customer wants to leave a problem")
+    dropped: list[Issue] = Field(default=[], description="the problems waiting on our question that were left")
 
 
 class IntentHint(BaseModel):
@@ -400,6 +444,10 @@ def add_pieces(left: list[Reply] | None, right: list[Reply] | None) -> list[Repl
     return (left or []) + (right or [])
 
 
+def add_problems(left: list[Problem] | None, right: list[Problem] | None) -> list[Problem]:
+    return (left or []) + (right or [])
+
+
 def add_handovers(left: list[dict] | None, right: list[dict] | None) -> list[dict]:
     return (left or []) + (right or [])
 
@@ -421,6 +469,7 @@ class RunState(TypedDict, total=False):
     history: list[Turn]
     pending: dict[str, Any] | None
     pending_chips: list[dict]         # the buttons that came with our open question, shown again when it is re-asked
+    chat: ChatState                   # what the chat is about, from before this message
     guard: GuardResult
     recent_orders: list[OrderRef]
     intake: IntakeV1
@@ -430,6 +479,7 @@ class RunState(TypedDict, total=False):
     ask: Reply | None                 # the one question this reply ends with; later issues that need one wait in it
     # the issue being worked, cleared before the next one
     issue: Issue | None
+    claimed: list[str]                # the order lines its items name
     case: CaseRef | None
     finding: PromotionFinding | None
     policy: list[PolicySection] | None
@@ -444,6 +494,7 @@ class RunState(TypedDict, total=False):
     acted: dict | None                # the action the business answered (operation, key, body, parts, made)
     # what the run adds up
     pieces: Annotated[list[Reply], add_pieces]
+    worked: Annotated[list[Problem], add_problems]  # the chat's problems this run worked or left, in order
     boards: Annotated[dict[str, list[Finding]], add_to_boards]
     outcomes: Annotated[dict[str, TaskOutcome], add_outcomes]   # keys: "<case id>/<check id>" (c7)
     # cases this run handed to a person: the chat service opens their tickets once the run is done (ticket_graph),

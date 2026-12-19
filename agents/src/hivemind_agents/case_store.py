@@ -184,6 +184,14 @@ class CaseStore:
                  Jsonb(made) if made is not None else None))
 
     @_locked
+    def asked_by_person(self, case_id: str) -> dict | None:
+        """the question a person last asked the customer about the case, in whichever chat, as its pending record."""
+        row = self._db().execute(
+            "select meta -> 'pending' as pending from agent.messages where case_id = %s and kind = 'person_asks' "
+            "order by created_at desc limit 1", (case_id,)).fetchone()
+        return {k: v for k, v in row["pending"].items() if k != "before"} if row else None
+
+    @_locked
     def fact_sheets(self, case_id: str) -> list[FactSheet]:
         rows = self._db().execute("select sheet from agent.fact_sheets where case_id = %s order by fence, round",
                                   (case_id,)).fetchall()

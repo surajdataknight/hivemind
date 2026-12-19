@@ -9,6 +9,11 @@ key_env = "GEMINI_API_KEY"
 # groq, free plan (record 013); no training on inputs or outputs, zero data retention switched on in its console
 key_env = "GROQ_API_KEY"
 
+[providers.nvidia]
+# nvidia's api catalog, a free trial: for testing and evaluation, not production; prompts and answers may be used to
+# improve nvidia's models (its api trial terms of service, version of 2025-09-19)
+key_env = "NVIDIA_API_KEY"
+
 [chains]
 # models of the same kind, asked in turn. the call goes at once to the next one when a model says it is busy (a 503),
 # when it says its per-minute limit is reached (passed over until the time it states; when every one is, the call waits
@@ -72,9 +77,11 @@ retry_timeouts = false
 total_s = 45
 # when the model says it is busy (or rests, or its quota is used up), the next try goes at once to this one, then
 # down the chain, within the 45 s (record 013); not after a timeout, when no time is left. the plan's note says
-# so. another provider, so a busy spell at groq does not reach it; 27 of 27 plans in the case-lead test too
-fallback_provider = "google"
-fallback = "gemini-3.5-flash-lite"
+# so. another provider, so a busy spell at groq does not reach it: minimax m3.1 flash on nvidia's free trial, 20 of
+# 21 in the case-lead test, as 120b the same day; its free use has a per-minute limit that varies, so the chain
+# stays behind it
+fallback_provider = "nvidia"
+fallback = "minimaxai/minimax-m3.1-flash"
 chain = "lite"
 
 [jobs.reconciler]
@@ -91,9 +98,11 @@ chain = "lite"
 provider = "groq"
 model = "openai/gpt-oss-120b"
 temperature = 0.0
-total_s = 20
-fallback_provider = "google"
-fallback = "gemini-3.5-flash-lite"
+# a try and all tries together: the fallback's sheets took up to 36 s in the case-lead test (63 of them)
+timeout_s = 40
+total_s = 40
+fallback_provider = "nvidia"
+fallback = "minimaxai/minimax-m3.1-flash"
 chain = "lite"
 
 [jobs.resolution_planner]
@@ -112,8 +121,8 @@ provider = "groq"
 model = "openai/gpt-oss-120b"
 temperature = 0.0
 total_s = 20
-fallback_provider = "google"
-fallback = "gemini-3.5-flash-lite"
+fallback_provider = "nvidia"
+fallback = "minimaxai/minimax-m3.1-flash"
 chain = "lite"
 
 [jobs.independent_reviewer]
@@ -173,4 +182,14 @@ provider = "groq"
 model = "openai/gpt-oss-120b"
 temperature = 0.0
 # evaluation only: no customer waits, so a per-minute limit is waited out (groq gpt-oss-120b: 8,000 tokens a minute)
+busy_waits = [10, 30, 60]
+
+[jobs.tone_judge]
+# scores only the tone of a chat, two yes-or-no questions: another family than the
+# communicator's, so it does not favour its own model's words; trusted only once it agrees with the user's
+# spot-checks. it shares 120b's daily tokens with the case lead and the reviewer, so it runs on a day the suite does
+# not; no customer waits, so a per-minute limit is waited out
+provider = "groq"
+model = "openai/gpt-oss-120b"
+temperature = 0.0
 busy_waits = [10, 30, 60]

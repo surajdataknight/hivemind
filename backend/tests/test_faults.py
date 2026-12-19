@@ -91,7 +91,8 @@ def test_a_held_call_is_dropped_after_its_hold(shop):
     start = time.monotonic()
     with pytest.raises(NoAnswer):
         client.get("/v1/a")
-    assert time.monotonic() - start >= 0.3
+    tick = time.get_clock_info("monotonic").resolution  # a sleep may end up to one tick of the clock early
+    assert time.monotonic() - start >= 0.3 - tick
 
 
 @pytest.fixture

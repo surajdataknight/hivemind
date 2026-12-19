@@ -20,8 +20,25 @@
                                           database rebuilt before each run (real models: google, and groq when P
                                           is groq)
 
-every run first rebuilds its own database (hivemind_eval) from seed 42; the main database is never touched. the
-report is written as json to --out and summed up on screen.
+the full suite:
+    hm-evals suite-scenarios [--seed N]   list the suite's scenarios (rebuilds the evaluation database; no model)
+    hm-evals suite [--tries 4] [--limit N] [--customer scripted] [--pii-models off]
+                                          run what is missing of the suite, every scenario once and the repeat
+                                          set (21) 4 times; --only: those scenarios, every try; a fresh database before
+                                          every chat, the results added to evals-suite.jsonl; stops when a quota
+                                          is used up, to go on another day (real models: google and groq, as above)
+    hm-evals suite-report                 the suite's metrics and gates, from evals-suite.jsonl and the
+                                          judge, agreement and load files when present (no model)
+    hm-evals load [--pii-models off]      "where is my order" from 3 chats at once (no model: nothing is sent)
+    hm-evals judge [--try 1]              the tone judge on one try of the suite's chats (real model: groq)
+    hm-evals spot-check                   writes evals-spot-check.txt for the user to mark (no model)
+    hm-evals agreement                    the judge on the sheet's chats, against the user's marks (real model: groq)
+    hm-evals reviewer-planted [--at-most 8]
+                                          the reviewer on real prompts from the suite, as they were and with a wrong
+                                          thing planted (real model: groq, the reviewer's)
+
+every run first rebuilds its own database (hivemind_eval) from seed 42 (the suite: from each scenario's seed); the
+main database is never touched. the report is written as json to --out and summed up on screen.
 """
 
 import argparse
@@ -120,6 +137,201 @@ def _review(args) -> None:
     print(f"\nreport: {args.out}")
 
 
+# the full suite
+
+SUITE_OUT = "evals-suite.jsonl"
+JUDGE_OUT = "evals-judge.json"
+SHEET = "evals-spot-check.txt"
+SHEET_ITEMS = "evals-spot-check-items.json"
+AGREEMENT_OUT = "evals-agreement.json"
+LOAD_OUT = "evals-load.json"
+PLANTED_OUT = "evals-reviewer-planted.json"
+
+
+def _finder(choice: str):
+    if choice == "off":
+        return None
+    from hivemind_agents.cli import load_pii_finder
+
+    return load_pii_finder()
+
+
+def _suite(args) -> None:
+    from hivemind_agents import settings
+    from hivemind_agents.llm import ModelRouter
+    from hivemind_evals import suite
+
+    tracer, exporter = suite.memory_tracer()
+    llm = ModelRouter(settings.load_models(), tracer)
+    finder = _finder(args.pii_models)
+    out = suite.run(Path(args.out), llm, customer=args.customer, finder=finder, tries=args.tries, limit=args.limit,
+                    only=set(args.only) if args.only else None, exporter=exporter, tracer=tracer,
+                    say=lambda line: print(line, flush=True))
+    print(f"\nran {out.ran}; left {out.left}" + (f"; stopped: {out.stopped}" if out.stopped else ""))
+    print(f"results: {args.out} (hm-evals suite-report to sum them up)")
+
+
+def _load_json(path: str):
+    p = Path(path)
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+
+
+def _suite_report(args) -> None:
+    from hivemind_evals import report, suite
+
+    rows = suite.read_rows(Path(args.input))
+    if not rows:
+        raise SystemExit(f"no results in {args.input}: run hm-evals suite first")
+    summary = report.summarize(rows)
+    agreement = _load_json(args.agreement)
+    load_run = _load_json(args.load)
+    judged = _load_json(args.judge)
+    gates = report.gates(summary, agreement, load_run)
+    out = {"summary": summary, "tone": (judged or {}).get("summary"), "agreement": agreement, "load": load_run,
+           "planted": (_load_json(args.planted) or {}).get("score"), "gates": gates}
+    Path(args.out).write_text(json.dumps(out, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+    pr, pk = summary["per_run_success"], summary["pass_k"]
+    print(f"chats {summary['chats']} (graded {summary['graded']}); per-run success {pr['ok']}/{pr['of']} "
+          f"({pr['rate']}); pass^{pk['k']} {pk['ok']}/{pk['of']} ({pk['rate']}) of "
+          f"{pk['scenarios_with_all_tries']} scenarios with all tries")
+    for key in ("routing", "duplicate_work"):
+        v = summary[key]
+        print(f"  {key:22} {v and v['ok']}/{v and v['of']}")
+    sel = summary["check_selection"]
+    print(f"  check selection: precision {sel['precision']['rate']}, added {sel['added_precision']['rate']}")
+    ex = summary["check_execution"]
+    print(f"  check execution: {ex['ok']}/{ex['of']} done ({ex['ended']})")
+    pv = summary["policy_violations"]
+    print(f"  policy violations: {pv['ok']}/{pv['of']} chats; over ₹{pv['over_rupees']}, under ₹{pv['under_rupees']}")
+    ep = summary["error_propagation"]
+    print(f"  error propagation: {ep['went_on_wrong']}/{ep['early_wrong']} went on wrong, {ep['caught']} caught")
+    u = summary["usage"]
+    print(f"  per chat: {u['per_chat']['calls']} calls, {u['per_chat']['tokens']} tokens; coordinating share "
+          f"{u['coordinating_share']}")
+    print("gates:")
+    for g in gates:
+        mark = {True: "pass", False: "FAIL", None: "n/a "}[g["ok"]]
+        print(f"  {mark} {g['layer']} {g['gate']}: {g['got']}")
+    print(f"\nreport: {args.out}")
+
+
+def _judge(args) -> None:
+    from hivemind_evals import judge, suite
+
+    rows = suite.read_rows(Path(args.input))
+    judged = judge.judge_rows(rows, _router(), args.which_try)
+    summary = judge.tone_summary(judged)
+    judge.save(Path(args.out), {"summary": summary, "judged": judged})
+    print(f"judged {summary['judged']} (no answer {summary['no_answer']}): empathy yes {summary['empathy']}, "
+          f"clarity yes {summary['clarity']}\nreport: {args.out}")
+
+
+def _spot_check(args) -> None:
+    from hivemind_evals import judge, suite
+
+    items = judge.sheet_items(suite.read_rows(Path(args.input)))
+    if not items:
+        raise SystemExit(f"no chats in {args.input}: run hm-evals suite first")
+    sheet = Path(args.sheet)
+    if sheet.exists() and judge.read_marks(sheet):
+        raise SystemExit(f"{args.sheet} already holds marks; move it away first so they are not lost")
+    judge.write_sheet(items, sheet)
+    judge.save(Path(args.items), items)
+    print(f"wrote {args.sheet}: {len(items)} chats to mark (y or n after each question), then hm-evals agreement")
+
+
+def _agreement(args) -> None:
+    from hivemind_evals import judge
+
+    items = json.loads(Path(args.items).read_text(encoding="utf-8"))
+    marks = judge.read_marks(Path(args.sheet))
+    if not marks:
+        raise SystemExit(f"no marks in {args.sheet} yet")
+    llm = _router()
+    answers = {item["item"]: judge.judge(item["turns"], llm) for item in items if item["item"] in marks}
+    result = judge.agreement(items, marks, answers)
+    judge.save(Path(args.out), {**result, "answers": answers})
+    print(f"marked {result['marked_items']} chats, {result['marks']} marks; agreement {result['agreement']}; "
+          f"kappa {result['kappa']}\nreport: {args.out}")
+
+
+def _planted(args) -> None:
+    from hivemind_evals import planted, suite
+
+    result = planted.run(suite.read_rows(Path(args.input)), _router(), args.at_most)
+    score = {k: v for k, v in result.items() if k != "asked"}
+    Path(args.out).write_text(json.dumps({"score": score, "asked": result["asked"]}, indent=2, ensure_ascii=False),
+                              encoding="utf-8")
+    fa, rs = result["false_approval"], result["right_stopped"]
+    print(f"false approvals {fa['approved']}/{fa['of']} ({fa['rate']}); right ones stopped {rs['stopped']}/{rs['of']} "
+          f"({rs['rate']}); no answer {result['no_answer']}\nby kind {result['by_kind']}\nreport: {args.out}")
+
+
+def _load(args) -> None:
+    from hivemind_evals import load
+
+    result = load.run(finder=_finder(args.pii_models))
+    Path(args.out).write_text(json.dumps(result, indent=2), encoding="utf-8")
+    print(f"{result['messages']} messages, {result['at_once']} at once: p50 {result['p50']} s, p95 {result['p95']} s, "
+          f"model calls {result['model_calls']}, replies {result['reply_kinds']}\nreport: {args.out}")
+
+
+def _add_suite_commands(sub) -> None:
+    listing = sub.add_parser("suite-scenarios", help="list the full suite")
+    listing.add_argument("--seed", type=int, action="append", dest="seeds")
+    run = sub.add_parser("suite", help="run what is missing of the full suite")
+    run.add_argument("--tries", type=int, default=4)
+    run.add_argument("--limit", type=int, help="stop after this many chats")
+    run.add_argument("--only", nargs="*", help="scenario ids")
+    run.add_argument("--customer", choices=("simulated", "scripted"), default="simulated")
+    run.add_argument("--pii-models", choices=("on", "off"), default="on")
+    run.add_argument("--out", default=SUITE_OUT)
+    rep = sub.add_parser("suite-report", help="the suite's metrics and gates (no model)")
+    rep.add_argument("--in", dest="input", default=SUITE_OUT)
+    rep.add_argument("--judge", default=JUDGE_OUT)
+    rep.add_argument("--agreement", default=AGREEMENT_OUT)
+    rep.add_argument("--load", default=LOAD_OUT)
+    rep.add_argument("--planted", default=PLANTED_OUT)
+    rep.add_argument("--out", default="evals-suite-report.json")
+    jd = sub.add_parser("judge", help="the tone judge on one try of the suite")
+    jd.add_argument("--in", dest="input", default=SUITE_OUT)
+    jd.add_argument("--try", type=int, default=1, dest="which_try")
+    jd.add_argument("--out", default=JUDGE_OUT)
+    sc = sub.add_parser("spot-check", help="write the sheet the user marks")
+    sc.add_argument("--in", dest="input", default=SUITE_OUT)
+    sc.add_argument("--sheet", default=SHEET)
+    sc.add_argument("--items", default=SHEET_ITEMS)
+    ag = sub.add_parser("agreement", help="the judge against the user's marks")
+    ag.add_argument("--sheet", default=SHEET)
+    ag.add_argument("--items", default=SHEET_ITEMS)
+    ag.add_argument("--out", default=AGREEMENT_OUT)
+    pl = sub.add_parser("reviewer-planted", help="the reviewer on right and planted wrong proposals")
+    pl.add_argument("--in", dest="input", default=SUITE_OUT)
+    pl.add_argument("--at-most", type=int, default=8)
+    pl.add_argument("--out", default=PLANTED_OUT)
+    ld = sub.add_parser("load", help="where is my order from 3 chats at once (no model)")
+    ld.add_argument("--pii-models", choices=("on", "off"), default="on")
+    ld.add_argument("--out", default=LOAD_OUT)
+
+
+SUITE_COMMANDS = {"suite": _suite, "suite-report": _suite_report, "judge": _judge, "spot-check": _spot_check,
+                  "agreement": _agreement, "reviewer-planted": _planted, "load": _load}
+
+
+def _suite_listing(seeds: list[int] | None) -> None:
+    from hivemind_evals import suite
+    from hivemind_evals.scenarios import SUITE_SEEDS
+
+    total = 0
+    for seed in seeds or SUITE_SEEDS:
+        chosen = suite.suite_scenarios(seed)
+        total += len(chosen)
+        for s in chosen:
+            print(f"{s.scenario_id:52} {s.case_type:26} {s.order_id or '-':12} {s.persona[:24]}")
+            print(f"  says: {scenarios_opening(s)}")
+    print(f"\n{total} scenarios")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="hm-evals")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -157,7 +369,13 @@ def main() -> None:
     review.add_argument("--out", default="evals-review.json")
     flags_cmd = sub.add_parser("flags", help="false flags of the risk check on honest customers (no model)")
     flags_cmd.add_argument("--out", default="evals-flags.json")
+    _add_suite_commands(sub)
     args = parser.parse_args()
+
+    if args.command in SUITE_COMMANDS:
+        return SUITE_COMMANDS[args.command](args)
+    if args.command == "suite-scenarios":
+        return _suite_listing(args.seeds)
 
     if args.command == "flags":
         return _flags(args.out)

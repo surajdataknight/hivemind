@@ -28,9 +28,10 @@ message. The ticket graph (`ticket_graph.py`) holds one paused case from its tic
 flowchart TD
     msg([customer message]) --> guard[input_guard]
     guard -->|"answer to an executive's question"| passans["pass_answer<br/>to the ticket, no model"]
+    passans -->|"the case was settled since"| intake
     guard --> intake["intake (LLM)<br/>+ injection check (LLM), side by side"]
     passans --> done([end])
-    intake -->|"not an answer to our open question"| askagain[ask_again]
+    intake -->|"about our open question, but no answer"| askagain[ask_again]
     intake -->|"out of scope, unclear, not English"| fixed["fixed_reply<br/>safety or legal: also a case for a person"]
     intake -->|"every model's daily quota used"| unread["unread<br/>a case for a person"]
     askagain --> done
@@ -38,6 +39,7 @@ flowchart TD
     unread --> done
     intake --> triage["triage<br/>next issue of the message"]
     triage --> cm[case_manager]
+    cm -->|"any update?, why?"| close["close_case"]
     cm -->|"where is my order"| status["order_status<br/>template, no model"]
     cm -->|"coupon"| promo[promotions_investigator] --> policy[policy_provider] --> comm1["communicator (LLM)<br/>+ reply check"]
     cm -->|"cancellation"| decide
@@ -54,7 +56,7 @@ flowchart TD
     decide -->|"nothing owed, or already done"| explain[explain]
     review -->|"agrees"| act
     review -->|"asks for a person"| toperson
-    status --> close[close_case]
+    status --> close
     comm1 --> close
     act --> close
     toperson --> close
@@ -64,6 +66,18 @@ flowchart TD
     close -->|"none left"| reply["reply<br/>the parts, then one question"]
     reply --> done
 ```
+
+HiveMind keeps what each chat is about with its stored reply (`conversation.py`): at most five problems, each with its
+order, items and case, how it stands and what the customer was told. Code writes it; the intake model is shown it and
+answers with a problem's label, which code turns into the order and the case. So "why?", "any update?" or "leave it"
+goes to the right case without the customer naming the order again. It says what a message is about and allows nothing:
+every refund and cancel goes through the same checks, rules and limits.
+
+An order is cancelled, a problem dropped, every item claimed or money sent to the wallet only when the customer's own
+words say so; a message read as a cancellation without such words gets "Do you want me to cancel it?" first. One
+question is asked at a time, and none is lost: an executive's question comes before HiveMind's own, which is asked
+again after the answer, and it follows the customer into a new chat, since the ticket cannot be decided until it is
+answered. What HiveMind writes later goes to the chat the case was last raised in.
 
 A case handed to a person is opened as a ticket by the chat service after the run:
 
@@ -153,14 +167,17 @@ retry rules and a fallback chain.
 | Job | Model |
 |---|---|
 | intake, injection check, quarantined readers, communicator, ticket summary, risk explanation; reconciler and resolution planner on ordinary cases | Google `gemini-3.5-flash-lite` (falls back to `gemini-3.1-flash-lite`) |
-| case lead; reconciler and resolution planner on complex cases; independent reviewer | Groq `openai/gpt-oss-120b` |
+| case lead; reconciler and resolution planner on complex cases | Groq `openai/gpt-oss-120b` (when busy: NVIDIA `minimaxai/minimax-m3.1-flash`, then the Google chain) |
+| independent reviewer | Groq `openai/gpt-oss-120b` (when busy: Google `gemma-4-31b-it`) |
 | media analyst | Google `gemini-3.6-flash` |
 | simulated customer (evaluation only) | Groq `openai/gpt-oss-20b` |
+| tone judge (evaluation only) | Groq `openai/gpt-oss-120b` |
 
 A busy model sends the call at once to the next model in the job's chain. A model that fails 5 tries in a row is passed
 over for 60 s, and one that reports a per-minute limit is passed over until the time the provider states. When every
 model for intake is used up for the day, the message becomes a case for a person; when the models for a later step
-are used up, the case goes to a ticket. Only free plans are used.
+are used up, the case goes to a ticket. Only free plans are used; NVIDIA's is a free trial, for testing and
+evaluation.
 
 The input guard's two local models are not LLM jobs and are not in `models.toml`: they only mark words, and
 `capabilities/pii_finder.py` pins their repositories and commits.
@@ -203,7 +220,7 @@ From the repo root:
 ```
 cp example.env .env                           # then change the passwords in .env
 uv run hm-agents new-keys                     # paste its three lines into .env: two signing keys and the panel key
-                                              # put GEMINI_API_KEY and GROQ_API_KEY in .env too
+                                              # put GEMINI_API_KEY, GROQ_API_KEY and NVIDIA_API_KEY in .env too
 docker compose up -d                          # Postgres on 127.0.0.1:5433, Phoenix on 6006
 uv run --env-file .env hm-db migrate          # roles, schemas, migrations
 uv run --env-file .env hm-seed --seed 42      # made-up data and the hidden truth (replaces data, clears cases)
@@ -282,8 +299,26 @@ uv run --env-file .env hm-evals leads --model PROVIDER:MODEL   # the case-lead t
 uv run --env-file .env hm-evals flags              # false risk flags on honest customers (no model)
 ```
 
-Runs spend free daily quota and send made-up chats to Google and Groq. Reports go to `evals-*.json` (git-ignored).
-`flags` uses no model.
+The full suite: 168 scenarios from seeds 42-45 (every planted fault, cancellations, partner conduct, out-of-scope,
+safety and legal messages, a claim naming no item, two problems in one message) in 4 writing styles, each run once
+on a freshly rebuilt database, and a repeat set of 21 run 4 times. A run resumes where it stopped and stops when a daily quota is used up.
+
+```
+uv run --env-file .env hm-evals suite-scenarios    # list the suite (no model)
+uv run --env-file .env hm-evals suite              # run what is missing, appending to evals-suite.jsonl
+uv run --env-file .env hm-evals suite-report       # per-run success, pass^4, metrics and gates (no model)
+uv run --env-file .env hm-evals load               # "where is my order" from 3 chats at once (no model)
+uv run --env-file .env hm-evals judge              # the tone judge on one try of the suite
+uv run --env-file .env hm-evals spot-check         # writes evals-spot-check.txt to mark by hand (no model)
+uv run --env-file .env hm-evals agreement          # the judge against those marks
+uv run --env-file .env hm-evals reviewer-planted   # the reviewer on real proposals, as they were and made wrong
+```
+
+The report covers routing, each part's own checks, check selection precision, check execution, policy violations
+(with rupees over and under), error propagation, handoffs, repeated checks, tokens per job and latency per tier.
+
+Runs spend free daily quota and send made-up chats to Google and Groq, and to NVIDIA when Groq is busy. Reports go
+to `evals-*` files (git-ignored). `flags`, `load`, `spot-check`, `suite-scenarios` and `suite-report` use no model.
 
 ## Layout
 
@@ -292,7 +327,7 @@ Runs spend free daily quota and send made-up chats to Google and Groq. Reports g
 | `backend/` | simulated business: migrations, FastAPI app, case-token auth, gateway, eligibility, tickets, OpenAPI |
 | `datagen/` | seeded generator, planted faults, photo generator, `truth` loader |
 | `agents/` | `graph.py` (case graph), `ticket_graph.py` (paused cases), `capabilities/` (one module per part; `input_guard.py` with `pii_finder.py`), `chat.py`, `api.py`, `sweep.py`, `retention.py`, `relay.py`, `limits.py`, `llm.py` (provider chains), `models.toml` |
-| `evals/` | scenarios, simulated customer, grader, baselines |
+| `evals/` | scenarios, simulated customer, grader, baselines; the full suite (`suite.py`, `report.py`), tone judge, reviewer check, load run |
 | `web/` | React 19, Vite 8, TypeScript: `Chat`, `Console`, `Panel` |
 | `pyproject.toml`, `uv.lock` | one uv workspace and one lock file; pytest markers `db`, `live_capable`, `l6`, `l7`, `pii_models` |
 
@@ -300,7 +335,7 @@ Everything is pinned to exact versions (LangGraph 1.2.20, Pydantic 2.14.3, FastA
 
 ## Not built yet
 
-A single `docker compose up` for the whole stack, a large evaluation suite, and a remote-demo tunnel.
+A single `docker compose up` for the whole stack and a remote-demo tunnel. The full suite is built; its results are not in yet.
 
 ## License
 

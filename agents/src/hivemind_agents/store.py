@@ -12,9 +12,9 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from hivemind_agents import replies
+from hivemind_agents import conversation, replies
 from hivemind_agents.capabilities.input_guard import PiiVault
-from hivemind_agents.contracts import Turn
+from hivemind_agents.contracts import ChatState, Turn
 
 
 class ChatStore:
@@ -58,11 +58,50 @@ class ChatStore:
         return [Turn(role=r["role"], text=r["text"]) for r in reversed(rows)]
 
     def last_assistant_meta(self, conversation_id: str, before: int | None = None) -> dict:
+        """what hivemind's last message kept, the question it asked included. a customer's message after it that got
+        no reply (its run was cut off) answered nothing: the question still waits."""
         with self._connect() as conn:
-            row = conn.execute(
-                "select role, meta from agent.messages where conversation_id = %s and seq < %s "
-                "order by seq desc limit 1", (conversation_id, before or 2**31 - 1)).fetchone()
-        return row["meta"] if row and row["role"] == "assistant" else {}
+            return self._last_meta(conn, conversation_id, before)
+
+    @staticmethod
+    def _last_meta(conn: psycopg.Connection, conversation_id: str, before: int | None = None) -> dict:
+        row = conn.execute(
+            "select meta from agent.messages where conversation_id = %s and role = 'assistant' and seq < %s "
+            "order by seq desc limit 1", (conversation_id, before or 2**31 - 1)).fetchone()
+        return row["meta"] if row else {}
+
+    def chat_state(self, conversation_id: str, before: int | None = None) -> ChatState:
+        """what the chat is about (conversation.py), as the last reply kept it, or the last one before message
+        `before`."""
+        with self._connect() as conn:
+            return self._chat_state(conn, conversation_id, before)
+
+    @staticmethod
+    def _chat_state(conn: psycopg.Connection, conversation_id: str, before: int | None = None) -> ChatState:
+        row = conn.execute(
+            "select meta -> 'state' as state from agent.messages where conversation_id = %s and role = 'assistant' "
+            "and meta ? 'state' and seq < %s order by seq desc limit 1",
+            (conversation_id, before or 2**31 - 1)).fetchone()
+        return ChatState.model_validate(row["state"]) if row else ChatState()
+
+    def tell(self, conversation_id: str, case_id: str, text: str, kind: str, meta: dict, news: dict) -> dict:
+        """a message hivemind writes later about a case: a person's decision, a refund settled. `news`: how the case
+        stands now, for the chat's state."""
+        with self._connect() as conn:
+            meta = self._carried_on(conn, conversation_id, case_id, meta, news)
+            return self._insert_message(conn, conversation_id, "assistant", text, kind, case_id, None, meta)
+
+    def _carried_on(self, conn: psycopg.Connection, conversation_id: str, case_id: str, meta: dict,
+                    news: dict) -> dict:
+        """the meta of a message written later: the chat's state with the news in it, and the question the chat's
+        last message asked, which still waits for its answer (after this message's own, when a person asks one)."""
+        last = self._last_meta(conn, conversation_id)
+        if last.get("pending"):
+            open_ = {"pending": last["pending"], "chips": last.get("chips", [])}
+            meta = {**meta, "pending": conversation.asked_first(meta["pending"], open_)} if meta.get("pending") else {
+                **meta, **open_}
+        state = conversation.later(self._chat_state(conn, conversation_id), case_id, news)
+        return {**meta, "state": state.model_dump(mode="json", exclude_defaults=True)} if state.problems else meta
 
     def started_by(self, conversation_id: str) -> tuple[str, str]:
         """the customer and the session that started the chat."""
@@ -159,15 +198,11 @@ class ChatStore:
             conn.execute("update agent.unconfirmed_actions set finished_at = now(), outcome = %s where case_id = %s",
                          (outcome, case_id))
 
-    def tell_confirmed(self, conversation_id: str, case_id: str, text: str, kind: str, meta: dict) -> dict:
-        """tells the customer what the business did, in the same step that closes the action, so it is told once.
-        a question the chat's last message asked still waits for its answer."""
+    def tell_confirmed(self, conversation_id: str, case_id: str, text: str, kind: str, meta: dict,
+                       news: dict | None = None) -> dict:
+        """tells the customer what the business did, in the same step that closes the action, so it is told once."""
         with self._connect() as conn:
-            last = conn.execute(
-                "select role, meta from agent.messages where conversation_id = %s order by seq desc limit 1",
-                (conversation_id,)).fetchone()
-            if last and last["role"] == "assistant" and last["meta"].get("pending"):
-                meta = {**meta, "pending": last["meta"]["pending"]}
+            meta = self._carried_on(conn, conversation_id, case_id, meta, news or {})
             told = self._insert_message(conn, conversation_id, "assistant", text, kind, case_id, None, meta)
             conn.execute("update agent.unconfirmed_actions set finished_at = now(), outcome = 'told' "
                          "where case_id = %s", (case_id,))

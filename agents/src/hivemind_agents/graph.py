@@ -1,8 +1,9 @@
 """the case graph: one run per customer message, from the cleaned message to the reply.
 
     input_guard -> pass_answer                                             (the answer to an executive's question:
-                |                                                           it goes to the ticket, no model)
-                -> intake -> ask_again                                     (not an answer to our open question)
+                |                                                           it goes to the ticket, no model; on to
+                |                                                           intake when the case was settled since)
+                -> intake -> ask_again                                     (about our open question, but no answer)
                           -> fixed_reply                                   (outside the case list, or unclear; a
                           |                                                 safety or legal message opens a case
                           |                                                 for a person)
@@ -29,8 +30,13 @@
                                +---- the next issue in the message, until none is left; then reply
 
 each issue in a message gets its own case and its own part of one reply (blueprint s21). an issue that needs a
-question (which order? which coupon? which item? a photo?) waits for the answer; the reply ends with one question, and the
-other issues that need one wait in it.
+question (which order? which coupon? which item? a photo? cancel it?) waits for the answer; the reply ends with one question, and the
+other issues that need one wait in it. a person's question comes first, whichever chat the customer writes in, since
+their ticket waits for the answer; ours is asked again after it.
+
+a message about a problem this chat already worked (conversation.py) stays on its case: a question about how it
+stands is answered from what was done, or goes to the person who has it; where is my order and a coupon are read
+again; a dispute looks at the claim again. the run notes how each problem stands, for the next message.
 
 intake reads a typed message while the injection check (c2) looks at it side by side; the issues of a message it
 flags go to a person at the approval router.
@@ -53,7 +59,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import Send
 
-from hivemind_agents import board, replies
+from hivemind_agents import board, conversation, replies
 from hivemind_agents.backend_client import ActionRefused, BackendClient, BackendError
 from hivemind_agents.capabilities import (action_gateway, approval_router, case_manager, communicator, eligibility,
                                           escalation, injection_check, input_guard, intake, order_status, planner,
@@ -63,7 +69,8 @@ from hivemind_agents.capabilities import registry as check_registry
 from hivemind_agents.capabilities.registry import Capability, CheckInput
 from hivemind_agents import scheduler
 from hivemind_agents.case_store import CaseStore, LeaseLost
-from hivemind_agents.contracts import CaseRef, Chip, Decision, Finding, Issue, Plan, Reply, RunState, TaskOutcome
+from hivemind_agents.contracts import (CaseRef, ChatState, Chip, Decision, Finding, Issue, Plan, Problem, Reply,
+                                       RunState, TaskOutcome)
 from hivemind_agents.llm import AllUsedUp, ModelRouter
 from hivemind_agents.reply_stream import ReplyStream
 from hivemind_agents.tracing import Tracer, set_output
@@ -136,20 +143,61 @@ def after_guard(state: RunState) -> str:
 
 def pass_answer_node(state: RunState, runtime: Run) -> dict:
     """the customer's answer to the executive's question goes to the ticket as they wrote it (tokens for personal
-    data), and the case goes back to the person; no model reads it."""
+    data), and the case goes back to the person; no model reads it. a question it was asked before comes again. a
+    case settled since, after the customer wrote about it in another chat, wants no answer: the message is read as
+    any other."""
     ctx, pending = runtime.context, state["pending"]
+    older = pending.get("before") or {}
     with ctx.tracer.capability("escalation_ticketing") as span:
         span.set_attribute("hivemind.case_id", pending["case_id"])
-        ctx.backend.move_case(pending["case_id"], pending["back_to"], "customer_answered")
         try:
-            ctx.backend.ticket_event(pending["ticket_id"], {"type": "customer_answer",
-                                                            "text": state["guard"].sanitised_text[:2000]})
-        except ActionRefused as exc:  # the ticket was decided meanwhile: the answer is kept as a follow-up
-            span.set_attribute("hivemind.ticket.refused", exc.detail[:200])
-            ctx.backend.ticket_event(pending["ticket_id"], {"type": "customer_followup",
-                                                            "text": state["guard"].sanitised_text[:2000]})
-        return {"reply": Reply(kind="answer_passed_on", text=replies.ANSWER_PASSED_ON, case_id=pending["case_id"],
-                               case_state=pending["back_to"])}
+            _answer(state, ctx, span, pending["case_id"], pending["ticket_id"], pending["back_to"])
+        except ActionRefused as exc:
+            span.set_attribute("hivemind.case.not_waiting", exc.detail[:200])
+            return {"pending": older.get("pending"), "pending_chips": older.get("chips") or []}
+        about = conversation.by_case(_chat(state), pending["case_id"])
+        reply = Reply(kind="answer_passed_on", text=replies.ANSWER_PASSED_ON, case_id=pending["case_id"],
+                      case_state=pending["back_to"])
+        return {"reply": _then_ask(reply, older) if older else reply, "worked": [about] if about else []}
+
+
+def after_pass_answer(state: RunState) -> str:
+    return END if state.get("reply") is not None else "intake"
+
+
+def _words(state: RunState, ctx: RunContext, case_id: str) -> str:
+    """what the customer says now, as a ticket keeps it; the photos sent with it go with the case."""
+    sent = state.get("photos") or []
+    try:
+        kept = len(case_manager.attach(case_id, sent, ctx.backend)) if sent else 0
+    except BackendError:  # the words still go to the person
+        kept = 0
+    note = f" ({kept} photo{'s' if kept > 1 else ''} sent with this)" if kept else ""
+    return state["guard"].sanitised_text[:2000 - len(note)] + note
+
+
+def _answer(state: RunState, ctx: RunContext, span, case_id: str, ticket_id: str, back_to: str) -> None:
+    """the customer's words as the answer a person waits for: the case and its ticket go back to them. ActionRefused
+    when the case no longer waits."""
+    ctx.backend.answer_case(case_id, back_to)
+    words = _words(state, ctx, case_id)
+    try:
+        ctx.backend.ticket_event(ticket_id, {"type": "customer_answer", "text": words})
+    except ActionRefused as exc:  # answered already, in another chat: kept as a follow-up
+        span.set_attribute("hivemind.ticket.refused", exc.detail[:200])
+        ctx.backend.ticket_event(ticket_id, {"type": "customer_followup", "text": words})
+
+
+def _then_ask(reply: Reply, held: dict) -> Reply:
+    """the reply with a question that still waits after it, and its buttons."""
+    return reply.model_copy(update={
+        "text": reply.text + replies.PART_BREAK + question_of(held["pending"]),
+        "chips": [Chip(**chip) for chip in held.get("chips") or []],
+        "meta": {**reply.meta, "pending": held["pending"]}})
+
+
+def _chat(state: RunState) -> ChatState:
+    return state.get("chat") or ChatState()
 
 
 def _injection_check(ctx: RunContext, cleaned: str, written: str) -> tuple[str, str]:
@@ -179,7 +227,7 @@ def intake_node(state: RunState, runtime: Run) -> dict:
             recent = triage.recent_orders(ctx.backend)
             try:
                 result = intake.intake(cleaned, hint, pending, state.get("history", []), recent, ctx.llm,
-                                       state.get("photos"))
+                                       state.get("photos"), _chat(state))
             except AllUsedUp as exc:  # no model can read it today: a person reads it (a short busy spell still fails)
                 span.set_attribute("hivemind.intake.unread", str(exc)[:300])
                 if asked is not None:
@@ -196,7 +244,12 @@ def intake_node(state: RunState, runtime: Run) -> dict:
     if label != "none":
         result = result.model_copy(update={"issues": [
             i if i.injection_suspect else i.model_copy(update={"injection_suspect": label}) for i in result.issues]})
-    return {"recent_orders": recent, "intake": result, "todo": list(result.issues)}
+    update = {"recent_orders": recent, "intake": result, "todo": list(result.issues),
+              "worked": [conversation.left(i) for i in result.dropped]}
+    if result.stopped and after_intake({"intake": result}) == "triage":  # something else is answered after it
+        update["pieces"] = [Reply(kind="dropped", text=replies.DROPPED_FIRST)]
+        ctx.out.part_done(replies.DROPPED_FIRST)
+    return update
 
 
 def after_intake(state: RunState) -> str:
@@ -205,13 +258,15 @@ def after_intake(state: RunState) -> str:
     result = state["intake"]
     if result.ask_again:
         return "ask_again"
-    if result.language != "en" or result.scope != "in_scope" or result.needs_clarification:
+    if result.language != "en" or result.scope != "in_scope" or result.needs_clarification or not result.issues:
         return "fixed_reply"
     return "triage"
 
 
 def question_of(pending: dict) -> str:
     """the words of our open question (a question asked before they were kept is worded again)."""
+    if pending.get("asks") == "info_for_person":
+        return replies.question_from_person(pending["question"])
     if pending.get("question"):
         return pending["question"]
     if pending.get("asks") == "coupon_code":
@@ -223,19 +278,13 @@ def question_of(pending: dict) -> str:
     return replies.which_order(pending["case_type"])
 
 
-def _open_question(state: RunState) -> tuple[list[Chip], dict]:
-    return [Chip(**chip) for chip in state.get("pending_chips") or []], {"pending": state["pending"]}
-
-
 def ask_again_node(state: RunState, runtime: Run) -> dict:
-    """the message does not answer our question: the same question once more, with its buttons; the next message
-    that does not answer it is read as a new one (intake.keep_waiting)."""
+    """the message is about our question and does not answer it: the same question again, with its buttons."""
     with runtime.context.tracer.capability("fixed_reply") as span:
         span.set_attribute("hivemind.reply.kind", "ask_again")
-        chips, meta = _open_question(state)
-        meta["pending"] = {**meta["pending"], "asked_again": True}
         return {"reply": Reply(kind="ask_again", text=replies.ask_again(question_of(state["pending"])),
-                               chips=chips, meta=meta)}
+                               chips=[Chip(**chip) for chip in state.get("pending_chips") or []],
+                               meta={"pending": state["pending"]})}
 
 
 def fixed_reply_node(state: RunState, runtime: Run) -> dict:
@@ -245,9 +294,7 @@ def fixed_reply_node(state: RunState, runtime: Run) -> dict:
     with runtime.context.tracer.capability("fixed_reply") as span:
         reply = _fixed_reply(state)
         if result.still_waiting and state.get("pending"):  # our question went unanswered: it follows the reply
-            chips, meta = _open_question(state)
-            reply = Reply(kind=reply.kind, text=reply.text + replies.PART_BREAK + question_of(state["pending"]),
-                          chips=chips, meta=meta)
+            reply = _then_ask(reply, {"pending": state["pending"], "chips": state.get("pending_chips")})
             span.set_attribute("hivemind.reply.question_follows", True)
         span.set_attribute("hivemind.reply.kind", reply.kind)
         return {"reply": reply}
@@ -260,18 +307,37 @@ TO_A_PERSON = {"safety": replies.SAFETY, "legal": replies.LEGAL, "unread": repli
 def _for_a_person(state: RunState, runtime: Run, scope: str) -> dict:
     """a safety or legal message (high priority), or one no model could read: a case of its own, straight to a
     person with a ticket; the customer's words go with it. when the business cannot open it, the customer is
-    pointed to the app's help."""
+    pointed to the app's help. a question of ours stays open: it is not put under a safety or legal reply, and
+    follows one about a message no model could read (its buttons need none)."""
+    return _with_open_question(state, _case_for_a_person(state, runtime, scope), follows=scope == "unread")
+
+
+def _with_open_question(state: RunState, update: dict, follows: bool) -> dict:
+    if not state.get("pending"):
+        return update
+    reply = update["reply"]
+    held = {"pending": state["pending"], "chips": state.get("pending_chips")}
+    return {**update, "reply": _then_ask(reply, held) if follows else reply.model_copy(
+        update={"meta": {**reply.meta, "pending": state["pending"]}})}
+
+
+def _case_for_a_person(state: RunState, runtime: Run, scope: str) -> dict:
     ctx = runtime.context
-    words = state["guard"].sanitised_text
     with ctx.tracer.capability("escalation_ticketing") as span:
         span.set_attribute("hivemind.reply.kind", scope)
         try:
             row = ctx.backend.open_case(scope, None)
-            if row["state"] in case_manager.WITH_A_PERSON:  # already with a person: the message joins its ticket
-                if row.get("ticket_id"):
-                    ctx.backend.ticket_event(row["ticket_id"], {"type": "customer_followup", "text": words[:2000]})
+            asked = row["state"] == "AWAITING_CUSTOMER" and bool(row.get("ticket_id"))  # in a chat they have left
+            if asked:  # they hear this at once, whatever they asked
+                _answer(state, ctx, span, row["case_id"], row["ticket_id"], "ESCALATED")
+            if asked or row["state"] in case_manager.WITH_A_PERSON:  # the message joins the case's ticket
+                if row.get("ticket_id") and not asked:
+                    ctx.backend.ticket_event(row["ticket_id"], {"type": "customer_followup",
+                                                                "text": _words(state, ctx, row["case_id"])})
                 return {"reply": Reply(kind=scope, text=replies.STILL_WITH_PERSON, case_id=row["case_id"],
-                                       case_state=row["state"])}
+                                       case_state="ESCALATED" if asked else row["state"]),
+                        "worked": _noted(scope, row)}
+            words = _words(state, ctx, row["case_id"])
             identity = state["identity"]
             handover = {"case_id": row["case_id"], "case_type": scope, "order_id": None,
                         "conversation_id": state["conversation_id"], "customer_id": identity.customer_id,
@@ -285,7 +351,14 @@ def _for_a_person(state: RunState, runtime: Run, scope: str) -> dict:
             return {"reply": Reply(kind=scope, text=NO_TICKET[scope])}
         span.set_attribute("hivemind.case_id", row["case_id"])
         return {"reply": Reply(kind=scope, text=TO_A_PERSON[scope], case_id=row["case_id"], case_state="ESCALATED"),
-                "handovers": [handover]}
+                "handovers": [handover], "worked": _noted(scope, row)}
+
+
+def _noted(scope: str, row: dict) -> list[Problem]:
+    """a safety or legal message's case, for the chat's state; what an unread message is about is not known."""
+    if scope not in ("safety", "legal"):
+        return []
+    return [Problem(case_type=scope, case_id=row["case_id"], ticket_id=row.get("ticket_id"), stands="with_a_person")]
 
 
 def unread_node(state: RunState, runtime: Run) -> dict:
@@ -304,6 +377,8 @@ def _fixed_reply(state: RunState) -> Reply:
         kind, text = "safety", replies.SAFETY
     elif result.scope == "legal":
         kind, text = "legal", replies.LEGAL
+    elif result.stopped:
+        kind, text = "dropped", replies.DROPPED
     elif result.scope == "small_talk":
         thanks = intake.THANKS.match(state["guard"].sanitised_text)
         kind, text = ("thanks", replies.THANKS) if thanks else ("greeting", replies.GREETING)
@@ -317,7 +392,8 @@ def _claim_words(issue: Issue) -> dict:
     the system orders, kept with a question so the answer does not lose it."""
     return {"items_mentioned": issue.items_mentioned, "claimed_amount_paise": issue.claimed_amount_paise,
             "money_to": issue.money_to, "wrong_item": issue.wrong_item, "photo_ids": issue.photo_ids,
-            "photo_asked": issue.photo_asked, "injection_suspect": issue.injection_suspect}
+            "photo_asked": issue.photo_asked, "injection_suspect": issue.injection_suspect,
+            "all_items": issue.all_items, "to_confirm": issue.to_confirm}
 
 
 def _question(result: triage.Triage, issue: Issue, backend: BackendClient) -> Reply:
@@ -344,6 +420,12 @@ def _question(result: triage.Triage, issue: Issue, backend: BackendClient) -> Re
                    **_claim_words(issue.model_copy(update={"photo_asked": True}))}
         return Reply(kind="ask_photo", text=text, chips=replies.photo_chips(issue.case_type, issue.order_id),
                      meta={"pending": pending})
+    if result.ask == "cancel":
+        text = replies.ask_cancel(issue.order_id)
+        pending = {"asks": "cancel", "case_type": issue.case_type, "order_id": issue.order_id, "queue": [],
+                   "question": text, **_claim_words(issue)}
+        return Reply(kind="ask_cancel", text=text, chips=replies.cancel_chips(issue.order_id),
+                     meta={"pending": pending})
     text = replies.which_coupon(issue.order_id)
     pending = {"asks": "coupon_code", "case_type": issue.case_type, "order_id": issue.order_id, "queue": [],
                "question": text, **_claim_words(issue)}
@@ -352,14 +434,18 @@ def _question(result: triage.Triage, issue: Issue, backend: BackendClient) -> Re
 
 def triage_node(state: RunState, runtime: Run) -> dict:
     """takes the next issue and settles its order (and coupon). an issue that needs a question waits for it; the
-    same problem twice in one message is worked once."""
-    ctx = runtime.context
+    same problem twice in one message is worked once. one this chat worked before is linked to its case, and keeps
+    the flag of an earlier message about it that tried to give the system orders."""
+    ctx, chat = runtime.context, _chat(state)
     issue, rest = state["todo"][0], state["todo"][1:]
-    update: dict = {"todo": rest, "issue": None, "case": None, "finding": None, "policy": None, "piece": None,
-                    "fact_sheet": None, "decision": None, "unconfirmed": None, "acted": None}
+    update: dict = {"todo": rest, "issue": None, "claimed": [], "case": None, "finding": None, "policy": None,
+                    "piece": None, "fact_sheet": None, "decision": None, "unconfirmed": None, "acted": None}
     with ctx.tracer.capability("triage") as span:
-        result = triage.triage(issue, state["recent_orders"], ctx.backend)
+        result = triage.triage(issue, state["recent_orders"], ctx.backend, chat)
         issue = result.issue
+        flag = conversation.flagged(chat, issue)
+        if flag and issue.injection_suspect is None:
+            issue = issue.model_copy(update={"injection_suspect": flag})
         span.set_attribute("hivemind.case_type", issue.case_type)
         if result.no_orders:
             if not any(p.kind == "no_orders" for p in state.get("pieces", [])):
@@ -376,11 +462,19 @@ def triage_node(state: RunState, runtime: Run) -> dict:
             span.set_attribute("hivemind.triage.asks", result.ask)
             return update
         key = f"{issue.case_type}:{issue.order_id}"
+        before = conversation.linked(chat, issue, result.claimed)
+        if issue.wants in ("update", "why") and issue.follows:
+            key += f":{issue.wants}"
+        elif conversation.is_another(chat, issue, result.claimed):
+            issue = issue.model_copy(update={"another": True, "follows": None})
+            key += ":another"
+        elif before is not None:
+            issue = issue.model_copy(update={"follows": before.case_id})
         if key in state.get("seen", []):
             span.set_attribute("hivemind.triage.same_as_before", True)
             return update
         set_output(span, issue.model_dump())
-        return {**update, "issue": issue, "seen": state.get("seen", []) + [key]}
+        return {**update, "issue": issue, "claimed": result.claimed, "seen": state.get("seen", []) + [key]}
 
 
 def after_triage(state: RunState) -> str:
@@ -389,23 +483,78 @@ def after_triage(state: RunState) -> str:
     return "triage" if state.get("todo") else "reply"
 
 
+def _add_to_ticket(state: RunState, ctx: RunContext, span, case_id: str, ticket_id: str | None) -> str:
+    """what the customer says now goes to the person deciding; the reply says so."""
+    if ticket_id:
+        try:
+            ctx.backend.ticket_event(ticket_id, {"type": "customer_followup", "text": _words(state, ctx, case_id)})
+            return replies.STILL_WITH_PERSON
+        except ActionRefused as exc:
+            span.set_attribute("hivemind.ticket.refused", exc.detail[:200])
+    return replies.ALREADY_WITH_PERSON
+
+
+def _how_it_stands(state: RunState, ctx: RunContext, span) -> dict | None:
+    """the answer to "any update?" or "why?" about a case this chat worked, when nothing needs to be looked at again:
+    what was done, or the message added to the ticket of the person who has it. none: the case is read again (where is
+    my order, a coupon, an action not confirmed yet, a case whose ticket this chat does not know)."""
+    issue = state["issue"]
+    known = conversation.by_case(_chat(state), issue.follows) if issue.wants in ("update", "why") else None
+    if known is None or known.stands in ("answered", "pending") or (
+            known.stands == "with_a_person" and not known.ticket_id):
+        return None
+    case = CaseRef(case_id=known.case_id, case_type=known.case_type, order_id=known.order_id, opened=False,
+                   state="AWAITING_HUMAN" if known.stands == "with_a_person" else "RESOLVED",
+                   ticket_id=known.ticket_id)
+    span.set_attribute("hivemind.case_id", case.case_id)
+    if known.stands == "with_a_person":
+        return {"case": case, "piece": Reply(kind="already_with_person",
+                                             text=_add_to_ticket(state, ctx, span, case.case_id, known.ticket_id))}
+    meta: dict = {"stands": known.stands}
+    if known.stands == "refunded" and issue.wants == "why":
+        text = replies.refund_because(known.order_id, known.amount_paise or 0, known.reason)
+    elif known.stands == "refunded":
+        text = replies.refund_stands(known.order_id, known.amount_paise or 0, known.paid_to, known.settled)
+    elif known.stands == "refused_by_a_person":
+        text = replies.refusal_stands(known.order_id, known.reason)
+    elif known.stands == "taken_up":
+        text = replies.taken_up(known.case_type)
+    elif known.case_type == "cancellation":
+        text, meta["facts"] = order_status.order_status(known.order_id, ctx.backend)
+    elif known.stands == "already_refunded":
+        text = replies.already_refunded(known.order_id, known.amount_paise or 0)
+    else:
+        text = replies.nothing_owed_payment(known.order_id)
+    return {"case": case, "piece": Reply(kind="how_it_stands", text=text, meta=meta)}
+
+
+def _asked_meanwhile(state: RunState, ctx: RunContext, span, case: CaseRef) -> dict:
+    """a person asked the customer about this case in a chat they have left: the question is asked here, and what they
+    say now joins the ticket. when that chat is gone, what they say now is the answer."""
+    asked = ctx.cases.asked_by_person(case.case_id)
+    if asked is not None:
+        _add_to_ticket(state, ctx, span, case.case_id, case.ticket_id)
+        return {"case": case, "piece": Reply(kind="person_asks", text=question_of(asked), meta={"pending": asked})}
+    _answer(state, ctx, span, case.case_id, case.ticket_id, "AWAITING_HUMAN")
+    return {"case": case.model_copy(update={"state": "AWAITING_HUMAN"}),
+            "piece": Reply(kind="already_with_person", text=replies.STILL_WITH_PERSON)}
+
+
 def case_manager_node(state: RunState, runtime: Run) -> dict:
     ctx = runtime.context
     with ctx.tracer.capability("case_manager") as span:
+        told = _how_it_stands(state, ctx, span)
+        if told is not None:
+            return told
         case = case_manager.open_case(state["issue"], ctx.backend, again=ctx.again)
         span.set_attribute("hivemind.case_id", case.case_id)
         span.set_attribute("hivemind.case.opened", case.opened)
         span.set_attribute("hivemind.case.disputes", case.disputes)
+        if case.state == "AWAITING_CUSTOMER" and case.ticket_id:
+            return _asked_meanwhile(state, ctx, span, case)
         if case.state in case_manager.WITH_A_PERSON:
-            text = replies.ALREADY_WITH_PERSON
-            if case.ticket_id:  # what the customer says now goes to the person deciding
-                try:
-                    ctx.backend.ticket_event(case.ticket_id, {"type": "customer_followup",
-                                                              "text": state["guard"].sanitised_text[:2000]})
-                    text = replies.STILL_WITH_PERSON
-                except ActionRefused as exc:
-                    span.set_attribute("hivemind.ticket.refused", exc.detail[:200])
-            return {"case": case, "piece": Reply(kind="already_with_person", text=text)}
+            return {"case": case, "piece": Reply(kind="already_with_person", text=_add_to_ticket(
+                state, ctx, span, case.case_id, case.ticket_id))}
         lease = None if case_manager.in_hand(case) else ctx.cases.acquire(case.case_id)
         if lease is None:
             span.set_attribute("hivemind.case.busy", True)
@@ -438,9 +587,11 @@ def after_case_manager(state: RunState) -> str:
 
 
 def order_status_node(state: RunState, runtime: Run) -> dict:
-    ctx = runtime.context
+    ctx, issue = runtime.context, state["issue"]
+    before = conversation.by_case(_chat(state), state["case"].case_id)
     with ctx.tracer.capability("order_status") as span:
-        text, facts = order_status.order_status(state["issue"].order_id, ctx.backend)
+        text, facts = order_status.order_status(issue.order_id, ctx.backend, why=issue.wants == "why",
+                                                told=before is not None and before.late_min is not None)
         set_output(span, facts)
         return {"piece": Reply(kind="order_status", text=text, case_state="RESOLVED", meta={"facts": facts})}
 
@@ -977,35 +1128,43 @@ def close_case_node(state: RunState, runtime: Run) -> dict:
         ctx.cases.release(case.case_id)
         span.set_attribute("hivemind.case_id", case.case_id)
         span.set_attribute("hivemind.case.state", case.state)
-        ctx.out.part_done(piece.text)
+        if piece.kind != "person_asks":  # a question is shown last (reply_node)
+            ctx.out.part_done(piece.text)
         return {**update, "case": case,
+                "worked": [conversation.worked(_chat(state), state["issue"], state.get("claimed") or [], case, piece)],
                 "pieces": [piece.model_copy(update={"case_id": case.case_id, "case_state": case.state})]}
 
 
 def reply_node(state: RunState, runtime: Run) -> dict:
-    """one reply: the parts in the order of the issues, then the question, if any."""
+    """one reply: the parts in the order of the issues, then one question, if any: a person's before ours, each
+    other question waiting in the one before it."""
     ctx = runtime.context
-    parts = list(state.get("pieces", []))
-    ask = state.get("ask")
-    if not parts and ask is None:  # cannot happen: every issue adds a part or a question; kept as a guard
+    pieces, ask = list(state.get("pieces", [])), state.get("ask")
+    parts = [p for p in pieces if p.kind != "person_asks"]
+    asks = [p for p in pieces if p.kind == "person_asks"] + ([ask] if ask is not None else [])
+    if not pieces and ask is None:  # cannot happen: every issue adds a part or a question; kept as a guard
         return {"reply": Reply(kind="clarify", text=replies.CLARIFY)}
-    if len(parts) + (ask is not None) == 1:
-        return {"reply": parts[0] if parts else ask}
+    if len(parts) + len(asks) == 1:
+        return {"reply": (parts + asks)[0]}
     with ctx.tracer.capability("reply") as span:
-        cases = [p for p in parts if p.case_id]
+        cases = [p for p in pieces if p.case_id]
         meta: dict = {"parts": [{"kind": p.kind, "case_id": p.case_id, "case_state": p.case_state, "meta": p.meta}
-                                for p in parts]}
+                                for p in pieces]}
         if ask is not None:
             if ask.text == replies.which_order():  # after other parts, say which problem the question is about
                 ask = ask.model_copy(update={"text": replies.which_order(ask.meta["pending"]["case_type"])},
                                      deep=True)
                 ask.meta["pending"]["question"] = ask.text
-            meta["pending"] = ask.meta["pending"]
+                asks[-1] = ask
             meta["parts"].append({"kind": ask.kind, "case_id": None, "case_state": None, "meta": {}})
-        text = replies.PART_BREAK.join([p.text for p in parts] + ([ask.text] if ask else []))
-        ctx.out.finish(runtime.stream_writer, [ask.text] if ask else [])
+        first = asks[0] if asks else None
+        if first is not None:
+            meta["pending"] = conversation.in_turn([{"pending": q.meta["pending"], "chips": [
+                c.model_dump() for c in q.chips]} for q in asks])["pending"]
+        text = replies.PART_BREAK.join([p.text for p in parts] + ([first.text] if first else []))
+        ctx.out.finish(runtime.stream_writer, [first.text] if first else [])
         span.set_attribute("hivemind.reply.parts", len(meta["parts"]))
-        return {"reply": Reply(kind="several", text=text, chips=ask.chips if ask else [],
+        return {"reply": Reply(kind="several", text=text, chips=first.chips if first else [],
                                case_id=cases[0].case_id if cases else None,
                                case_state=cases[0].case_state if cases else None, meta=meta)}
 
@@ -1041,7 +1200,7 @@ def build_graph():
 
     graph.add_edge(START, "input_guard")
     graph.add_conditional_edges("input_guard", after_guard, ["pass_answer", "intake"])
-    graph.add_edge("pass_answer", END)
+    graph.add_conditional_edges("pass_answer", after_pass_answer, [END, "intake"])
     graph.add_conditional_edges("intake", after_intake, ["ask_again", "fixed_reply", "unread", "triage"])
     graph.add_edge("fixed_reply", END)
     graph.add_edge("unread", END)

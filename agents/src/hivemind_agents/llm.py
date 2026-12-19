@@ -266,6 +266,7 @@ def strict_schema(schema: type[BaseModel]) -> dict[str, Any]:
 class GroqClient:
     """groq's api (openai-style chat completions) over plain http. answers in a shape use groq's strict mode."""
 
+    NAME = "groq"
     URL = "https://api.groq.com/openai/v1/chat/completions"
 
     def __init__(self, key: str, http: httpx.Client | None = None):
@@ -284,30 +285,31 @@ class GroqClient:
         return body
 
     def generate(self, model, system, prompt, temperature, schema, timeout_s, images=None):
+        name = self.NAME
         if images:
-            raise RuntimeError("groq: no job here sends photos to groq")
+            raise RuntimeError(f"{name}: no job here sends photos to {name}")
         try:
             response = self._http.post(self.URL, json=self.body(model, system, prompt, temperature, schema),
                                        headers=self._auth, timeout=timeout_s)
         except httpx.TimeoutException as exc:
-            raise ProviderTimeout(f"groq: {type(exc).__name__}") from exc
+            raise ProviderTimeout(f"{name}: {type(exc).__name__}") from exc
         except httpx.HTTPError as exc:  # no connection: like busy, worth one more try
-            raise ProviderBusy(f"groq: {type(exc).__name__}") from exc
+            raise ProviderBusy(f"{name}: {type(exc).__name__}") from exc
         code = response.status_code
         if code == 504:
-            raise ProviderTimeout(f"groq: http {code}")
+            raise ProviderTimeout(f"{name}: http {code}")
         if code == 429 and "per day" in response.text.lower():  # "on tokens per day (TPD)" or "requests per day"
-            raise QuotaUsedUp(f"groq: http {code} [per day]: {response.text[:200]}", retry_after(response))
-        if code == 429:  # groq's 429 is a limit reached; not the day's, so the minute's (requests or tokens)
-            raise MinuteFull(f"groq: http {code} [per minute]: {response.text[:200]}", retry_after(response))
+            raise QuotaUsedUp(f"{name}: http {code} [per day]: {response.text[:200]}", retry_after(response))
+        if code == 429:  # a limit reached; not the day's, so the minute's (requests or tokens)
+            raise MinuteFull(f"{name}: http {code} [per minute]: {response.text[:200]}", retry_after(response))
         if code in BUSY_CODES:
-            raise ProviderBusy(f"groq: http {code}: {response.text[:200]}")
+            raise ProviderBusy(f"{name}: http {code}: {response.text[:200]}")
         if code == 400 and schema is not None:
             failed = self._failed_generation(response)
             if failed is not None:  # groq refused the model's own answer for its shape: the router checks it
                 return Completion(failed)  # and, if it is wrong, asks once more (small set 2026-11-13: "false")
         if code >= 400:
-            raise RuntimeError(f"groq: http {code}: {response.text[:300]}")
+            raise RuntimeError(f"{name}: http {code}: {response.text[:300]}")
         data = response.json()
         usage = data.get("usage") or {}
         return Completion(data["choices"][0]["message"].get("content") or "", usage.get("prompt_tokens"),
@@ -325,10 +327,26 @@ class GroqClient:
         return error["failed_generation"]
 
     def stream(self, model, system, prompt, temperature, on_done, timeout_s):
-        """no job streams from groq yet: the answer comes whole, as one piece."""
+        """no job streams from an openai-style api here: the answer comes whole, as one piece."""
         done = self.generate(model, system, prompt, temperature, None, timeout_s)
         yield done.text
         on_done(done)
+
+
+class NvidiaClient(GroqClient):
+    """nvidia's api catalog, the same openai-style chat completions and strict answers in a shape as groq. its free
+    use is a trial, for testing and evaluation."""
+
+    NAME = "nvidia"
+    URL = "https://integrate.api.nvidia.com/v1/chat/completions"
+    MAX_TOKENS = 8192  # reasoning and answer together, set rather than left to the catalog's default
+
+    @staticmethod
+    def body(model: str, system: str, prompt: str, temperature: float,
+             schema: type[BaseModel] | None) -> dict[str, Any]:
+        body = GroqClient.body(model, system, prompt, temperature, schema)
+        body["max_tokens"] = NvidiaClient.MAX_TOKENS
+        return body
 
 
 def provider_clients(models: ModelSettings) -> dict[str, Callable[[], ProviderClient]]:
@@ -340,7 +358,10 @@ def provider_clients(models: ModelSettings) -> dict[str, Callable[[], ProviderCl
     def groq() -> ProviderClient:
         return GroqClient(env(models.key_envs["groq"]))
 
-    return {"google": google, "groq": groq}
+    def nvidia() -> ProviderClient:
+        return NvidiaClient(env(models.key_envs["nvidia"]))
+
+    return {"google": google, "groq": groq, "nvidia": nvidia}
 
 
 class ModelRouter:

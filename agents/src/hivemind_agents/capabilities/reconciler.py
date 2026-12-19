@@ -47,6 +47,7 @@ FACTS_CHARS = 400  # a finding's facts as shown to the model, at most
 CLAIM_PART = {
     "payment_failed": "money was taken that should not have been (a failed payment not returned, or a payment "
                       "taken twice)",
+    "refund": "money is owed back on the order (a payment taken twice, or a failed payment not returned)",
     "offers_coupons": "the coupon gave less off than it should have, or was wrongly refused",
 }
 

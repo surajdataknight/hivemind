@@ -58,6 +58,10 @@ ALREADY_WITH_PERSON = ("This is already recorded for a person in customer care t
 CLARIFY = (f"I want to get this right. Is it about an order: {CAN_HELP_WITH}? Tell me a little more about what "
            "happened.")
 
+# the customer leaves a problem, or our question about it: alone, and before the other parts of a reply
+DROPPED = "Okay, I've left that. If anything else comes up with an order, just tell me."
+DROPPED_FIRST = "Okay, I've left that."
+
 CASE_BUSY = "I'm already looking into this. Please ask me again in a couple of minutes."
 
 # between the parts of one reply that answers several problems
@@ -181,6 +185,17 @@ def photo_chips(case_type: str, order_id: str) -> list[Chip]:
     return [Chip(label=NO_PHOTO_CHIP, text=NO_PHOTO_CHIP, intent=IntentHint(case_type=case_type, order_id=order_id))]
 
 
+CANCEL_CHIP = "Yes, cancel it"
+
+
+def ask_cancel(order_id: str) -> str:
+    return f"Do you want me to cancel order {order_id}? If not, just tell me what you need."
+
+
+def cancel_chips(order_id: str) -> list[Chip]:
+    return [Chip(label=CANCEL_CHIP, text=CANCEL_CHIP, intent=IntentHint(case_type="cancellation", order_id=order_id))]
+
+
 def ask_again(question: str) -> str:
     """our question once more, when the customer's message did not answer it."""
     return f"Sorry, I couldn't tell the answer from that. {question}"
@@ -239,6 +254,37 @@ def rejected(case_type: str, order_id: str | None, reason: str) -> str:
 
 def question_from_person(question: str) -> str:
     return f"A person in customer care looking at your case asks: {question}"
+
+
+# how a problem this chat already worked stands, when the customer asks again ("any update?", "why?")
+
+PAID_BECAUSE = {
+    "proven": "the order's records show the problem",
+    "benefit_of_doubt": "the records couldn't confirm it either way, so it was given as a goodwill gesture",
+    "payment_error": "the payment records show money was taken that should not have been",
+    "person": "a person in customer care looked at it and approved it",
+}
+
+
+def refund_stands(order_id: str | None, amount_paise: int, paid_to: str | None, settled: bool) -> str:
+    on = f" on order {order_id}" if order_id else ""
+    if paid_to == "wallet":
+        return f"It's done: {rupees(amount_paise)}{on} was added to your {BUSINESS_NAME} wallet."
+    bank = "and the bank has completed it" if settled else "and the bank can take a few business days to show it"
+    return f"It's done: {rupees(amount_paise)}{on} was refunded to your original payment method, {bank}."
+
+
+def refund_because(order_id: str | None, amount_paise: int, reason: str | None) -> str:
+    on = f" on order {order_id}" if order_id else ""
+    because = PAID_BECAUSE.get(reason, "the checks on the order allowed it")
+    return f"The {rupees(amount_paise)}{on} was paid back because {because}."
+
+
+def refusal_stands(order_id: str | None, reason: str | None) -> str:
+    on = f" on order {order_id}" if order_id else ""
+    return (f"A person in customer care looked at your case{on} and did not approve a refund, because "
+            f"{REJECT_WORDS.get(reason, REJECT_WORDS['cannot_be_confirmed'])}. If you think that's wrong, tell me and "
+            "it will be looked at again.")
 
 
 ANSWER_PASSED_ON = "Thank you. I've passed your answer to the person looking at your case; their update will come here."

@@ -145,4 +145,7 @@ def load() -> PiiFinder:
     def addresses(text: str) -> Raw:
         return [(e["start"], e["end"], e["entity_group"], float(e["score"])) for e in tagger(text)]
 
-    return PiiFinder([(names, NAMES.labels), (addresses, ADDRESSES.labels)])
+    finder = PiiFinder([(names, NAMES.labels), (addresses, ADDRESSES.labels)])
+    # the models' first read takes seconds, so it is made here and not on a customer's first message
+    finder("hello, my order from yesterday has not come yet")
+    return finder

@@ -8,4 +8,4 @@ build/
 *.egg-info/
 node_modules/
 # evaluation run reports (hm-evals --out)
-evals-*.json
+evals-*

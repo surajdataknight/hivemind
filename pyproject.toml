@@ -42,4 +42,4 @@ markers = [
     "pii_models: the guard's two local models: runs only when --pii-models is given",
 ]
 addopts = "--import-mode=importlib"
-pythonpath = ["agents/tests", "backend/tests"]
+pythonpath = ["agents/tests", "backend/tests", "evals/tests"]

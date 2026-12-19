@@ -170,7 +170,10 @@ def test_a_dispute_that_the_rules_pay_is_reviewed_and_paid_under_its_own_key(cha
     words = other["name"].split("(")[0].split(" ", 1)[1].lower()
     chat = chat_as(fault["customer_id"])
     assert say_claim(chat, model, fault, "coriander")["message"]["kind"] == "refunded"
-    again = say_claim(chat, model, fault, words)
+    model.intakes += [draft(issues=[issue("item_missing_or_wrong", order_id=fault["order_id"],
+                                          items=["coriander", words])], sentiment="negative"), NO_EXTRA_CHECKS]
+    model.reconciles.append(careful_sheet)
+    again = chat.say(f"No, the coriander and the {words} were both missing from {fault['order_id']}.")
     (case,) = cases()
     body = record_of_last(rows, case["case_id"])
     assert body["review"]["gate"] == ["review: the customer disputes an earlier outcome"], body.get("route_why")
@@ -178,6 +181,20 @@ def test_a_dispute_that_the_rules_pay_is_reviewed_and_paid_under_its_own_key(cha
                 case["case_id"])  # both on the same simulated minute: their times tie
     assert [p["idempotency_key"] for p in paid] == [f"{case['case_id']}:remedy:1", f"{case['case_id']}:remedy:2"]
     assert again["message"]["kind"] in ("refunded", "wallet_credited")
+
+
+def test_other_items_of_the_order_are_a_claim_of_their_own_not_a_dispute(chat_as, data, model, cases, rows):
+    fault = data.fault("missing_item", "store_miss")
+    other = next(x for x in data.t["orders.order_lines"] if x["order_id"] == fault["order_id"] and x["line_no"] != 1)
+    chat = chat_as(fault["customer_id"])
+    assert say_claim(chat, model, fault, "coriander")["message"]["kind"] == "refunded"
+    again = say_claim(chat, model, fault, other["name"].split("(")[0].split(" ", 1)[1].lower())
+    first, second = sorted(cases(), key=lambda c: c["case_id"] == again["message"]["case_id"])
+    assert "REOPENED" not in [e[1] for e in events_of(rows, first["case_id"])]
+    paid = [rows("select idempotency_key from refunds_wallet.refunds where case_id = %s", c["case_id"])
+            for c in (first, second)]
+    assert [[p["idempotency_key"] for p in x] for x in paid] == [
+        [f"{first['case_id']}:remedy:1"], [f"{second['case_id']}:remedy:1"]]
 
 
 def record_of_last(rows, case_id) -> dict:

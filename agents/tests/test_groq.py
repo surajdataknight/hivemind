@@ -9,7 +9,8 @@ import pytest
 from hivemind_agents import settings, tracing
 from hivemind_agents.contracts import PlanV1
 from hivemind_agents.llm import (LIMIT_DROPS, Completion, GroqClient, LLMUnavailable, MinuteFull, ModelRouter,
-                                 ProviderBusy, ProviderTimeout, QuotaUsedUp, provider_clients, strict_schema)
+                                 NvidiaClient, ProviderBusy, ProviderTimeout, QuotaUsedUp, provider_clients,
+                                 strict_schema)
 from test_answer_shapes import SHAPES
 
 PLAN = {"tasks": [{"task_id": "t1", "capability": "bags", "params": {"order_id": None, "code": None},
@@ -194,16 +195,44 @@ def test_no_answer_in_time_is_a_timeout_and_no_connection_is_busy():
     assert not isinstance(caught.value, ProviderTimeout)
 
 
+def nvidia(handler) -> NvidiaClient:
+    return NvidiaClient("nvapi-test", http=httpx.Client(transport=httpx.MockTransport(handler)))
+
+
+def test_nvidia_gets_the_same_strict_request_at_its_own_address_with_a_set_length():
+    seen = []
+    done = nvidia(answering(json.dumps(PLAN), seen)).generate("nvidia/nemotron", "sys", "prompt", 0.0, PlanV1, 45)
+    (request,) = seen
+    body = json.loads(request.content)
+    assert request.url == NvidiaClient.URL and request.headers["Authorization"] == "Bearer nvapi-test"
+    assert body["max_tokens"] == NvidiaClient.MAX_TOKENS
+    assert body["response_format"]["json_schema"]["strict"] is True
+    assert body["response_format"]["json_schema"]["schema"] == strict_schema(PlanV1)
+    assert "max_tokens" not in GroqClient.body("m", "s", "p", 0.0, None)
+    assert (done.input_tokens, done.output_tokens) == (900, 120)
+
+
+def test_nvidia_errors_name_nvidia_and_a_bad_gateway_is_busy():
+    with pytest.raises(ProviderBusy) as caught:
+        nvidia(lambda request: httpx.Response(502, text="Upstream request failed.")).generate("m", "s", "p", 0.0,
+                                                                                             None, 5)
+    assert str(caught.value).startswith("nvidia: http 502")
+    with pytest.raises(MinuteFull):
+        nvidia(lambda request: httpx.Response(429, text="Too Many Requests")).generate("m", "s", "p", 0.0, None, 5)
+    with pytest.raises(RuntimeError, match="nvidia: no job here sends photos"):
+        nvidia(answering("{}", [])).generate("m", "s", "p", 0.0, None, 5, images=[b"x"])
+
+
 def test_a_stream_from_groq_comes_whole():
     seen, finished = [], []
     pieces = list(client(answering("Hello.", seen)).stream("m", "s", "p", 0.3, finished.append, 20))
     assert pieces == ["Hello."] and finished[0].text == "Hello."
 
 
-# from a busy gemini to groq
+# from a busy groq to minimax at nvidia
 
 
-class Google:
+class Busy:
     def __init__(self):
         self.models = []
 
@@ -212,7 +241,7 @@ class Google:
         raise ProviderBusy("ServerError: 503 UNAVAILABLE high demand")
 
 
-class Groq:
+class Answers:
     def __init__(self):
         self.models = []
 
@@ -221,19 +250,28 @@ class Groq:
         return Completion(json.dumps(PLAN), 900, 120)
 
 
-def test_a_busy_groq_sends_the_case_lead_to_gemini_at_once():
-    busy, answers, waits = Google(), Groq(), []  # the fakes: one always busy, one that answers
+def test_a_busy_groq_sends_the_case_lead_to_minimax_at_nvidia_at_once():
+    busy, answers, waits = Busy(), Answers(), []  # the fakes: one always busy, one that answers
     r = ModelRouter(settings.load_models(), tracing.Tracer(tracing.make_provider(None)),
-                    {"groq": lambda: busy, "google": lambda: answers}, sleep=waits.append)
+                    {"groq": lambda: busy, "nvidia": lambda: answers}, sleep=waits.append)
     plan = r.structured("case_lead", "s", "p", PlanV1)
     assert plan.tasks[0].capability == "bags"
     assert (busy.models, answers.models, waits, r.fallbacks) == (
-        ["openai/gpt-oss-120b"], ["gemini-3.5-flash-lite"], [], 1)
+        ["openai/gpt-oss-120b"], ["minimaxai/minimax-m3.1-flash"], [], 1)
+
+
+def test_a_busy_groq_and_nvidia_send_the_case_lead_down_googles_chain():
+    busy, answers = Busy(), Answers()
+    r = ModelRouter(settings.load_models(), tracing.Tracer(tracing.make_provider(None)),
+                    {"groq": lambda: busy, "nvidia": lambda: busy, "google": lambda: answers}, sleep=lambda s: None)
+    assert r.structured("case_lead", "s", "p", PlanV1).tasks[0].capability == "bags"
+    assert busy.models == ["openai/gpt-oss-120b", "minimaxai/minimax-m3.1-flash"]
+    assert answers.models == ["gemini-3.5-flash-lite"]
 
 
 def test_with_no_groq_key_the_case_lead_gives_no_plan_and_says_why(monkeypatch):
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
-    google = Google()
+    google = Busy()
     providers = {**provider_clients(settings.load_models()), "google": lambda: google}
     r = ModelRouter(settings.load_models(), tracing.Tracer(tracing.make_provider(None)), providers,
                     sleep=lambda s: None)
@@ -241,11 +279,23 @@ def test_with_no_groq_key_the_case_lead_gives_no_plan_and_says_why(monkeypatch):
         r.structured("case_lead", "s", "p", PlanV1)
 
 
-def test_the_case_lead_is_groqs_gpt_oss_120b_and_its_fallback_googles_flash_lite():
+def test_with_no_nvidia_key_a_busy_groq_leaves_the_case_lead_with_no_plan_and_says_why(monkeypatch):
+    monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
+    busy = Busy()
+    providers = {**provider_clients(settings.load_models()), "groq": lambda: busy}
+    r = ModelRouter(settings.load_models(), tracing.Tracer(tracing.make_provider(None)), providers,
+                    sleep=lambda s: None)
+    with pytest.raises(LLMUnavailable, match="NVIDIA_API_KEY is not set"):
+        r.structured("case_lead", "s", "p", PlanV1)
+
+
+def test_the_case_lead_is_groqs_gpt_oss_120b_and_its_fallback_minimax_at_nvidia():
     for name in ("case_lead", "reconciler_complex", "resolution_planner_complex"):
         job = settings.load_models().job(name)
         assert (job.provider, job.model, job.fallback_provider, job.fallback) == (
-            "groq", "openai/gpt-oss-120b", "google", "gemini-3.5-flash-lite")
+            "groq", "openai/gpt-oss-120b", "nvidia", "minimaxai/minimax-m3.1-flash")
+        assert job.chain[0] == ("google", "gemini-3.5-flash-lite")
+    assert settings.load_models().job("reconciler_complex").total_s == 40
     assert settings.load_models().key_envs["groq"] == "GROQ_API_KEY"
 
 

@@ -391,7 +391,7 @@ def answer_which_item(chat, done: dict, m: Message, t: dict) -> list[dict]:
     if done["message"].get("kind") != "ask_items":
         return []
     if m.names == "all":
-        chat.say(", ".join(words_of(x) for x in t["lines"]))
+        chat.say(", ".join(x["name"] for x in t["lines"]))
         return t["lines"]
     line = t["line"] if m.names == "item" else t["lines"][0]
     chip = next(c for c in done["message"]["chips"] if c["label"] == line["name"])

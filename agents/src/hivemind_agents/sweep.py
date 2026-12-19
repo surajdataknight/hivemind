@@ -24,7 +24,7 @@ import time
 from datetime import timedelta
 from uuid import uuid4
 
-from hivemind_agents import replies
+from hivemind_agents import conversation, replies
 from hivemind_agents.backend_client import ActionRefused, BackendClient, BackendError
 from hivemind_agents.capabilities import action_gateway, communicator
 from hivemind_agents.case_store import LEASE_TTL, CaseStore
@@ -160,7 +160,8 @@ def _try_again(service: ChatService, kept: dict) -> str:
             done = communicator.refund_in_words(made, kept["parts"])
         deps.store.tell_confirmed(conversation_id, case_id, replies.confirmed(done), kind,
                                   {"action": made, "decision_record_id": made["decision_record_id"],
-                                   "sent_again": True})
+                                   "sent_again": True},
+                                  conversation.paid(made, conversation.basis_of(kept["parts"] or [])))
         return "told"
     finally:
         cases.close()

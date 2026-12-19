@@ -15,13 +15,13 @@ from dataclasses import dataclass
 from typing import Any, Callable
 from uuid import uuid4
 
-from hivemind_agents import replies
+from hivemind_agents import conversation, replies
 from hivemind_agents.backend_client import BackendClient, BackendError, Http, NotFound
 from hivemind_agents.capabilities.identity import IdentityVerifier, NotSignedIn
 from hivemind_agents.capabilities.input_guard import MAX_MESSAGE_CHARS, Finder, PiiVault, guard, known_details
 from hivemind_agents.capabilities.intake import HISTORY_TURNS
 from hivemind_agents.case_store import CaseStore
-from hivemind_agents.contracts import IntentHint, Reply
+from hivemind_agents.contracts import Chip, IntentHint, Reply
 from hivemind_agents.capabilities import reconciler
 from hivemind_agents.graph import NO_TICKET, RECURSION_LIMIT, RunContext, StopJudge, build_graph
 from hivemind_agents.llm import LLMUnavailable, ModelRouter
@@ -164,17 +164,18 @@ class ChatService:
 
     lock_for = _lock
 
-    def _hand_over(self, handovers: list[dict], span, prepared: set[str] = frozenset()) -> tuple[list[str], list[str]]:
-        """opens the ticket of each case the run handed to a person, outside the run (ticket_graph); (the tickets,
-        the cases whose ticket could not be opened). `prepared`: the cases whose hand-over the run saved."""
-        opened, failed = [], []
+    def _hand_over(self, handovers: list[dict], span, prepared: set[str] = frozenset()
+                   ) -> tuple[dict[str, str], list[str]]:
+        """opens the ticket of each case the run handed to a person, outside the run (ticket_graph); (the tickets by
+        case, the cases whose ticket could not be opened). `prepared`: the cases whose hand-over the run saved."""
+        opened, failed = {}, []
         for handover in handovers:
             if self.deps.tickets is None:
                 failed.append(handover["case_id"])
                 continue
             try:
                 waiting = self.deps.tickets.start(handover, prepared=handover["case_id"] in prepared)
-                opened.append(waiting["ticket_id"])
+                opened[handover["case_id"]] = waiting["ticket_id"]
             except Exception as exc:  # the reply still goes out; the sweep tries the saved hand-over again
                 span.set_attribute("hivemind.ticket.error", f"{handover['case_id']}: {type(exc).__name__}: {exc}"[:300])
                 failed.append(handover["case_id"])
@@ -247,7 +248,7 @@ class ChatService:
                 state = {"conversation_id": conversation_id, "identity": identity, "raw_text": text, "hint": hint,
                          "photos": list(dict.fromkeys(photos))[:3],
                          "history": store.recent_turns(conversation_id, HISTORY_TURNS, before=kept),
-                         "pending": asked.get("pending"),
+                         "chat": store.chat_state(conversation_id, before=kept), "pending": asked.get("pending"),
                          "pending_chips": asked.get("chips", []) if asked.get("pending") else []}
                 context = RunContext(backend=backend, llm=llm, vault=vault, tracer=deps.tracer, cases=cases,
                                      known=known, finder=deps.finder, stop_judge=deps.stop_judge,
@@ -268,6 +269,9 @@ class ChatService:
                 if sent_seq is None:
                     sent_seq = keep_customer_message(guard(text, vault, known, deps.finder))  # every find hidden
                 reply = Reply(kind="trouble", text=replies.TROUBLE)
+                if state.get("pending") and not state.get("worked"):  # our question still waits for its answer
+                    reply.chips = [Chip(**chip) for chip in state.get("pending_chips") or []]
+                    reply.meta = {"pending": state["pending"]}
                 emit({"type": "replace", "text": reply.text})
             except Exception:
                 for case_id in prepared:
@@ -284,7 +288,7 @@ class ChatService:
             if no_ticket and reply.kind in NO_TICKET:
                 reply = reply.model_copy(update={"text": NO_TICKET[reply.kind]})
             if tickets:
-                reply.meta = {**reply.meta, "tickets": tickets}
+                reply.meta = {**reply.meta, "tickets": list(tickets.values())}
             if no_ticket:
                 reply.meta = {**reply.meta, "no_ticket": no_ticket}
             reply.llm_calls = llm.calls
@@ -292,6 +296,13 @@ class ChatService:
                     "chips": [c.model_dump() for c in reply.chips]}
             if "intake" in state:
                 meta["intake"] = state["intake"].model_dump()
+            chat = store.chat_state(conversation_id)
+            for problem in state.get("worked", []):
+                if problem.case_id in tickets:
+                    problem = problem.model_copy(update={"ticket_id": tickets[problem.case_id]})
+                chat = conversation.add(chat, problem)
+            if chat.problems:
+                meta["state"] = chat.model_dump(mode="json", exclude_defaults=True)
             stored = store.add_message(conversation_id, "assistant", reply.text, reply.kind, case_id=reply.case_id,
                                        meta=meta)
             run_span.set_attribute("hivemind.reply.kind", reply.kind)

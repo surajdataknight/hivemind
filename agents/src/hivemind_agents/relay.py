@@ -58,7 +58,7 @@ class Relay:
             return  # a refund no chat is waiting on, or told already
         state = {"case_id": data["case_id"], "conversation_id": chat["conversation_id"], "event": event}
         self.ctx.tell(state, replies.refund_settled(data["order_id"], data["amount_paise"]), "refund_settled",
-                      {"refund_id": data["refund_id"]})
+                      {"settled": True}, {"refund_id": data["refund_id"]})
 
     def run(self, stop: threading.Event) -> None:
         """polls until stopped; a business that does not answer, or an event that could not be carried, is tried

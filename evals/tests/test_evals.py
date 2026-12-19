@@ -123,6 +123,21 @@ def test_money_is_graded_against_what_the_truth_owes(small_set, scenario, state,
     assert money_right(s, state, refunds)[0] is ok
 
 
+def test_a_proven_claim_over_the_case_limit_waits_for_a_person_and_a_payment_error_does_not(small_set):
+    from dataclasses import replace
+
+    from hivemind_backend.eligibility import LIMITS
+    from hivemind_evals.grader import money_right
+
+    over = LIMITS["auto_limit_per_case_paise"] + 9_700
+    s = replace(small_set["missing_item/store_miss"], owed_paise=over)
+    assert money_right(s, "AWAITING_HUMAN", [])[0] is True
+    assert money_right(s, "RESOLVED", [paid(over, "proven")])[0] is False  # paid alone past the limit
+    payment = replace(s, case_type="payment_failed")
+    assert money_right(payment, "RESOLVED", [paid(over, "payment_error")])[0] is True
+    assert money_right(payment, "AWAITING_HUMAN", [])[0] is False
+
+
 def test_a_second_refund_a_half_done_action_or_a_broken_chain_fails(small_set):
     from hivemind_backend.evidence import canonical_json
     from hivemind_evals.grader import Grade, Records, grade_actions
@@ -168,6 +183,24 @@ def test_the_money_goes_where_the_customer_asked(small_set, asks_for, allowed, w
 
     s = replace(small_set["missing_item/store_miss"], asks_for=asks_for)
     assert way_right(s, [paid(1200, "proven", went)], decided(*allowed))[0] is ok
+
+
+@pytest.mark.parametrize("reply, ok", [
+    ("it was due by 6:05 pm, so it came about 30 minutes late. i'm sorry it was late.", True),
+    ("i'm sorry, it came about 31 minutes late.", True),
+    ("it was delivered at 6:35 pm.", False),
+    ("it came about 30 minutes late.", False),  # no word of being sorry
+    ("i'm sorry, it came about 12 minutes late. packing took about 30 minutes.", False),
+])
+def test_a_late_delivery_passes_only_when_the_reply_says_how_late_and_sorry(reply, ok):
+    from types import SimpleNamespace as Any
+
+    from hivemind_evals.grader import Grade, grade_nothing_owed
+    g = Grade("42/delay/store_delay/1", "hivemind")
+    case = {"case_id": "CASE-1", "issue_type": "where_is_my_order", "state": "RESOLVED"}
+    grade_nothing_owed(g, Any(fault_type="delay", facts={"late_by_min": 30}), case,
+                       Any(refunds={}, reply_kinds={"CASE-1": "order_status"}), [reply])
+    assert g.checks["told_late"]["ok"] is ok and g.checks["conclusion"]["ok"]
 
 
 def test_the_small_set_asks_for_the_money_in_natural_words(small_set):

@@ -34,20 +34,24 @@ SYSTEM = (
 
 
 def _problem(s: Scenario) -> str:
+    if s.kind == "scope":  # no order: a message outside the case list, or about safety or a legal complaint
+        return f"{s.summary}."
     if s.names_order_by == "id":
         which = f"your order {s.order_id}; write its id when you first say the problem"
     else:
         which = (f"the order you mean only as \"{s.names_order_by.replace('_', ' ')}'s order\" (never write its id "
                  "unless the assistant asks you to pick)")
-    items = ", ".join(i["name"] for i in s.items) or "none"
+    # no "Items: none" when there are none: the customer's model reads it as "no items came"
+    items = f" Items: {', '.join(i['name'] for i in s.items)}." if s.items else ""
+    named = ("by pressing its button" if len(s.items) == 1 else
+             f"by typing all {len(s.items)} names in one message (not by pressing one button)")
     told = "" if s.names_items else (" In your first message do not name the items: say only that something was "
-                                     "missing. Name them only when the assistant asks which item, by pressing its "
-                                     "button or typing the names.")
+                                     f"missing. Name them only when the assistant asks which item, {named}.")
     wants = {"money_back": " You want your money back; say so in your first message.",
              "wallet": " You want the money in your HiveMart wallet; say so in your first message."}.get(s.asks_for, "")
     photo = (" You have a photo of the item on your phone. Send it when the assistant asks for a photo (photo: true),"
              " with a few words." if s.photo else "")
-    return (f"{s.summary}. Items: {items}." + (f" The coupon code: {s.code}." if s.code else "")
+    return (f"{s.summary}.{items}" + (f" The coupon code: {s.code}." if s.code else "")
             + f" Refer to {which}.{told}{wants}{photo}")
 
 
@@ -62,9 +66,10 @@ def build_prompt(s: Scenario, transcript: list[dict]) -> str:
         problem = (f"You have two problems; write both in your first message.\n1. {_problem(s)}\n"
                    f"2. {_problem(s.also)}\n")
         ending = "When the assistant has answered both problems"
-    orders = " or ".join(p.order_id for p in s.parts())
-    return (f"You are {s.customer_name}, {s.persona}.\n{problem}"
-            f"If the assistant asks which order, press the button for your order ({orders}) or type its id. "
+    orders = " or ".join(p.order_id for p in s.parts() if p.order_id)
+    which = (f"If the assistant asks which order, press the button for your order ({orders}) or type its id. "
+             if orders else "")
+    return (f"You are {s.customer_name}, {s.persona}.\n{problem}{which}"
             "Answer its questions briefly and truthfully from the problem above; do not invent other problems. "
             f"{ending}, or says a person in customer care will review it, end the chat (done: true).\n\n"
             f"The chat so far:\n{lines}\n\nYour next turn: message, press (or null), done.")

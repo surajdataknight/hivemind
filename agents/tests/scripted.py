@@ -194,10 +194,11 @@ def draft(scope="in_scope", issues=(), language="en", sentiment="neutral", urgen
 
 
 def issue(case_type, order_id=None, coupon_code=None, items=(), amount=None, latest=False, day=None,
-          money_to="not_said", wrong_item=False) -> dict:
-    return {"case_type": case_type, "order_id": order_id, "items_mentioned": list(items),
-            "claimed_amount_rupees": amount, "coupon_code": coupon_code, "about_latest_order": latest,
-            "order_day": day, "money_to": money_to, "wrong_item": wrong_item}
+          money_to="not_said", wrong_item=False, about="new", wants="none", all_items=False) -> dict:
+    return {"case_type": case_type, "about": about, "wants": wants, "order_id": order_id,
+            "items_mentioned": list(items), "all_items": all_items, "claimed_amount_rupees": amount,
+            "coupon_code": coupon_code, "about_latest_order": latest, "order_day": day, "money_to": money_to,
+            "wrong_item": wrong_item}
 
 
 CANT_TELL = {"product_visible": "no", "shows": "cant_tell", "damage_visible": "cant_tell",

@@ -207,6 +207,17 @@ class BackendClient:
         return self._call("moveCase", "POST", f"/v1/cases/{case_id}/state", body={"state": state, "reason": reason},
                           repeat=True)
 
+    def reopen_case(self, case_id: str, reason: str) -> dict:
+        """a resolved case looked at again. ActionRefused when it is not resolved, or another about it is open."""
+        return self._call("moveCase", "POST", f"/v1/cases/{case_id}/state",
+                          body={"state": "REOPENED", "reason": reason}, refusable=True, repeat=True)
+
+    def answer_case(self, case_id: str, back_to: str) -> dict:
+        """a case that waited for the customer goes back to the person who asked. ActionRefused when it no longer
+        waits: it was settled meanwhile."""
+        return self._call("moveCase", "POST", f"/v1/cases/{case_id}/state",
+                          body={"state": back_to, "reason": "customer_answered"}, refusable=True, repeat=True)
+
     # what the business's rules allow on a case (c18), and its actions (c22): each action carries a key, so asking
     # again with the same key never does it twice
     def eligibility(self, case_id: str, inputs: dict) -> dict:

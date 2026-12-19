@@ -101,34 +101,21 @@ def in_words(mentions: list[str], text: str) -> bool:
     return all(said(w, customer) for mention in mentions for w in words(mention))
 
 
-def _fit_count(mention: str, name: str) -> int:
-    theirs = _name_words(name)
-    return sum(_fits(w, theirs) for w in words(mention))
+def named_exactly(text: str, names: list[str]) -> list[str] | None:
+    """the line names an answer to "which item?" gives when it is nothing but whole names, the pack size in brackets
+    left out or not; several are joined by commas or "and". None when any part is something else, or fits two
+    lines (two pack sizes of one product)."""
+    def one(part: str) -> str | None:
+        said = part.strip(" .!\t")
+        same = ([n for n in names if _same_name(said, n)]
+                or [n for n in names if _same_name(said, re.sub(r"\(.*?\)", " ", n))])
+        return same[0] if len(same) == 1 else None
 
-
-def named_in_answer(text: str, names: list[str]) -> list[str] | None:
-    """the line names an answer to "which item?" names, or None when the answer is not clean: a part of it names
-    no line, or fits two lines equally well. a line's whole name names it; otherwise the answer is split at commas
-    and "and"; each part names the one line that most of its words fit (as written before as a typo), so words
-    around the item ("it was the paneer") do not count against it."""
-    whole = [name for name in names if _same_name(text, name)]
+    whole = one(text)
     if whole:
-        return whole[:1]
-    parts = [p for p in re.split(r"(?i),|;|&|\+|/|\n|\band\b", text) if words(p)]
-    if not parts:
-        return None
-    chosen: list[str] = []
-    for part in parts:
-        counts = [(_fit_count(part, name), name) for name in names]
-        best = max((c for c, _ in counts), default=0)
-        hits = [name for c, name in counts if c == best]
-        if len(hits) > 1 and best > 0:
-            hits = _fewest_typos(part, hits)
-        if best == 0 or len(hits) > 1:
-            return None
-        if hits[0] not in chosen:
-            chosen.append(hits[0])
-    return chosen
+        return [whole]
+    found = [one(part) for part in re.split(r"(?i),|;|\n|\band\b", text) if part.strip(" .!\t")]
+    return list(dict.fromkeys(found)) if found and all(found) else None
 
 
 def claimed_lines(mentions: list[str], lines: list[dict]) -> tuple[list[dict], list[str], bool]:

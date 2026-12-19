@@ -32,7 +32,7 @@ from psycopg.conninfo import make_conninfo
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
-from hivemind_agents import replies
+from hivemind_agents import conversation, replies
 from hivemind_agents.backend_client import ActionRefused, BackendClient, Http
 from hivemind_agents.capabilities import action_gateway, escalation
 from hivemind_agents.capabilities.identity import IdentityVerifier
@@ -80,16 +80,19 @@ class TicketContext:
         _, token = self.verifier.mint_case_token(state["customer_id"], state["session_id"], state["conversation_id"])
         return BackendClient(self.http, token, self.tracer, sleep=self.retry_sleep)
 
-    def tell(self, state: TicketState, text: str, kind: str, meta: dict | None = None) -> None:
-        """a message in the case's chat, written after the customer's last one."""
+    def tell(self, state: TicketState, text: str, kind: str, news: dict, meta: dict | None = None) -> None:
+        """a message in the chat the case was last raised in (the customer may have come back in a new one), written
+        after the customer's last one. `news`: how the case stands now, so a later "why?" or "any update?" is
+        answered about it (conversation.py)."""
         event = state.get("event") or {}
         body = {"event_id": event.get("id"), "ticket_id": state.get("ticket_id"), **(meta or {})}
-        lock = self.lock_for(state["conversation_id"]) if self.lock_for else None
+        conversation_id = (self.store.chat_of(state["case_id"]) or state)["conversation_id"]
+        lock = self.lock_for(conversation_id) if self.lock_for else None
         if lock:
             lock.acquire()
         try:
-            self.store.add_message(state["conversation_id"], "assistant", text, kind, case_id=state["case_id"],
-                                   meta=body)
+            about = {k: state[k] for k in ("case_type", "order_id", "ticket_id") if state.get(k)}
+            self.store.tell(conversation_id, state["case_id"], text, kind, body, {**about, **news})
         finally:
             if lock:
                 lock.release()
@@ -170,7 +173,8 @@ def _ask(ctx: TicketContext, state: TicketState, backend: BackendClient, decisio
     backend.move_case(state["case_id"], "AWAITING_CUSTOMER", "person_asks")
     pending = {"asks": "info_for_person", "case_id": state["case_id"], "ticket_id": state["ticket_id"],
                "back_to": state["person_state"], "question": decision["question"]}
-    ctx.tell(state, replies.question_from_person(decision["question"]), "person_asks", {"pending": pending})
+    ctx.tell(state, replies.question_from_person(decision["question"]), "person_asks", {"stands": "with_a_person"},
+             {"pending": pending})
     return {"outcome": "asked", "detail": None}
 
 
@@ -182,9 +186,9 @@ def _no_money(ctx: TicketContext, state: TicketState, backend: BackendClient, de
     backend.move_case(state["case_id"], "RESOLVED", "person_rejected" if rejected else "person_took_it_up")
     if rejected:
         ctx.tell(state, replies.rejected(state["case_type"], state.get("order_id"), decision["reason"]),
-                 "person_rejected")
+                 "person_rejected", {"stands": "refused_by_a_person", "reason": decision["reason"]})
     else:
-        ctx.tell(state, replies.taken_up(state["case_type"]), "person_took_it_up")
+        ctx.tell(state, replies.taken_up(state["case_type"]), "person_took_it_up", {"stands": "taken_up"})
     backend.ticket_event(state["ticket_id"], {"type": "closed"})
     return {"outcome": "rejected" if rejected else "taken_up", "detail": None}
 
@@ -210,12 +214,12 @@ def _act(ctx: TicketContext, state: TicketState, backend: BackendClient, decisio
     backend.move_case(case_id, "RESOLVED", "person_approved")
     if decision["way"] == "cancel":
         ctx.tell(state, replies.approved_cancel(made["order_id"], made["refund"]), "person_cancelled",
-                 {"action": made})
+                 conversation.paid(made, "person"), {"action": made})
         outcome = "cancelled"
     else:
         ctx.tell(state, replies.approved_refund(made["order_id"], made["amount_paise"], made["destination"],
                                                 made["expected_settlement"]),
-                 "person_refunded", {"action": made})
+                 "person_refunded", conversation.paid(made, "person"), {"action": made})
         outcome = "approved"
     backend.ticket_event(state["ticket_id"], {"type": "closed"})
     return {"outcome": outcome, "detail": None}

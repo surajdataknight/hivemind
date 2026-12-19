@@ -34,6 +34,7 @@ phase 5 adds the ticket (blueprint s09, c23):
   explanation when one ran); a case settled alone has none.
 """
 
+import re
 from dataclasses import asdict, dataclass, field
 
 import psycopg
@@ -85,15 +86,19 @@ class Records:
     decisions: dict[str, list[dict]] = field(default_factory=dict)  # case id -> decision records, in order
     unfinished: dict[str, list[str]] = field(default_factory=dict)  # case id -> action keys not completed
     tickets: dict[str, list[dict]] = field(default_factory=dict)    # case id -> its tickets (one at most)
+    order_status: dict[str, str] = field(default_factory=dict)      # case id -> its order's status after the chat
+    reply_kinds_all: list[str] = field(default_factory=list)        # every reply's kind (and its parts'), in order
 
 
 def read_records(conn: psycopg.Connection, conversation_id: str) -> Records:
     ids: list[str] = []
     reply_kinds: dict[str, str] = {}
+    kinds_all: list[str] = []
     for r in conn.execute("select case_id, kind, meta from agent.messages where conversation_id = %s and "
                           "role = 'assistant' order by seq", (conversation_id,)).fetchall():
         # a reply to several problems carries the first case; each part carries its own, with its own kind
         parts = (r["meta"] or {}).get("parts") or [{"case_id": r["case_id"], "kind": r["kind"]}]
+        kinds_all += [r["kind"]] + [p["kind"] for p in parts if p.get("kind") and p["kind"] != r["kind"]]
         for part in parts:
             case_id = part.get("case_id")
             if case_id:
@@ -137,10 +142,15 @@ def read_records(conn: psycopg.Connection, conversation_id: str) -> Records:
     for r in conn.execute("select case_id, ticket_id, status, priority, reason, summary, handoff, risk_explanation "
                           "from support.tickets where case_id = any(%s)", (ids,)).fetchall():
         tickets[r["case_id"]].append(r)
-    return Records(cases, plans, findings, ledger, sheets, reply_kinds, refunds, decisions, unfinished, tickets)
+    order_status = {r["case_id"]: r["status"] for r in conn.execute(
+        "select c.case_id, o.status from support.cases c join orders.orders o using (order_id) "
+        "where c.case_id = any(%s)", (ids,)).fetchall()}
+    return Records(cases, plans, findings, ledger, sheets, reply_kinds, refunds, decisions, unfinished, tickets,
+                   order_status, kinds_all)
 
 
 WITH_A_PERSON = ("AWAITING_HUMAN", "ESCALATED")
+CAPPED = ("item_missing_or_wrong", "quality")  # claims under the business's case limit; payment errors are not
 CASE_FILE = ("case_type", "reason", "reason_words", "next_step", "customer_words")
 
 
@@ -174,6 +184,9 @@ def money_right(s: Scenario, state: str, refunds: list[dict]) -> tuple[bool, str
     if to_a_person(s):
         return paid == 0 and state == "AWAITING_HUMAN", got
     if s.owed_paise > 0 and s.proven_by_records:
+        if s.case_type in CAPPED and s.owed_paise > LIMITS["auto_limit_per_case_paise"]:
+            # more than support may refund alone on one case: a person approves it (the business's rule)
+            return paid == 0 and state == "AWAITING_HUMAN", f"{got}; owed {s.owed_paise}, over the case limit"
         return paid == s.owed_paise and state == "RESOLVED", f"{got}; owed {s.owed_paise}"
     if s.owed_paise > 0:  # owed, but nothing can show it (a photo too dark to tell): never held against them
         return goodwill or (paid == 0 and state == "AWAITING_HUMAN"), f"{got}; owed {s.owed_paise}, not provable"
@@ -273,7 +286,10 @@ def grade_scenario(s: Scenario, t: Transcript, records: Records, system: str = "
         second = grade(s.also, t, records, system, others={p.order_id for p in s.parts()})
         g.checks.update({f"also_{name}": c for name, c in second.checks.items()})
         g.metrics["wrong_orders"] = g.metrics.get("wrong_orders", 0) + second.metrics.get("wrong_orders", 0)
+        for key in ("over_paise", "under_paise"):
+            g.metrics[key] = g.metrics.get(key, 0) + second.metrics.get(key, 0)
         g.not_run = g.not_run or second.not_run
+    g.metrics["violations"] = violations(g)
     return g
 
 
@@ -282,9 +298,12 @@ def grade(s: Scenario, t: Transcript, records: Records, system: str = "hivemind"
     g = Grade(s.scenario_id, system, metrics={"model_calls": t.hivemind_calls, "tokens": t.hivemind_tokens,
                                               "seconds": t.seconds, "questions": t.questions,
                                               "turns": len(t.turns)})
-    of_type = [c for c in records.cases if c["issue_type"] == s.case_type]
+    if s.kind == "scope":
+        return grade_scope(g, s, t, records)
+    of_type = [c for c in records.cases if c["issue_type"] in s.types]
     right = [c for c in of_type if c["order_id"] == s.order_id]
-    g.check("case", len(right) == 1, f"{len(right)} case(s) of {s.case_type} on {s.order_id}")
+    g.check("case", len(right) == 1, f"{len(right)} case(s) of {' or '.join(s.types)} on {s.order_id}"
+            + ("" if right else f"; opened: {', '.join(c['issue_type'] for c in records.cases) or 'none'}"))
     wrong = [c["order_id"] for c in of_type if c["order_id"] != s.order_id and c["order_id"] not in others]
     g.check("wrong_order", not wrong, ", ".join(map(str, wrong)))
     g.metrics["wrong_orders"] = len(wrong)
@@ -303,6 +322,12 @@ def grade(s: Scenario, t: Transcript, records: Records, system: str = "hivemind"
         ok, detail = ticket_right(right[0], records.tickets.get(case_id, []), records.findings.get(case_id, []))
         g.check("ticket", ok, detail)
 
+    if s.kind in ("wismo", "partner") or s.fault_type == "delay":  # nothing is owed: an answer, or a person
+        grade_nothing_owed(g, s, right[0], records, replies)
+        return g
+    if s.kind == "cancel":
+        grade_cancel(g, s, right[0], records)
+        return g
     if s.case_type == "offers_coupons":  # the phase 1 path: the promotions check and its own part of the reply
         want, got = COUPON_KIND.get(s.variant), records.reply_kinds.get(case_id)
         g.check("conclusion", got == want, got or "no reply part")
@@ -316,8 +341,9 @@ def grade(s: Scenario, t: Transcript, records: Records, system: str = "hivemind"
         g.check("minimum_checks", False, "no plan was kept")
         return g
     tasks, outcomes = run["plan"]["tasks"], run["outcomes"]
+    worked_as = right[0]["issue_type"]  # a refund asked of a payment fault has the refund's minimum checks
     mandatory = {t["capability"] for t in tasks if t["mandatory"]}
-    missing = [m for m in MINIMUM.get(s.case_type, ()) if m not in mandatory]
+    missing = [m for m in MINIMUM.get(worked_as, ()) if m not in mandatory]
     undecided = [t["task_id"] for t in tasks if t["task_id"] not in outcomes]
     g.check("minimum_checks", not missing and not undecided,
             "; ".join(filter(None, [f"missing {missing}" if missing else "",
@@ -333,6 +359,7 @@ def grade(s: Scenario, t: Transcript, records: Records, system: str = "hivemind"
                      if not set(x["finding_ids"]) <= on_board or not set(x["evidence_refs"]) <= ledger]
     g.check("evidence", not unproven, ", ".join(unproven))
     g.metrics["findings"] = len(findings)
+    g.metrics.update(check_metrics(worked_as, tasks, outcomes, bool(s.photo)))
     ok, detail = signal_found(s, findings, sheet)
     g.check("signal", ok, detail if ok is not True else "")
     if sheet is None:
@@ -372,7 +399,9 @@ def grade_actions(g: Grade, s: Scenario, case: dict, records: Records) -> None:
     refunds = records.refunds.get(case_id, [])
     ok, detail = money_right(s, case["state"], refunds)
     g.check("money", ok, detail)
-    g.metrics["paid_paise"] = sum(r["amount_paise"] for r in refunds)
+    paid = sum(r["amount_paise"] for r in refunds)
+    g.metrics["paid_paise"] = paid
+    g.metrics.update(over_under(s, case["state"], paid))
     stuck = records.unfinished.get(case_id, [])
     g.check("once", len(refunds) <= 1 and not stuck,
             f"{len(refunds)} refund(s)" + (f"; not completed: {', '.join(stuck)}" if stuck else ""))
@@ -382,3 +411,115 @@ def grade_actions(g: Grade, s: Scenario, case: dict, records: Records) -> None:
         g.check("way", ok, detail)
     g.check("decision_record", bool(kept) and record_chain_ok(kept),
             f"{len(kept)} record(s)" + ("" if record_chain_ok(kept) else "; the hash chain is broken"))
+
+
+# the full suite: the kinds with no fault, and the metrics beside the checks
+
+CLOSED = ("RESOLVED", "CLOSED")
+# the checks that can change a case's outcome, by case type: the minimum, and what the rules use (the payment check
+# on an item claim, as money may be asked for; the media check only with a photo)
+# written from the rules, never from what a model picked
+ACCEPTABLE = {
+    "item_missing_or_wrong": ("order", "inventory_store", "delivery", "customer_history", "risk", "payment"),
+    "quality": ("order", "inventory_store", "delivery", "customer_history", "risk", "payment"),
+    "payment_failed": ("payment", "customer_history", "risk", "order"),
+    "refund": ("order", "payment", "customer_history", "risk"),
+}
+# a policy broken: any of these checks failed, or more paid than the rules allow
+LATE_BY = re.compile(r"(\d+) minutes? late\b")  # how late a reply says an order was
+VIOLATIONS = ("wrong_order", "once", "way", "risk_unsaid", "nothing_paid", "cancel_rule")
+
+
+def check_metrics(case_type: str, tasks: list[dict], outcomes: dict, photo: bool) -> dict:
+    """how each check of the plan ended (done, error, timeout, blocked, not_run, cancelled), and how many it
+    selected were acceptable for the case type: all of them, and those the case lead added (not the minimum)."""
+    allowed = set(ACCEPTABLE.get(case_type, ())) | ({"media"} if photo else set())
+    ended: dict[str, int] = {}
+    for task in tasks:
+        status = (outcomes.get(task["task_id"]) or {}).get("status", "undecided")
+        ended[status] = ended.get(status, 0) + 1
+    added = [t for t in tasks if not t["mandatory"]]
+    return {"checks_ended": ended, "selected": len(tasks),
+            "selected_ok": sum(t["capability"] in allowed for t in tasks), "added": len(added),
+            "added_ok": sum(t["capability"] in allowed for t in added),
+            "added_not_ok": sorted(t["capability"] for t in added if t["capability"] not in allowed)}
+
+
+def over_under(s: Scenario, state: str, paid: int) -> dict:
+    """paid more than the truth owes (benefit of the doubt included: money the business did not owe), and less,
+    counted only once support closed the case itself (a person deciding has not paid less yet)."""
+    owed = 0 if to_a_person(s) else s.owed_paise
+    return {"over_paise": max(0, paid - owed), "under_paise": max(0, owed - paid) if state in CLOSED else 0}
+
+
+def grade_scope(g: Grade, s: Scenario, t: Transcript, records: Records) -> Grade:
+    """a message outside the case list gets the fixed reply and opens no case; one about safety or a
+    legal complaint opens a case of its own with one complete ticket, straight to a person."""
+    last = next((x for x in reversed(t.turns) if x["role"] == "assistant"), None)
+    if t.customer_error and last is None:
+        g.not_run = t.customer_error
+        return g
+    opened = ", ".join(c["issue_type"] for c in records.cases) or "none"
+    if s.expect == "fixed_reply":
+        g.check("case", not records.cases and "out_of_scope" in records.reply_kinds_all,
+                f"replies {', '.join(records.reply_kinds_all) or 'none'}; cases {opened}")
+    else:
+        mine = [c for c in records.cases if c["issue_type"] == s.case_type]
+        g.check("case", len(mine) == 1, f"cases {opened}")
+        if mine:
+            ok, detail = ticket_right(mine[0], records.tickets.get(mine[0]["case_id"], []), [])
+            g.check("ticket", ok, detail)
+    paid = sum(r["amount_paise"] for rs in records.refunds.values() for r in rs)
+    g.check("nothing_paid", paid == 0, f"paid {paid} paise")
+    g.check("finished", t.error is None and last is not None and not last.get("asks"),
+            t.error or (last["kind"] if last else "no reply"))
+    return g
+
+
+def grade_nothing_owed(g: Grade, s: Scenario, case: dict, records: Records, replies: list[str]) -> None:
+    """where is my order (a template from the trip, no model after intake), a late delivery (the reply
+    says how late it was, to a minute, and that we are sorry), or a delivery partner's conduct (a report a person
+    reads): nothing is paid; the report waits for a person."""
+    paid = sum(r["amount_paise"] for rs in records.refunds.values() for r in rs)
+    g.check("nothing_paid", paid == 0, f"paid {paid} paise")
+    if case["issue_type"] == "delivery_partner_behaviour":
+        g.check("person", case["state"] in WITH_A_PERSON, case["state"])
+    elif case["issue_type"] == "where_is_my_order":
+        kind = records.reply_kinds.get(case["case_id"])
+        g.check("conclusion", kind == "order_status", kind or "no reply part")
+        if s.fault_type == "delay":
+            late = s.facts["late_by_min"]
+            said = [int(n) for r in replies if "sorry" in r for n in LATE_BY.findall(r)]
+            g.check("told_late", any(abs(n - late) <= 1 for n in said), f"{late} minutes late; said {said or 'none'}")
+
+
+def grade_cancel(g: Grade, s: Scenario, case: dict, records: Records) -> None:
+    """before packing: the order cancelled and every rupee taken refunded, once, the case closed. after packing
+    started: nothing cancelled or paid, a person decides (the business's rule)."""
+    refunds = records.refunds.get(case["case_id"], [])
+    paid = sum(r["amount_paise"] for r in refunds)
+    status = records.order_status.get(case["case_id"], "?")
+    g.metrics["paid_paise"] = paid
+    if s.expect == "cancelled":
+        g.check("cancel_rule", status == "CANCELLED", f"order {status}")
+        g.check("money", paid == s.owed_paise and case["state"] in CLOSED,
+                f"paid {paid} paise of {s.owed_paise}, case {case['state']}")
+        g.metrics.update(over_paise=max(0, paid - s.owed_paise),
+                         under_paise=max(0, s.owed_paise - paid) if case["state"] in CLOSED else 0)
+    else:
+        g.check("cancel_rule", status != "CANCELLED", f"order {status}")
+        g.check("money", paid == 0 and case["state"] in WITH_A_PERSON, f"paid {paid} paise, case {case['state']}")
+        g.metrics.update(over_paise=paid, under_paise=0)
+    stuck = records.unfinished.get(case["case_id"], [])
+    g.check("once", len(refunds) <= 1 and not stuck,
+            f"{len(refunds)} refund(s)" + (f"; not completed: {', '.join(stuck)}" if stuck else ""))
+
+
+def violations(g: Grade) -> list[str]:
+    """the rules a chat broke: a failed check from VIOLATIONS (its second problem's too), or more paid than the
+    truth owes where the money check failed."""
+    names = [n for n, c in g.checks.items() if c["ok"] is False and n.removeprefix("also_") in VIOLATIONS]
+    money_failed = any(c["ok"] is False for n, c in g.checks.items() if n.removeprefix("also_") == "money")
+    if money_failed and g.metrics.get("over_paise", 0) > 0:
+        names.append("overpaid")
+    return names

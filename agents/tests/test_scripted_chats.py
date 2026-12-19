@@ -508,20 +508,22 @@ def test_32_a_missing_item_with_no_item_said_asks_which_item(chat_as, data, mode
     assert chat.stored()[-1]["meta"]["intake"]["issues"][0]["items_mentioned"] == [chips[0]["text"]]
 
 
-def test_33_an_answer_that_is_not_clean_gets_the_question_once_more_then_is_read_as_new(chat_as, data, model,
-                                                                                          cases, live):
-    """not an answer: the same question again, no model asked; not an answer again: the message is read as a new
-    one, and the unanswered problem is asked about again after it, so nothing is dropped."""
+def test_33_an_answer_that_is_not_clean_gets_the_question_again_until_it_is_answered(chat_as, data, model, cases,
+                                                                                     live):
+    """a message about our question that does not answer it: the same question with its buttons, each time; one that
+    gets a fixed reply has the question follow it; then the answer, and one case."""
     fault = data.fault("missing_item", "store_miss")
     model.intakes.append(draft(issues=[issue("item_missing_or_wrong", order_id=fault["order_id"])]))
     chat = chat_as(fault["customer_id"])
     asked = chat.say(f"An item was missing from {fault['order_id']}")
     check(asked, "ask_items", calls=2, live=live)
 
-    again = chat.say("hmm I don't remember exactly")
-    text = check(again, "ask_again", calls=0, has=("couldn't tell", "Which item was missing or wrong"))
-    assert [c["text"] for c in again["message"]["chips"]] == [c["text"] for c in asked["message"]["chips"]]
-    assert chat.stored()[-1]["meta"]["pending"]["asked_again"] is True and cases() == []
+    for text in ("hmm I don't remember exactly", "hmm, one of them"):
+        model.intakes.append(draft(unclear=True))
+        again = chat.say(text)
+        check(again, "ask_again", calls=2, live=live, has=("couldn't tell", "Which item was missing or wrong"))
+        assert [c["text"] for c in again["message"]["chips"]] == [c["text"] for c in asked["message"]["chips"]]
+        assert cases() == []
 
     third = chat.say("thanks")  # small talk, read by the rules: its reply, then the question once more
     text = check(third, "thanks", calls=0)
@@ -529,7 +531,7 @@ def test_33_an_answer_that_is_not_clean_gets_the_question_once_more_then_is_read
     assert third["message"]["chips"] and cases() == []
 
     model.intakes.append(NO_EXTRA_CHECKS)
-    done = chat.say("the " + third["message"]["chips"][0]["text"])  # a clean typed answer at last
+    done = chat.say(third["message"]["chips"][0]["text"])  # an item's whole name at last, typed: no model reads it
     check(done, PROVEN_MISS if live else "wallet_credited", state="RESOLVED",
           has=(third["message"]["chips"][0]["text"],))
     (case,) = cases()

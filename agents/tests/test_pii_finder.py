@@ -3,6 +3,7 @@ themselves run only with --pii-models (fetched first with `hm-agents fetch-pii-m
 the guard made-up finds."""
 
 import re
+import time
 
 import pytest
 
@@ -210,6 +211,15 @@ def real_finder():
         return pii_finder.load()
     except pii_finder.MissingModels:
         pytest.fail("the guard's local models are not fetched: run `uv run hm-agents fetch-pii-models`")
+
+
+@pytest.mark.pii_models
+def test_the_first_read_after_loading_is_as_quick_as_the_rest(real_finder):
+    # first among the real-model tests, so this is the first read since the fixture loaded them; a cold read took
+    # 2.8 to 6 s on the laptop's cpu and a warm one about 0.4 s
+    start = time.perf_counter()
+    real_finder("the bread in ORD-100221 was stale")
+    assert time.perf_counter() - start < 2.0
 
 
 @pytest.mark.pii_models

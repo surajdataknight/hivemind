@@ -11,6 +11,8 @@
   already done and nothing is done twice; a case a person approved is the paused case's to act on (ticket_graph).
 - a dispute (blueprint 4.5): a new message about a claim whose case was resolved reopens that case. the first time,
   the case is worked again and its decision reviewed (c20); the second time, a person decides.
+- asked again in the same chat (conversation.py): the question stays on its case, which opens again, and a dispute
+  reopens the case it is about. a claim for other items of the order is a new claim, with a case of its own.
 """
 
 from hivemind_agents.backend_client import ActionRefused, BackendClient
@@ -26,10 +28,16 @@ DISPUTES_BEFORE_A_PERSON = 2
 
 
 def open_case(issue: Issue, backend: BackendClient, again: bool = False) -> CaseRef:
-    """the open case for this issue: opened if there is none, or the resolved one reopened for a claim. a message
-    run again (`again`: its first run was cut off) never reopens a case: the customer did not write again. from here
-    on, reads are proof for this case."""
-    row = backend.open_case(issue.case_type, issue.order_id, reopen=issue.case_type in DISPUTABLE and not again)
+    """the open case for this issue: opened if there is none, or the resolved one reopened for a claim or a question
+    asked again in its chat. a message run again (`again`: its first run was cut off) never reopens a claim's case:
+    the customer did not write again. from here on, reads are proof for this case."""
+    disputable = issue.case_type in DISPUTABLE
+    if issue.follows and not (disputable and again):
+        try:
+            backend.reopen_case(issue.follows, "customer_disputes" if disputable else "asked_again")
+        except ActionRefused:
+            pass  # still open, or closed for good: the business gives the open one, or a new one
+    row = backend.open_case(issue.case_type, issue.order_id, reopen=disputable and not again and not issue.another)
     backend.case_id = row["case_id"]
     return CaseRef(case_id=row["case_id"], case_type=row["issue_type"], order_id=row["order_id"],
                    state=row["state"], opened=row["opened"], disputes=row.get("disputes", 0),
@@ -41,22 +49,29 @@ def in_hand(case: CaseRef) -> bool:
     return case.state == "ACTIONING" and case.ticket_status == "APPROVED"
 
 
-def link_photos(case: CaseRef, issue: Issue, backend: BackendClient) -> Issue:
-    """the photos the customer sent for this problem go with its case, one at a time, so a photo the business will
-    not give this case (not the customer's, or another case's) is left out and the others still count."""
+def attach(case_id: str, photo_ids: list[str], backend: BackendClient) -> list[str]:
+    """the customer's photos go with the case, one at a time, so a photo the business will not give this case (not
+    the customer's, or another case's) is left out and the others still count; the ones it took."""
     kept = []
-    for attachment_id in issue.photo_ids:
+    for attachment_id in photo_ids:
         try:
-            backend.attach_photos(case.case_id, [attachment_id])
+            backend.attach_photos(case_id, [attachment_id])
             kept.append(attachment_id)
         except ActionRefused:
             continue
+    return kept
+
+
+def link_photos(case: CaseRef, issue: Issue, backend: BackendClient) -> Issue:
+    """the issue with the photos its case took."""
+    kept = attach(case.case_id, issue.photo_ids, backend)
     return issue if kept == issue.photo_ids else issue.model_copy(update={"photo_ids": kept})
 
 
 def second_dispute(case: CaseRef) -> bool:
     """reopened again after a second outcome: a person decides (blueprint 4.5: always on a second dispute)."""
-    return case.state == "REOPENED" and case.disputes >= DISPUTES_BEFORE_A_PERSON
+    return (case.case_type in DISPUTABLE and case.state == "REOPENED"
+            and case.disputes >= DISPUTES_BEFORE_A_PERSON)
 
 
 def move(case: CaseRef, state: str, backend: BackendClient, reason: str | None = None) -> CaseRef:

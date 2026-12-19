@@ -49,7 +49,8 @@ class Flaky:
 def router(provider):
     waits = []
     r = ModelRouter(settings.load_models(), tracing.Tracer(tracing.make_provider(None)),
-                    {"google": lambda: provider, "groq": lambda: provider}, sleep=waits.append)
+                    {"google": lambda: provider, "groq": lambda: provider, "nvidia": lambda: provider},
+                    sleep=waits.append)
     return r, waits
 
 
@@ -200,11 +201,11 @@ def test_when_the_case_leads_model_is_busy_its_fallback_is_asked_at_once():
 
 
 def test_a_busy_fallback_sends_the_case_lead_down_the_chain_and_then_it_gives_up():
-    provider = Flaky(busy(), busy(), busy())
+    provider = Flaky(busy(), busy(), busy(), busy())
     r, waits = router(provider)
-    with pytest.raises(LLMUnavailable, match="busy after 3 tries"):
+    with pytest.raises(LLMUnavailable, match="busy after 4 tries"):
         r.structured("case_lead", "s", "p", Answer)
-    assert provider.models == [LEAD, FALLBACK, LITE[1]]
+    assert provider.models == [LEAD, FALLBACK] + LITE
     assert waits == []
 
 
@@ -240,18 +241,20 @@ def test_the_repair_try_stays_on_the_fallback():
 
 def test_only_the_jobs_on_groq_have_a_fallback():
     jobs = settings.load_models().jobs
+    minimax = "minimaxai/minimax-m3.1-flash"
     assert {name: job.fallback for name, job in jobs.items()} == {"intake": None, "injection_check": None,
                                                                   "communicator": None,
                                                                   "quarantined_reader": None,
-                                                                  "case_lead": "gemini-3.5-flash-lite",
+                                                                  "case_lead": minimax,
                                                                   "reconciler": None,
-                                                                  "reconciler_complex": "gemini-3.5-flash-lite",
+                                                                  "reconciler_complex": minimax,
                                                                   "resolution_planner": None,
-                                                                  "resolution_planner_complex": "gemini-3.5-flash-lite",
+                                                                  "resolution_planner_complex": minimax,
                                                                   "independent_reviewer": "gemma-4-31b-it",
                                                                   "media_analyst": None, "ticket_summary": None,
                                                                   "risk_explanation": None,
-                                                                  "simulated_customer": None, "baseline_agent": None}
+                                                                  "simulated_customer": None, "baseline_agent": None,
+                                                                  "tone_judge": None}
 
 
 @pytest.mark.parametrize("job", ["intake", "communicator"])
@@ -271,12 +274,13 @@ def test_each_job_has_its_own_time_limit():
     assert {name: job.timeout_s for name, job in jobs.items()} == {"intake": 20, "injection_check": 20,
                                                                    "communicator": 20,
                                                                    "quarantined_reader": 6, "case_lead": 45,
-                                                                   "reconciler": 20, "reconciler_complex": 20,
+                                                                   "reconciler": 20, "reconciler_complex": 40,
                                                                    "resolution_planner": 20,
                                                                    "resolution_planner_complex": 20,
                                                                    "independent_reviewer": 20, "media_analyst": 7,
                                                                    "ticket_summary": 20, "risk_explanation": 20,
-                                                                   "simulated_customer": 20, "baseline_agent": 20}
+                                                                   "simulated_customer": 20, "baseline_agent": 20,
+                                                                   "tone_judge": 20}
 
 
 def test_the_router_gives_the_provider_the_jobs_time_limit():
@@ -331,24 +335,26 @@ def timed_router(provider, seconds_per_request=10.0):
         clock.now += seconds
 
     r = ModelRouter(settings.load_models(), tracing.Tracer(tracing.make_provider(None)),
-                    {"google": lambda: provider, "groq": lambda: provider}, sleep=sleep, clock=clock)
+                    {"google": lambda: provider, "groq": lambda: provider, "nvidia": lambda: provider},
+                    sleep=sleep, clock=clock)
     return r, waits
 
 
 def test_only_the_case_lead_has_45_seconds_for_all_its_tries():
     jobs = settings.load_models().jobs
     # the quarantined reader has 6 s in all and the media analyst 7 s, inside their check's 8 s; the reconciler
-    # 20 s, then the code's sheet; the ticket's summary and risk explanation 15 s, then code's; the injection check
-    # 10 s beside intake, then the patterns
+    # 20 s, then the code's sheet (on several issues 40 s: its fallback's sheets take longer); the ticket's summary
+    # and risk explanation 15 s, then code's; the injection check 10 s beside intake, then the patterns
     assert {name: job.total_s for name, job in jobs.items()} == {"intake": 30, "injection_check": 10,
                                                                  "communicator": 20,
                                                                  "quarantined_reader": 6, "case_lead": 45,
-                                                                 "reconciler": 20, "reconciler_complex": 20,
+                                                                 "reconciler": 20, "reconciler_complex": 40,
                                                                  "resolution_planner": 20,
                                                                  "resolution_planner_complex": 20,
                                                                  "independent_reviewer": 20, "media_analyst": 7,
                                                                  "ticket_summary": 15, "risk_explanation": 15,
-                                                                 "simulated_customer": None, "baseline_agent": None}
+                                                                 "simulated_customer": None, "baseline_agent": None,
+                                                                 "tone_judge": None}
 
 
 def test_each_retry_of_the_case_lead_gets_only_the_time_left():
@@ -356,9 +362,9 @@ def test_each_retry_of_the_case_lead_gets_only_the_time_left():
     provider = Timed(clock, busy(), busy())
     r, waits = timed_router(provider)
     assert r.structured("case_lead", "s", "p", Answer).ok
-    # 45; the fallback at once with 35 left; the chain's next model at once with 25 left
+    # 45; the fallback at once with 35 left; the chain's first model at once with 25 left
     assert provider.timeouts == [45, 35, 25]
-    assert provider.models == [LEAD, FALLBACK, LITE[1]]
+    assert provider.models == [LEAD, FALLBACK, LITE[0]]
     assert waits == [] and clock.now == 30
 
 
@@ -490,7 +496,8 @@ class Now:
 def chain_router(provider, now=None):
     waits = []
     r = ModelRouter(settings.load_models(), tracing.Tracer(tracing.make_provider(None)),
-                    {"google": lambda: provider, "groq": lambda: provider}, sleep=waits.append, clock=now or Now())
+                    {"google": lambda: provider, "groq": lambda: provider, "nvidia": lambda: provider},
+                    sleep=waits.append, clock=now or Now())
     return r, waits
 
 
@@ -499,9 +506,10 @@ def test_each_job_asks_its_models_in_this_order():
     assert {name: [m for _, m in job.models_in_turn()] for name, job in jobs.items()} == {
         "intake": LITE, "injection_check": LITE, "communicator": LITE, "quarantined_reader": LITE, "reconciler": LITE,
         "resolution_planner": LITE, "ticket_summary": LITE, "risk_explanation": LITE,
-        "case_lead": [BIG] + LITE, "reconciler_complex": [BIG] + LITE, "resolution_planner_complex": [BIG] + LITE,
+        "case_lead": [BIG, FALLBACK] + LITE, "reconciler_complex": [BIG, FALLBACK] + LITE,
+        "resolution_planner_complex": [BIG, FALLBACK] + LITE,
         "independent_reviewer": [BIG, "gemma-4-31b-it"], "media_analyst": ["gemini-3.6-flash"],
-        "simulated_customer": ["openai/gpt-oss-20b"], "baseline_agent": [BIG]}
+        "simulated_customer": ["openai/gpt-oss-20b"], "baseline_agent": [BIG], "tone_judge": [BIG]}
 
 
 def test_a_used_up_model_sends_the_call_to_the_next_one_at_once():
@@ -569,19 +577,19 @@ def test_the_case_lead_goes_down_the_chain_when_its_fallback_is_used_up_too():
     provider = Flaky(used_up(), used_up())
     r, waits = chain_router(provider)
     assert r.structured("case_lead", "s", "p", Answer).ok
-    assert (provider.models, waits) == ([BIG, LITE[0], LITE[1]], [])
-    assert r.answered_by() == ("google", LITE[1], "used up for today")
+    assert (provider.models, waits) == ([BIG, FALLBACK, LITE[0]], [])
+    assert r.answered_by() == ("google", LITE[0], "used up for today")
 
 
 def test_a_busy_case_lead_skips_a_used_up_fallback():
-    provider = Flaky(used_up())
+    provider = Flaky(busy(), used_up())
     r, _ = chain_router(provider)
-    r.structured("intake", "s", "p", Answer)  # flash-lite 3.5 is used up for today
+    r.structured("case_lead", "s", "p", Answer)  # busy, and its fallback is used up for today
     provider.models.clear()
     provider.errors.append(busy())
     assert r.structured("case_lead", "s", "p", Answer).ok
-    assert provider.models == [BIG, LITE[1]]
-    assert r.answered_by() == ("google", LITE[1], "busy")
+    assert provider.models == [BIG, LITE[0]]
+    assert r.answered_by() == ("google", LITE[0], "busy")
 
 
 def test_the_reviewer_and_the_photo_reader_have_no_chain():
@@ -707,9 +715,9 @@ def test_timeouts_count_and_the_rest_reaches_every_job():
     provider.models.clear()
     r.structured("intake", "s", "p", Answer)
     r.structured("case_lead", "s", "p", Answer)
-    provider.errors.append(busy())
-    r.structured("case_lead", "s", "p", Answer)  # busy: past the resting fallback, down the chain
-    assert provider.models == [LITE[1], BIG, BIG, LITE[1]]
+    provider.errors += [busy(), busy()]
+    r.structured("case_lead", "s", "p", Answer)  # busy, its fallback busy: past the resting 3.5, down the chain
+    assert provider.models == [LITE[1], BIG, BIG, FALLBACK, LITE[1]]
 
 
 def test_a_model_that_starts_to_rest_during_a_call_is_not_waited_for():
@@ -808,8 +816,8 @@ def test_a_full_case_lead_goes_down_the_chain_at_once_and_its_note_says_why():
     provider = Flaky(full(7))  # groq: 8,000 tokens a minute
     r, waits = chain_router(provider)
     assert r.structured("case_lead", "s", "p", Answer).ok
-    assert (provider.models, waits) == ([BIG, LITE[0]], [])
-    assert r.answered_by() == ("google", LITE[0], FULL)
+    assert (provider.models, waits) == ([BIG, FALLBACK], [])
+    assert r.answered_by() == ("nvidia", FALLBACK, FULL)
 
 
 def test_when_every_model_is_full_the_call_waits_for_the_first_to_have_room():

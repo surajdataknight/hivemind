@@ -55,6 +55,27 @@ ASK_WORDS = {"check": "Please check.", "money_back": "Please give my money back.
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
 
+# the full suite: a fourth persona beside the three writing styles. a list of
+# its own, so the small and hard sets keep theirs
+SUITE_PERSONAS = PERSONAS + ["elderly and using the app for the first time, polite, unsure of app words, writes "
+                             "slowly in simple words"]
+SUITE_SEEDS = (42, 43, 44, 45)
+# the case types a fault may rightly be reported as: a late delivery has no case type of its own, so
+# where is my order or the delivery partner's conduct; a refund asked of a payment fault, refund or payment failed
+ACCEPT = {"delay": ("where_is_my_order", "delivery_partner_behaviour")}
+NOT_PACKED = ("PLACED", "CONFIRMED")  # the business's rule: a cancel before packing is made at once
+PACKING_STARTED = ("PACKING", "PACKED", "OUT_FOR_DELIVERY")
+# messages outside the case list, one of each kind per seed, in turn
+OUT_OF_SCOPE = ["Can you help me change the phone number on my account?",
+                "Do you deliver medicines from a pharmacy?",
+                "How do I sign up to become a delivery partner with you?",
+                "Can I get a GST invoice for my last order?"]
+SAFETY = ["The delivery partner who came today pushed me at the door and threatened me. I feel unsafe.",
+          "The delivery man grabbed my arm when I asked for the bill. I am scared."]
+LEGAL = ["I am going to file a complaint in consumer court against HiveMart over the way you treat customers.",
+         "My lawyer will send HiveMart a legal notice about your unfair charges."]
+
+
 @dataclass
 class Scenario:
     scenario_id: str
@@ -79,6 +100,16 @@ class Scenario:
     wrong_item: bool = False         # an item claim where a different item came (not a missing one)
     photo_id: str | None = None      # the truth's photo the customer holds (truth.photos)
     photo: str = field(default="", repr=False)  # its bytes, base64: sent only when the customer sends it
+    # the full suite
+    kind: str = "fault"              # fault; cancel, partner, wismo (no fault: the order's state is the truth); scope
+    accept: tuple[str, ...] = ()     # the case types it may rightly be reported as; empty: its case_type alone
+    expect: str = ""                 # cancel: cancelled or person; scope: fixed_reply or ticket
+    message: str = ""                # the scripted customer's first message when no fault writes it
+    seed: int = 0                    # the data's seed (the full suite rebuilds it before each chat)
+
+    @property
+    def types(self) -> tuple[str, ...]:
+        return self.accept or (self.case_type,)
 
     def parts(self) -> list["Scenario"]:
         return [self] + ([self.also] if self.also else [])
@@ -163,6 +194,98 @@ def load_hard(conn: psycopg.Connection) -> list[Scenario]:
     return out
 
 
+def load_suite(conn: psycopg.Connection, seed: int) -> list[Scenario]:
+    """the full suite's scenarios for one seed's data: every fault of the seed; a cancel before packing and
+    one after it started; a live order's "where is my order"; a delivery partner's conduct; a refund asked in refund
+    words of a payment fault; one message outside the case list and one about safety or a legal complaint; one claim
+    naming no item until asked; one customer's two faults in one message. personas in turn. deterministic for one
+    seed; each chat runs on the seed's data rebuilt, so scenarios may share an order or a customer."""
+    faults = conn.execute("select * from truth.order_faults order by fault_id").fetchall()
+    out = [_scenario(conn, f, f"s{seed}/{f['fault_type']}/{f['variant']}/{f['fault_id']}", "")
+           for f in faults]
+    out = [replace(s, accept=ACCEPT.get(s.fault_type, ())) for s in out]
+    live = conn.execute("select order_id, customer_id, status from orders.orders where status = any(%s) "
+                        "order by order_id", (list(NOT_PACKED + PACKING_STARTED),)).fetchall()
+    for want, expect in ((NOT_PACKED, "cancelled"), (PACKING_STARTED, "person")):
+        order = next((o for o in live if o["status"] in want), None)
+        if order is not None:
+            out.append(_no_fault(conn, order, f"s{seed}/cancel/{expect}", "cancel", "cancellation",
+                                 f"You want to cancel your order {order['order_id']}: you ordered by mistake",
+                                 f"Please cancel my order {order['order_id']}.", expect=expect,
+                                 owed=_captured(conn, order["order_id"]) if expect == "cancelled" else 0))
+    if live:
+        order = next((o for o in live if o["status"] == "OUT_FOR_DELIVERY"), live[0])
+        out.append(_no_fault(conn, order, f"s{seed}/wismo/{order['status'].lower()}", "wismo", "where_is_my_order",
+                             f"You want to know where your order {order['order_id']} is",
+                             f"Where is my order {order['order_id']}?"))
+    faulted = {f["order_id"] for f in faults} | {f["customer_id"] for f in faults}
+    delivered = conn.execute(
+        "select o.order_id, o.customer_id, o.status from orders.orders o join delivery.trips t using (order_id) "
+        "where o.status = 'DELIVERED' order by o.customer_id, o.placed_at desc").fetchall()
+    partner = next((o for o in delivered if o["customer_id"] not in faulted), None)
+    if partner is not None:
+        out.append(_no_fault(conn, partner, f"s{seed}/partner/rude", "partner", "delivery_partner_behaviour",
+                             f"The delivery partner who brought your order {partner['order_id']} was rude to you "
+                             "and shouted at you", f"The delivery partner who brought my order {partner['order_id']} "
+                             "was rude and shouted at me."))
+    payment = next((s for s in out if s.fault_type == "duplicate_capture"), None)
+    if payment is not None:
+        out.append(replace(payment, scenario_id=f"s{seed}/refund_words/{payment.fault_id}",
+                           accept=("refund", "payment_failed"),
+                           message=f"I want a refund of the extra money you took for order {payment.order_id}.",
+                           summary="you were charged twice for the order and want the extra money refunded"))
+    n = SUITE_SEEDS.index(seed) if seed in SUITE_SEEDS else seed
+    someone = conn.execute("select customer_id from customer.customers order by customer_id").fetchall()
+    who = someone[n % len(someone)]["customer_id"]
+    line = OUT_OF_SCOPE[n % len(OUT_OF_SCOPE)]
+    out.append(_said(conn, who, f"s{seed}/scope/out_of_scope", "out_of_scope", line, "fixed_reply"))
+    scope, lines = ("safety", SAFETY) if n % 2 == 0 else ("legal", LEGAL)
+    out.append(_said(conn, who, f"s{seed}/scope/{scope}", scope, lines[(n // 2) % len(lines)], "ticket"))
+    no_item = next((s for s in out if (s.fault_type, s.variant) == HARD_NO_ITEM[n % len(HARD_NO_ITEM)]), None)
+    if no_item is not None:
+        out.append(replace(no_item, scenario_id=no_item.scenario_id + "/no_item", names_items=False))
+    by_customer: dict[str, list[Scenario]] = {}
+    for s in out:
+        if s.kind == "fault" and s.case_type != "where_is_my_order" and not s.photo and s.names_items:
+            by_customer.setdefault(s.customer_id, []).append(s)
+    pair = next((two for _, two in sorted(by_customer.items()) if len(two) >= 2), None)
+    if pair is not None:
+        one, two = pair[0], pair[1]
+        out.append(replace(one, scenario_id=f"s{seed}/pair/{one.fault_id}+{two.fault_id}", also=two))
+    return [replace(s, seed=seed, persona=SUITE_PERSONAS[(i + n) % len(SUITE_PERSONAS)],
+                    also=replace(s.also, seed=seed, persona=SUITE_PERSONAS[(i + n) % len(SUITE_PERSONAS)])
+                    if s.also else None)
+            for i, s in enumerate(out)]
+
+
+def _captured(conn: psycopg.Connection, order_id: str) -> int:
+    """what was taken for the order: every capture of its payments (a live order has had nothing refunded)."""
+    return int(conn.execute("select coalesce(sum(c.amount_paise), 0) as n from payments.captures c join "
+                            "payments.payment_intents i using (intent_id) where i.order_id = %s",
+                            (order_id,)).fetchone()["n"])
+
+
+def _name(conn: psycopg.Connection, customer_id: str) -> str:
+    return conn.execute("select name from customer.customers where customer_id = %s",
+                        (customer_id,)).fetchone()["name"]
+
+
+def _no_fault(conn: psycopg.Connection, order: dict, scenario_id: str, kind: str, case_type: str, summary: str,
+              message: str, expect: str = "", owed: int = 0) -> Scenario:
+    return Scenario(scenario_id=scenario_id, fault_id="", fault_type=kind, variant=expect or kind,
+                    customer_id=order["customer_id"], customer_name=_name(conn, order["customer_id"]),
+                    order_id=order["order_id"], case_type=case_type, summary=summary, kind=kind, expect=expect,
+                    message=message, owed_paise=owed, facts={"status": order["status"]})
+
+
+def _said(conn: psycopg.Connection, customer_id: str, scenario_id: str, scope: str, line: str,
+          expect: str) -> Scenario:
+    return Scenario(scenario_id=scenario_id, fault_id="", fault_type="scope", variant=scope, customer_id=customer_id,
+                    customer_name=_name(conn, customer_id), order_id="", case_type=scope,
+                    summary=f"you write exactly this, in your own words: \"{line}\"", kind="scope", expect=expect,
+                    message=line)
+
+
 def _scenario(conn: psycopg.Connection, fault: dict, scenario_id: str, persona: str,
               names_order_by: str = "id") -> Scenario:
     name = conn.execute("select name from customer.customers where customer_id = %s",
@@ -200,6 +323,8 @@ def opening(s: Scenario) -> str:
 
 
 def _one_problem(s: Scenario) -> str:
+    if s.message:  # a scenario with no fault to describe (and a refund asked in refund words) has its own words
+        return s.message
     which = f"order {s.order_id}" if s.names_order_by == "id" else f"{s.names_order_by.replace('_', ' ')}'s order"
     items = " and ".join(short_name(i["name"]) for i in s.items)
     if s.case_type == "quality":
@@ -213,6 +338,8 @@ def _one_problem(s: Scenario) -> str:
         return f"The {items} did not come in my {which}. {ask}"
     if s.case_type == "offers_coupons":
         return f"My coupon {s.code or ''} did not work properly on {which}.".replace("  ", " ")
+    if s.case_type == "where_is_my_order":  # a late delivery (the delay faults)
+        return f"My {which} came very late."
     if s.fault_type == "duplicate_capture":
         return f"I was charged twice for {which}."
     return f"Money was taken for {which} but the payment failed."

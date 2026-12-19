@@ -46,7 +46,8 @@ def task_of(plan, task_id):
 
 
 def router(model: ScriptedModel, tracer) -> ModelRouter:
-    return ModelRouter(settings.load_models(), tracer, {"google": lambda: model, "groq": lambda: model}, busy_waits=(),
+    return ModelRouter(settings.load_models(), tracer,
+                       {"google": lambda: model, "groq": lambda: model, "nvidia": lambda: model}, busy_waits=(),
                        sleep=lambda seconds: None)
 
 

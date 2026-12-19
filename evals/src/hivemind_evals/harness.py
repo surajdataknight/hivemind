@@ -39,8 +39,9 @@ def prepare(dbname: str = EVAL_DB, seed: int = SEED) -> None:
 
 
 def make_service(shop, llm: ModelRouter, case_lead: bool = True, tracer: tracing.Tracer | None = None,
-                 reviewer: bool = True) -> ChatService:
-    """hivemind as it runs, the paused cases included: a case for a person gets its ticket (phase 5). close it with
+                 reviewer: bool = True, finder=None) -> ChatService:
+    """hivemind as it runs, the paused cases included: a case for a person gets its ticket. `finder`: the
+    input guard's two local models (loaded once by the caller); none: the patterns alone. close it with
     `close_service`."""
     tracer = tracer or tracing.Tracer(tracing.make_provider(None))
     verifier = IdentityVerifier(settings.signing_key("HM_SESSION_SECRET"),
@@ -49,7 +50,7 @@ def make_service(shop, llm: ModelRouter, case_lead: bool = True, tracer: tracing
     tickets = Tickets(TicketContext(http=shop, store=store, tracer=tracer, verifier=verifier, llm=llm),
                       checkpoint_pool(settings.agent_conninfo()))
     return ChatService(Deps(http=shop, llm=llm, store=store, tracer=tracer, verifier=verifier, case_lead=case_lead,
-                            reviewer=reviewer, tickets=tickets))
+                            reviewer=reviewer, tickets=tickets, finder=finder))
 
 
 def close_service(service: ChatService) -> None:
@@ -102,6 +103,10 @@ def run_chat(scenario: Scenario, customer: Customer, service: ChatService, shop,
             except Exception as exc:
                 out.customer_error = f"{type(exc).__name__}: {exc}"
                 break
+            if not out.turns and not (turn.message or turn.press or "").strip():
+                # a customer who ends before saying anything: no chat to grade, so it runs again
+                out.customer_error = "NothingSaid: the simulated customer ended before its first message"
+                break
             if turn.done and not turn.press:
                 break
             chip = next((c for c in chips if turn.press and turn.press in (c["text"], c["label"])), None)
@@ -111,15 +116,21 @@ def run_chat(scenario: Scenario, customer: Customer, service: ChatService, shop,
             if not text:
                 break
             out.turns.append({"role": "customer", "text": text, "pressed": chip is not None, "photo": bool(photos)})
+            sent_at, first = time.monotonic(), []
             done = service.handle_message(token, out.conversation_id, text, uuid4().hex,
-                                          IntentHint(**chip["intent"]) if chip else None, lambda event: None,
+                                          IntentHint(**chip["intent"]) if chip else None,
+                                          lambda event: first.append(time.monotonic()) if not first else None,
                                           photos=photos)
+            answered_at = time.monotonic()
             message = done["message"]
             chips = message.get("chips", [])
             out.turns.append({"role": "assistant", "text": message["text"], "kind": message["kind"],
                               "buttons": [c["text"] for c in chips],
                               "asks": message["kind"] in ASKS or bool(chips),  # buttons come only with a question
-                              "llm_calls": done.get("llm_calls", 0), "llm_tokens": done.get("llm_tokens", 0)})
+                              "llm_calls": done.get("llm_calls", 0), "llm_tokens": done.get("llm_tokens", 0),
+                              # hivemind's own time on the message, apart from the customer's
+                              "reply_s": round(answered_at - sent_at, 3),
+                              "first_event_s": round((first[0] if first else answered_at) - sent_at, 3)})
     except Exception as exc:  # a run that breaks is graded as failed, with the reason kept
         out.error = f"{type(exc).__name__}: {exc}"
     out.seconds = round(time.monotonic() - started, 2)
