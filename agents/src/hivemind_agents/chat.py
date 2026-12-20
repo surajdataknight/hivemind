@@ -19,11 +19,12 @@ from hivemind_agents import conversation, replies
 from hivemind_agents.backend_client import BackendClient, BackendError, Http, NotFound
 from hivemind_agents.capabilities.identity import IdentityVerifier, NotSignedIn
 from hivemind_agents.capabilities.input_guard import MAX_MESSAGE_CHARS, Finder, PiiVault, guard, known_details
-from hivemind_agents.capabilities.intake import HISTORY_TURNS, PHOTO_TYPES
+from hivemind_agents.capabilities.intake import HISTORY_TURNS, PHOTO_TYPES, photo_sent
 from hivemind_agents.case_store import CaseStore
 from hivemind_agents.contracts import Chip, IntentHint, Reply
 from hivemind_agents.capabilities import reconciler
-from hivemind_agents.graph import NO_TICKET, RECURSION_LIMIT, RunContext, StopJudge, build_graph, photos_left
+from hivemind_agents.graph import (NO_TICKET, RECURSION_LIMIT, TO_A_PERSON, RunContext, StopJudge, build_graph,
+                                   photos_left)
 from hivemind_agents.llm import LLMUnavailable, ModelRouter
 from hivemind_agents.store import ChatStore
 from hivemind_agents.ticket_graph import Tickets
@@ -250,7 +251,8 @@ class ChatService:
                 state = {"conversation_id": conversation_id, "identity": identity, "raw_text": text, "hint": hint,
                          "photos": list(dict.fromkeys(photos))[:3],
                          "history": store.recent_turns(conversation_id, HISTORY_TURNS, before=kept),
-                         "chat": store.chat_state(conversation_id, before=kept), "pending": asked.get("pending"),
+                         "chat": store.chat_state(conversation_id, before=kept),
+                         "pending": photo_sent(asked.get("pending"), photos),
                          "pending_chips": asked.get("chips", []) if asked.get("pending") else []}
                 context = RunContext(backend=backend, llm=llm, vault=vault, tracer=deps.tracer, cases=cases,
                                      known=known, finder=deps.finder, stop_judge=deps.stop_judge,
@@ -278,6 +280,8 @@ class ChatService:
                 if state.get("pending") and not state.get("worked"):  # our question still waits for its answer
                     reply.chips = [Chip(**chip) for chip in state.get("pending_chips") or []]
                     reply.meta = {"pending": state["pending"]}
+                    if state["pending"].get("asks") == "photo":  # the photo waits with the question it answers
+                        waiting = [p for p in waiting if p not in (state["pending"].get("photo_ids") or [])]
                 emit({"type": "replace", "text": reply.text})
             except Exception:
                 for case_id in prepared:
@@ -292,7 +296,8 @@ class ChatService:
             handovers = {h["case_id"]: h for h in state.get("handovers", [])} | prepared
             tickets, no_ticket = self._hand_over(list(handovers.values()), run_span, set(prepared))
             if no_ticket and reply.kind in NO_TICKET:
-                reply = reply.model_copy(update={"text": NO_TICKET[reply.kind]})
+                reply = reply.model_copy(update={"text": reply.text.replace(TO_A_PERSON[reply.kind],
+                                                                            NO_TICKET[reply.kind])})
             if tickets:
                 reply.meta = {**reply.meta, "tickets": list(tickets.values())}
             if no_ticket:

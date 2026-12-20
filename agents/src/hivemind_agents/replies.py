@@ -202,6 +202,12 @@ def photo_waits(count: int) -> str:
             "I've kept the photos you sent, so there's no need to send them again.")
 
 
+def photo_kept_for_later(count: int) -> str:
+    """a photo we asked for, sent with a message a person answers first: its own problem goes on with the next one."""
+    return (f"I've kept the photo{'s' if count > 1 else ''} you sent for the other problem. When you'd like me to go on "
+            "with it, just write to me here.")
+
+
 def photo_on_case(count: int) -> str:
     return f"I've kept your photo{'s' if count > 1 else ''} with your case."
 

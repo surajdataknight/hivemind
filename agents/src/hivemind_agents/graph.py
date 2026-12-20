@@ -40,7 +40,8 @@ again; a dispute looks at the claim again. the run notes how each problem stands
 
 a photo is looked at for an item or a quality problem. any other case that goes to a person keeps it; when hivemind
 settles the problem itself, the customer is told it was not used. one sent before its problem is clear waits for the
-next message (photos_left).
+next message (photos_left). one that answers our photo question stays with that question's problem, which goes on
+beside whatever else the message says.
 
 intake reads a typed message while the injection check (c2) looks at it side by side; the issues of a message it
 flags go to a person at the approval router.
@@ -161,7 +162,8 @@ def pass_answer_node(state: RunState, runtime: Run) -> dict:
             _answer(state, ctx, span, pending["case_id"], pending["ticket_id"], pending["back_to"])
         except ActionRefused as exc:
             span.set_attribute("hivemind.case.not_waiting", exc.detail[:200])
-            return {"pending": older.get("pending"), "pending_chips": older.get("chips") or []}
+            return {"pending": intake.photo_sent(older.get("pending"), state.get("photos")),
+                    "pending_chips": older.get("chips") or []}
         about = conversation.by_case(_chat(state), pending["case_id"])
         reply = Reply(kind="answer_passed_on", text=replies.ANSWER_PASSED_ON, case_id=pending["case_id"],
                       case_state=pending["back_to"])
@@ -337,17 +339,27 @@ def _for_a_person(state: RunState, runtime: Run, scope: str) -> dict:
     """a safety or legal message (high priority), or one no model could read: a case of its own, straight to a
     person with a ticket; the customer's words go with it. when the business cannot open it, the customer is
     pointed to the app's help. a question of ours stays open: it is not put under a safety or legal reply, and
-    follows one about a message no model could read (its buttons need none)."""
+    follows one about a message no model could read (its buttons need none). a photo that answers it stays with it."""
+    runtime.context.photos.update(dict.fromkeys(_answer_photos(state), "asked"))
     return _with_open_question(state, _case_for_a_person(state, runtime, scope), follows=scope == "unread")
+
+
+def _answer_photos(state: RunState) -> list[str]:
+    """the photos that answer our open question, when it asked for one."""
+    pending = state.get("pending") or {}
+    return pending.get("photo_ids") or [] if pending.get("asks") == "photo" else []
 
 
 def _with_open_question(state: RunState, update: dict, follows: bool) -> dict:
     if not state.get("pending"):
         return update
-    reply = update["reply"]
-    held = {"pending": state["pending"], "chips": state.get("pending_chips")}
-    return {**update, "reply": _then_ask(reply, held) if follows else reply.model_copy(
-        update={"meta": {**reply.meta, "pending": state["pending"]}})}
+    reply, pending, sent = update["reply"], state["pending"], _answer_photos(state)
+    if follows and not sent:
+        return {**update, "reply": _then_ask(reply, {"pending": pending, "chips": state.get("pending_chips")})}
+    text = reply.text
+    if sent and (follows or state.get("photos")):  # the question has its photo: its problem waits for their next message
+        text += replies.PART_BREAK + replies.photo_kept_for_later(len(sent))
+    return {**update, "reply": reply.model_copy(update={"text": text, "meta": {**reply.meta, "pending": pending}})}
 
 
 def _case_for_a_person(state: RunState, runtime: Run, scope: str) -> dict:
@@ -1177,16 +1189,21 @@ def _photo_note(state: RunState, ctx: RunContext) -> list[str]:
     return [replies.PHOTO_NOT_USED] if unused else []
 
 
+ALSO = {"out_of_scope": replies.OUT_OF_SCOPE, "clarify": replies.CLARIFY, "english_only": replies.ENGLISH_ONLY}
+
+
 def reply_node(state: RunState, runtime: Run) -> dict:
-    """one reply: the parts in the order of the issues, a word on a photo no check looked at, then one question, if
-    any: a person's before ours, each other question waiting in the one before it."""
+    """one reply: the parts in the order of the issues, a word on a photo no check looked at and on words beside a photo
+    that no problem was read from, then one question, if any: a person's before ours, each other question waiting in
+    the one before it."""
     ctx = runtime.context
     pieces, ask = list(state.get("pieces", [])), state.get("ask")
     parts = [p for p in pieces if p.kind != "person_asks"]
     asks = [p for p in pieces if p.kind == "person_asks"] + ([ask] if ask is not None else [])
     if not pieces and ask is None:  # cannot happen: every issue adds a part or a question; kept as a guard
         return {"reply": Reply(kind="clarify", text=replies.CLARIFY)}
-    note = _photo_note(state, ctx)
+    also = state["intake"].also
+    note = _photo_note(state, ctx) + ([ALSO[also]] if also else [])
     if len(parts) + len(asks) == 1:
         only = (parts + asks)[0]
         if note:

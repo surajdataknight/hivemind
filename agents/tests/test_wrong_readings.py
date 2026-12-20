@@ -50,7 +50,7 @@ class Guess:
     """a model that fills the form at random"""
 
     def __init__(self, rng: random.Random):
-        self.rng = rng
+        self.rng, self.said = rng, []
 
     def structured(self, job, system, prompt, shape):
         pick = self.rng.choice
@@ -63,6 +63,7 @@ class Guess:
             "about": pick(["new", "P1", "P1", "P2", "P3", "P4", "P5"]), "all_items": pick([False, True]),
             "wants": pick(["none", "none", "update", "why", "disagrees", "adds", "stop"])}
             for _ in range(pick([0, 1, 1, 1, 2, 3]))]
+        self.said = issues
         return shape.model_validate({
             "scope": pick(["in_scope"] * 8 + ["safety", "legal", "small_talk", "out_of_scope"]), "issues": issues,
             "sentiment": "neutral", "urgency": "normal", "language": pick(["en"] * 9 + ["hi"]),
@@ -127,4 +128,39 @@ def test_whatever_the_model_reads_code_holds_its_lines():
         for rule in lines_crossed(text, history, pending, chat, read):
             found.setdefault(rule, []).append((text, (pending or {}).get("asks"), [
                 (i.case_type, i.order_id, i.items_mentioned, i.wants) for i in read.issues]))
+    assert not found, "\n".join(f"{rule}: {len(cases)}, such as {cases[0]}" for rule, cases in found.items())
+
+
+def test_a_photo_that_answers_our_question_stays_with_its_problem():
+    """whatever is read in the words beside it: the problem goes on, first, with its item and the photo, unless the
+    customer's own words leave it; no other problem has the photo, and the question is not asked again."""
+    rng, photo = random.Random(SEED + 1), "ATT-0123456789AB"
+    behind = questions()[2]["queue"]
+    found: dict[str, list] = {}
+    for n in range(READINGS):
+        text = "Here it is. " + rng.choice(TEXTS)
+        pending = {**next(q for q in questions() if q and q["asks"] == "photo"), "queue": rng.choice([[], behind])}
+        chat, model = ChatState(problems=rng.sample(problems(), rng.choice([0, 1, 2, 4]))), Guess(rng)
+        read = intake.intake(text, None, pending, [], [], model, photos=[photo], chat=chat)
+        crossed = lines_crossed(text, [], {**pending, "photo_ids": [photo]}, chat, read)
+        left = [i for i in read.dropped if i.photo_ids]
+        if read.scope in ("safety", "legal"):
+            crossed += [] if read.still_waiting and not read.issues else ["the question closed by a safety message"]
+        elif left:
+            crossed += [] if intake.STOP_WORDS.search(text) else ["left, not said"]
+        else:
+            first = read.issues[0]
+            moved = intake.WRONG_ORDER.search(text) and first.order_id in intake.find_order_ids(text)
+            corrected = any(i["wants"] == "disagrees" for i in model.said)
+            for rule, holds in {
+                "the photo with its problem, first": first.photo_ids == [photo] and first.photo_asked,
+                "its order": first.order_id == A or moved, "its kind": first.case_type in intake.PHOTO_TYPES,
+                "its item": "butter" in first.items_mentioned or corrected,
+                "the photo nowhere else": not any(i.photo_ids for i in read.issues[1:]),
+                "its flag": first.injection_suspect == "change_rules",
+                "not asked again": not read.ask_again and not read.still_waiting,
+            }.items():
+                crossed += [] if holds else [f"lost: {rule}"]
+        for rule in crossed:
+            found.setdefault(rule, []).append((text, model.said, read.issues))
     assert not found, "\n".join(f"{rule}: {len(cases)}, such as {cases[0]}" for rule, cases in found.items())

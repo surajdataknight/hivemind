@@ -114,6 +114,9 @@ class IntakeV1(BaseModel):
                                                            "unanswered: the question follows it")
     stopped: bool = Field(default=False, description="the customer wants to leave a problem")
     dropped: list[Issue] = Field(default=[], description="the problems waiting on our question that were left")
+    also: Literal["out_of_scope", "clarify", "english_only"] | None = Field(
+        default=None, description="what the customer is told about words beside the photo we asked for that no problem "
+                                  "was read from")
 
 
 class IntentHint(BaseModel):
