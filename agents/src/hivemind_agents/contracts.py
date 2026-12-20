@@ -96,6 +96,8 @@ class ChatState(BaseModel):
     beside the open question."""
 
     problems: list[Problem] = []
+    photos: list[str] = Field(default=[], description="the photos sent before the customer said what they are about "
+                                                      "(the business's ids); the next problem they can be for has them")
 
 
 class IntakeV1(BaseModel):

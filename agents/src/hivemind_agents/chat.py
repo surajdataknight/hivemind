@@ -19,11 +19,11 @@ from hivemind_agents import conversation, replies
 from hivemind_agents.backend_client import BackendClient, BackendError, Http, NotFound
 from hivemind_agents.capabilities.identity import IdentityVerifier, NotSignedIn
 from hivemind_agents.capabilities.input_guard import MAX_MESSAGE_CHARS, Finder, PiiVault, guard, known_details
-from hivemind_agents.capabilities.intake import HISTORY_TURNS
+from hivemind_agents.capabilities.intake import HISTORY_TURNS, PHOTO_TYPES
 from hivemind_agents.case_store import CaseStore
 from hivemind_agents.contracts import Chip, IntentHint, Reply
 from hivemind_agents.capabilities import reconciler
-from hivemind_agents.graph import NO_TICKET, RECURSION_LIMIT, RunContext, StopJudge, build_graph
+from hivemind_agents.graph import NO_TICKET, RECURSION_LIMIT, RunContext, StopJudge, build_graph, photos_left
 from hivemind_agents.llm import LLMUnavailable, ModelRouter
 from hivemind_agents.store import ChatStore
 from hivemind_agents.ticket_graph import Tickets
@@ -140,13 +140,15 @@ class ChatService:
 
     def work_case_again(self, conversation_id: str, seq: int, hint: IntentHint) -> dict:
         """works one case again from the start for the customer's message `seq`, as a button press for it would (no
-        model reads the message); the caller holds the chat's lock. keeps the reply and returns the `done` event."""
+        model reads the message); the caller holds the chat's lock. keeps the reply and returns the `done` event. the
+        message's photos come along only for a problem they are looked at for: the customer heard of them already."""
         store = self.deps.store
         sent = store.message(conversation_id, seq)
         customer_id, session_id = store.started_by(conversation_id)
         vault = store.load_vault(conversation_id)
+        photos = sent["meta"].get("photo_ids", []) if hint.case_type in PHOTO_TYPES else []
         return self._run(conversation_id, customer_id, session_id, vault, vault.restore(sent["text"]),
-                         sent["client_msg_id"], hint, lambda event: None, sent["meta"].get("photo_ids", []), kept=seq)
+                         sent["client_msg_id"], hint, lambda event: None, photos, kept=seq)
 
     def upload_photo(self, session_token: str, conversation_id: str, content_type: str, data_base64: str) -> dict:
         """a photo the customer sends: the business keeps it (cleaned to its pixels) and gives its id, which goes
@@ -264,11 +266,15 @@ class ChatService:
                     if sent_seq is None and "guard" in state:
                         sent_seq = context.message_seq = keep_customer_message(state["guard"])
                 reply: Reply = state["reply"]
+                waiting = photos_left(state, context)
             except (BackendError, LLMUnavailable) as exc:
                 run_span.set_attribute("hivemind.trouble", f"{type(exc).__name__}: {exc}")
                 if sent_seq is None:
                     sent_seq = keep_customer_message(guard(text, vault, known, deps.finder))  # every find hidden
                 reply = Reply(kind="trouble", text=replies.TROUBLE)
+                waiting = list(dict.fromkeys(photos + store.chat_state(conversation_id, before=kept).photos))[:3]
+                if photos:
+                    reply.text += f" {replies.photo_waits(len(photos))}"
                 if state.get("pending") and not state.get("worked"):  # our question still waits for its answer
                     reply.chips = [Chip(**chip) for chip in state.get("pending_chips") or []]
                     reply.meta = {"pending": state["pending"]}
@@ -296,12 +302,15 @@ class ChatService:
                     "chips": [c.model_dump() for c in reply.chips]}
             if "intake" in state:
                 meta["intake"] = state["intake"].model_dump()
-            chat = store.chat_state(conversation_id)
+            chat = before = store.chat_state(conversation_id)
+            if kept is not None:  # run again: the customer may have written since
+                waiting = list(dict.fromkeys(waiting + [p for p in before.photos if p not in photos]))[:3]
+            chat = chat.model_copy(update={"photos": waiting})
             for problem in state.get("worked", []):
                 if problem.case_id in tickets:
                     problem = problem.model_copy(update={"ticket_id": tickets[problem.case_id]})
                 chat = conversation.add(chat, problem)
-            if chat.problems:
+            if chat.problems or chat != before:
                 meta["state"] = chat.model_dump(mode="json", exclude_defaults=True)
             stored = store.add_message(conversation_id, "assistant", reply.text, reply.kind, case_id=reply.case_id,
                                        meta=meta)

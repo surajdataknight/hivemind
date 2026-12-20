@@ -196,6 +196,20 @@ def cancel_chips(order_id: str) -> list[Chip]:
     return [Chip(label=CANCEL_CHIP, text=CANCEL_CHIP, intent=IntentHint(case_type="cancellation", order_id=order_id))]
 
 
+def photo_waits(count: int) -> str:
+    """a photo sent before the customer said what it is about: the next message has it."""
+    return ("I've kept the photo you sent, so there's no need to send it again." if count == 1 else
+            "I've kept the photos you sent, so there's no need to send them again.")
+
+
+def photo_on_case(count: int) -> str:
+    return f"I've kept your photo{'s' if count > 1 else ''} with your case."
+
+
+PHOTO_NOT_USED = ("I can't use a photo for this: I go by our records. If an item came damaged or wrong, tell me which "
+                  "one and send its photo with that message.")
+
+
 def ask_again(question: str) -> str:
     """our question once more, when the customer's message did not answer it."""
     return f"Sorry, I couldn't tell the answer from that. {question}"

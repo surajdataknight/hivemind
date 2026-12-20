@@ -359,12 +359,13 @@ def fold_refunds(issues: list[Issue]) -> list[Issue]:
 
 
 def with_photos(result: IntakeV1, photos: list[str] | None) -> IntakeV1:
-    """the photos sent with a message go with its first problem a photo is for (an item or a quality problem)."""
+    """the photos sent with a message go with its first problem a photo is for (an item or a quality problem), not
+    with a question about one already worked: nothing is looked at again for it."""
     if not photos:
         return result
     issues = list(result.issues)
     for i, issue in enumerate(issues):
-        if issue.case_type in PHOTO_TYPES:
+        if issue.case_type in PHOTO_TYPES and not (issue.follows and issue.wants in ("update", "why")):
             kept = list(dict.fromkeys(issue.photo_ids + list(photos)))[:3]
             issues[i] = issue.model_copy(update={"photo_ids": kept})
             break
@@ -556,14 +557,16 @@ def intake(text: str, hint: IntentHint | None, pending: dict[str, Any] | None, h
     """a button, an answer to our open question that cannot be mistaken and a plain "where is my order" are read by
     the rules; the model reads the rest, shown the problems the chat is about. a message about our question that
     does not answer it gets the question again; what a message leaves unanswered is kept. photos sent with the
-    message answer our photo question, or go with the first problem they can be for."""
+    message answer our photo question, or go with the first problem they can be for; so do those the chat still
+    holds from an earlier message."""
+    at_hand = list(dict.fromkeys((photos or []) + (chat.photos if chat else [])))
     if hint is not None:
         pressed = from_button(hint, pending)
         result = keep_waiting(pressed, pending) if pending and not answers_button(hint, pending) else pressed
-        return with_photos(result, photos)
+        return with_photos(result, at_hand)
     answer = from_pending(pending, text, photos)
     if answer is not None:
-        return answer
+        return with_photos(answer, at_hand)
     result, settled = from_rules(text), []
     if result is None:
         about = conversation.topics(chat or ChatState(), unanswered(pending) if pending else [])
@@ -576,4 +579,4 @@ def intake(text: str, hint: IntentHint | None, pending: dict[str, Any] | None, h
             result = result.model_copy(update={"ask_again": True})
         if result.ask_again:
             return result
-    return with_photos(keep_waiting(result, pending, settled) if pending else result, photos)
+    return with_photos(keep_waiting(result, pending, settled) if pending else result, at_hand)

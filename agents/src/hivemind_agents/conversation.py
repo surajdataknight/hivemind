@@ -8,7 +8,8 @@ order and the case; it never writes an order id the customer did not write.
 
 the state only says what a message is about. it allows nothing: every refund, credit and cancel goes through the
 same ownership check, records, rules and limits, read fresh. a problem flagged for a message that tried to give the
-system orders stays flagged. it holds ids, codes, amounts and the order's own line names, no one's sentences.
+system orders stays flagged. it holds ids, codes, amounts and the order's own line names, no one's sentences. a photo
+sent before its problem is clear waits here too.
 """
 
 from dataclasses import dataclass
@@ -162,7 +163,7 @@ def add(chat: ChatState, new: Problem) -> ChatState:
     problems = [new] + rest
     while len(problems) > MAX_PROBLEMS:
         problems.remove(next((p for p in reversed(problems[1:]) if not p.injection_suspect), problems[-1]))
-    return ChatState(problems=problems)
+    return chat.model_copy(update={"problems": problems})
 
 
 def left(issue: Issue) -> Problem:

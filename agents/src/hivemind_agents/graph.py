@@ -38,6 +38,10 @@ a message about a problem this chat already worked (conversation.py) stays on it
 stands is answered from what was done, or goes to the person who has it; where is my order and a coupon are read
 again; a dispute looks at the claim again. the run notes how each problem stands, for the next message.
 
+a photo is looked at for an item or a quality problem. any other case that goes to a person keeps it; when hivemind
+settles the problem itself, the customer is told it was not used. one sent before its problem is clear waits for the
+next message (photos_left).
+
 intake reads a typed message while the injection check (c2) looks at it side by side; the issues of a message it
 flags go to a person at the approval router.
 
@@ -103,6 +107,9 @@ class RunContext:
     again: bool = False  # the message is run again: its first run was cut off (sweep.py)
     message_seq: int | None = None  # the customer's message being answered, once it is kept
     hand_over: Callable[[dict], None] | None = None  # saves a hand-over before its case goes to a person
+    # what became of each photo: looked_at, added (to a case a person has), kept (on a case handed to a person now),
+    # asked (waits with our question), later (its case is busy), refused (by the business). none: no problem took it
+    photos: dict[str, str] = field(default_factory=dict)
     _stops: dict[str, threading.Event] = field(default_factory=dict)
     _seen: dict[str, list[Finding]] = field(default_factory=dict)  # grounded findings so far, for the stop judge
     _lock: threading.Lock = field(default_factory=threading.Lock)
@@ -165,13 +172,30 @@ def after_pass_answer(state: RunState) -> str:
     return END if state.get("reply") is not None else "intake"
 
 
-def _words(state: RunState, ctx: RunContext, case_id: str) -> str:
-    """what the customer says now, as a ticket keeps it; the photos sent with it go with the case."""
-    sent = state.get("photos") or []
+def _photos(state: RunState) -> list[str]:
+    """the photos sent with the message, then those an earlier one left waiting."""
+    return list(dict.fromkeys((state.get("photos") or []) + _chat(state).photos))[:3]
+
+
+def photos_left(state: RunState, ctx: RunContext) -> list[str]:
+    """the photos that wait for the customer's next message: no problem was read in this one, or its case is busy."""
+    read = state.get("intake")
+    if set(ctx.photos.values()) - {"later"} or (read is not None and read.stopped):
+        return []
+    return [] if not ctx.photos and (state.get("seen") or state.get("ask")) else _photos(state)
+
+
+def _words(state: RunState, ctx: RunContext, case_id: str, became: str = "added") -> str:
+    """what the customer says now, as a ticket keeps it; the photos sent with it go with the case, except one another
+    problem of the message has."""
+    others = {p for issue in state.get("todo") or [] for p in issue.photo_ids} | set(ctx.photos)
+    free = [p for p in _photos(state) if p not in others]
     try:
-        kept = len(case_manager.attach(case_id, sent, ctx.backend)) if sent else 0
+        on_case = case_manager.attach(case_id, free, ctx.backend)
     except BackendError:  # the words still go to the person
-        kept = 0
+        on_case = []
+    ctx.photos.update(dict.fromkeys(on_case, became))
+    kept = len(on_case)
     note = f" ({kept} photo{'s' if kept > 1 else ''} sent with this)" if kept else ""
     return state["guard"].sanitised_text[:2000 - len(note)] + note
 
@@ -282,7 +306,10 @@ def ask_again_node(state: RunState, runtime: Run) -> dict:
     """the message is about our question and does not answer it: the same question again, with its buttons."""
     with runtime.context.tracer.capability("fixed_reply") as span:
         span.set_attribute("hivemind.reply.kind", "ask_again")
-        return {"reply": Reply(kind="ask_again", text=replies.ask_again(question_of(state["pending"])),
+        text = replies.ask_again(question_of(state["pending"]))
+        if state.get("photos") and state["pending"].get("case_type") in intake.PHOTO_TYPES:
+            text = f"{replies.photo_waits(len(state['photos']))} {text}"
+        return {"reply": Reply(kind="ask_again", text=text,
                                chips=[Chip(**chip) for chip in state.get("pending_chips") or []],
                                meta={"pending": state["pending"]})}
 
@@ -293,6 +320,8 @@ def fixed_reply_node(state: RunState, runtime: Run) -> dict:
         return _for_a_person(state, runtime, result.scope)
     with runtime.context.tracer.capability("fixed_reply") as span:
         reply = _fixed_reply(state)
+        if state.get("photos") and reply.kind in ("clarify", "greeting"):
+            reply.text += f" {replies.photo_waits(len(state['photos']))}"
         if result.still_waiting and state.get("pending"):  # our question went unanswered: it follows the reply
             reply = _then_ask(reply, {"pending": state["pending"], "chips": state.get("pending_chips")})
             span.set_attribute("hivemind.reply.question_follows", True)
@@ -459,6 +488,7 @@ def triage_node(state: RunState, runtime: Run) -> dict:
                 ask = ask.model_copy(deep=True)
                 ask.meta["pending"]["queue"].append(issue.model_dump())
                 update["ask"] = ask
+            ctx.photos.update(dict.fromkeys(issue.photo_ids, "asked"))
             span.set_attribute("hivemind.triage.asks", result.ask)
             return update
         key = f"{issue.case_type}:{issue.order_id}"
@@ -555,18 +585,21 @@ def case_manager_node(state: RunState, runtime: Run) -> dict:
         if case.state in case_manager.WITH_A_PERSON:
             return {"case": case, "piece": Reply(kind="already_with_person", text=_add_to_ticket(
                 state, ctx, span, case.case_id, case.ticket_id))}
+        issue = state["issue"]
         lease = None if case_manager.in_hand(case) else ctx.cases.acquire(case.case_id)
         if lease is None:
             span.set_attribute("hivemind.case.busy", True)
+            ctx.photos.update(dict.fromkeys(issue.photo_ids, "later"))
             return {"case": case, "piece": Reply(kind="case_busy", text=replies.CASE_BUSY)}
         span.set_attribute("hivemind.case.fence", lease.fence)
         if case_manager.second_dispute(case):
             return {"case": case, "piece": Reply(kind="waiting_for_person",
                                                  text=replies.with_a_person(case.case_type),
                                                  case_state="AWAITING_HUMAN", meta={"disputes": case.disputes})}
-        issue = state["issue"]
         if issue.photo_ids:
+            ctx.photos.update(dict.fromkeys(issue.photo_ids, "refused"))
             issue = case_manager.link_photos(case, issue, ctx.backend)
+            ctx.photos.update(dict.fromkeys(issue.photo_ids, "looked_at"))
             span.set_attribute("hivemind.case.photos", len(issue.photo_ids))
         return {"case": case_manager.start(case, ctx.backend), "issue": issue}
 
@@ -1081,7 +1114,7 @@ def _handover(state: RunState, ctx: RunContext, case: CaseRef, piece: Reply) -> 
             else None)
     case_file = escalation.handoff(case, state["issue"], reason, sheet=state.get("fact_sheet"),
                                    decision=state.get("decision"), board=board, refused=piece.meta.get("refused"),
-                                   coupon=coupon, customer_words=state["guard"].sanitised_text, trip=trip)
+                                   coupon=coupon, customer_words=_words(state, ctx, case.case_id, "kept"), trip=trip)
     identity = state["identity"]
     return {"case_id": case.case_id, "case_type": case.case_type, "order_id": case.order_id,
             "conversation_id": state["conversation_id"], "customer_id": identity.customer_id,
@@ -1135,17 +1168,32 @@ def close_case_node(state: RunState, runtime: Run) -> dict:
                 "pieces": [piece.model_copy(update={"case_id": case.case_id, "case_state": case.state})]}
 
 
+def _photo_note(state: RunState, ctx: RunContext) -> list[str]:
+    """what the customer is told of a photo no check looked at: it is on the case a person gets, or was not used."""
+    kept = list(ctx.photos.values()).count("kept")
+    if kept:
+        return [replies.photo_on_case(kept)]
+    unused = state.get("photos") and not ctx.photos and (state.get("seen") or state.get("ask"))
+    return [replies.PHOTO_NOT_USED] if unused else []
+
+
 def reply_node(state: RunState, runtime: Run) -> dict:
-    """one reply: the parts in the order of the issues, then one question, if any: a person's before ours, each
-    other question waiting in the one before it."""
+    """one reply: the parts in the order of the issues, a word on a photo no check looked at, then one question, if
+    any: a person's before ours, each other question waiting in the one before it."""
     ctx = runtime.context
     pieces, ask = list(state.get("pieces", [])), state.get("ask")
     parts = [p for p in pieces if p.kind != "person_asks"]
     asks = [p for p in pieces if p.kind == "person_asks"] + ([ask] if ask is not None else [])
     if not pieces and ask is None:  # cannot happen: every issue adds a part or a question; kept as a guard
         return {"reply": Reply(kind="clarify", text=replies.CLARIFY)}
+    note = _photo_note(state, ctx)
     if len(parts) + len(asks) == 1:
-        return {"reply": (parts + asks)[0]}
+        only = (parts + asks)[0]
+        if note:
+            ctx.out.finish(runtime.stream_writer, note + [q.text for q in asks])
+            only = only.model_copy(update={"text": replies.PART_BREAK.join(
+                [p.text for p in parts] + note + [q.text for q in asks])})
+        return {"reply": only}
     with ctx.tracer.capability("reply") as span:
         cases = [p for p in pieces if p.case_id]
         meta: dict = {"parts": [{"kind": p.kind, "case_id": p.case_id, "case_state": p.case_state, "meta": p.meta}
@@ -1161,8 +1209,9 @@ def reply_node(state: RunState, runtime: Run) -> dict:
         if first is not None:
             meta["pending"] = conversation.in_turn([{"pending": q.meta["pending"], "chips": [
                 c.model_dump() for c in q.chips]} for q in asks])["pending"]
-        text = replies.PART_BREAK.join([p.text for p in parts] + ([first.text] if first else []))
-        ctx.out.finish(runtime.stream_writer, [first.text] if first else [])
+        last = note + ([first.text] if first else [])
+        text = replies.PART_BREAK.join([p.text for p in parts] + last)
+        ctx.out.finish(runtime.stream_writer, last)
         span.set_attribute("hivemind.reply.parts", len(meta["parts"]))
         return {"reply": Reply(kind="several", text=text, chips=first.chips if first else [],
                                case_id=cases[0].case_id if cases else None,
