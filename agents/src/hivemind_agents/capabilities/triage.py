@@ -50,6 +50,7 @@ class Triage:
     unknown_order: str | None = None
     no_orders: bool = False
     lines: list[str] = field(default_factory=list)  # the order's line names, when asking which item
+    brands: dict[str, str] = field(default_factory=dict)  # the brand each of those names starts with
     claimed: list[str] = field(default_factory=list)  # the order's lines the customer's items name
 
 
@@ -101,8 +102,9 @@ def triage(issue: Issue, recent: list[OrderRef], backend: BackendClient, chat: C
     if settled.all_items and names:
         settled = settled.model_copy(update={"items_mentioned": names})
     named, _ = items.match(settled.items_mentioned, lines)
-    if names and (not settled.items_mentioned or any(row["unclear"] for row in named)):  # none, or fits two lines
-        return Triage(settled, ask="items", lines=names)
+    if names and (not settled.items_mentioned or any(row["unclear"] for row in named)):  # none, or an unclear one
+        return Triage(settled, ask="items", lines=names,
+                      brands={line["name"]: line["brand"] for line in lines if line.get("brand")})
     if wants_photo(settled):
         return Triage(settled, ask="photo")
     claimed = items.claimed_lines(settled.items_mentioned, lines)[0]

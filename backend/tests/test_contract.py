@@ -427,6 +427,17 @@ def test_order_matches_generated_rows(client, test_db):
 
 
 @pytest.mark.db
+def test_an_order_line_says_the_brand_its_name_starts_with(client, test_db):
+    product_of = {s["sku"]: s["product_id"] for s in test_db["catalog.skus"]}
+    brands = {p["product_id"]: p["brand"] for p in test_db["catalog.products"]}
+    order = test_db["orders.orders"][0]
+    lines = client.get(f"/v1/orders/{order['order_id']}", headers=bearer(order["customer_id"])).json()["lines"]
+    assert lines
+    for line in lines:
+        assert line["brand"] == brands[product_of[line["sku"]]] and line["name"].startswith(line["brand"] + " ")
+
+
+@pytest.mark.db
 def test_history_is_newest_first(client, test_db):
     customer = test_db["orders.orders"][0]["customer_id"]
     orders = client.get("/v1/me/orders", params={"limit": 100}, headers=bearer(customer)).json()["orders"]

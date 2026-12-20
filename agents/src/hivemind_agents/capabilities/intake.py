@@ -556,9 +556,8 @@ def _more_items(said: Issue, asked: Issue, text: str) -> list[str]:
 
 def _names_others(new: Issue, old: Issue) -> bool:
     """both name items, and none of the new one's is one of the old one's."""
-    known = items.words(" ".join(old.items_mentioned))
-    return bool(known and new.items_mentioned) and not any(
-        word in known for m in new.items_mentioned for word in items.words(m))
+    return bool(old.items_mentioned and new.items_mentioned) and not any(
+        items.same_item(m, known) for m in new.items_mentioned for known in old.items_mentioned)
 
 
 def _answered(asked: Issue, said: Issue, wants: str, text: str, pending: dict[str, Any], first: bool,
@@ -583,7 +582,9 @@ def _answered(asked: Issue, said: Issue, wants: str, text: str, pending: dict[st
         more = _more_items(said, asked, text)
         named = asked.items_mentioned + more if more else [] if given else named
     if asks == "items":  # a word that names no line of the order is no answer
-        named = [row["mention"] for row in items.match(named, [{"name": n} for n in pending.get("lines") or []])[0]]
+        brands = pending.get("brands") or {}
+        lines = [{"name": n, "brand": brands.get(n)} for n in pending.get("lines") or []]
+        named = [row["mention"] for row in items.match(named, lines)[0]]
     told = {k: v for k, v in (
         ("order_id", said.order_id), ("latest_order", said.latest_order), ("order_day", said.order_day),
         ("items_mentioned", named), ("all_items", said.all_items), ("coupon_code", said.coupon_code),

@@ -486,8 +486,8 @@ def _question(result: triage.Triage, issue: Issue, backend: BackendClient) -> Re
     if result.ask == "items":
         text = replies.which_item(issue.case_type, issue.order_id)
         pending = {"asks": "items", "case_type": issue.case_type, "order_id": issue.order_id,
-                   "coupon_code": issue.coupon_code, "lines": result.lines, "queue": [], "question": text,
-                   **_claim_words(issue)}
+                   "coupon_code": issue.coupon_code, "lines": result.lines, "brands": result.brands, "queue": [],
+                   "question": text, **_claim_words(issue)}
         chips = replies.item_chips(issue.case_type, issue.order_id, result.lines[:triage.MAX_ITEM_CHIPS])
         return Reply(kind="ask_items", text=text, chips=chips, meta={"pending": pending})
     if result.ask == "photo":  # asked once: the answer, or going on without one, carries photo_asked

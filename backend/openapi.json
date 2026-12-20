@@ -5365,6 +5365,18 @@
             "type": "string",
             "title": "Name"
           },
+          "brand": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brand",
+            "description": "the product's brand, which its name starts with; null when not in the catalog"
+          },
           "qty": {
             "type": "integer",
             "title": "Qty"
@@ -5389,6 +5401,7 @@
           "line_no",
           "sku",
           "name",
+          "brand",
           "qty",
           "unit_paise",
           "status"

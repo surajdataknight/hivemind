@@ -132,8 +132,9 @@ def fetch_order(conn: psycopg.Connection, order_id: str) -> dict | None:
 
 def fetch_lines(conn: psycopg.Connection, order_id: str) -> list[dict]:
     return conn.execute(
-        "select line_no, sku, name, qty, unit_paise, status from orders.order_lines where order_id = %s "
-        "order by line_no",
+        "select l.line_no, l.sku, l.name, p.brand, l.qty, l.unit_paise, l.status from orders.order_lines l "
+        "left join catalog.skus s on s.sku = l.sku left join catalog.products p on p.product_id = s.product_id "
+        "where l.order_id = %s order by l.line_no",
         (order_id,),
     ).fetchall()
 

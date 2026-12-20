@@ -31,6 +31,7 @@ class OrderLine(BaseModel):
     line_no: int
     sku: str
     name: str
+    brand: str | None = Field(description="the product's brand, which its name starts with; null when not in the catalog")
     qty: int
     unit_paise: Paise
     status: Literal["ORDERED", "UNAVAILABLE", "SUBSTITUTED"]
