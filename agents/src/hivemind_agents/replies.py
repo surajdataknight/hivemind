@@ -208,6 +208,12 @@ def photo_kept_for_later(count: int) -> str:
             "with it, just write to me here.")
 
 
+# the same for an answer in words ("ORD-100123", "yes, cancel it"), and the question that then stays open
+GO_ON = "When you'd like me to go on with the other problem, just write to me here."
+ANSWER_KEPT = ("I've kept your answer about the other problem. When you'd like me to go on with it, just write to me "
+               "here.")
+
+
 def photo_on_case(count: int) -> str:
     return f"I've kept your photo{'s' if count > 1 else ''} with your case."
 

@@ -40,8 +40,11 @@ again; a dispute looks at the claim again. the run notes how each problem stands
 
 a photo is looked at for an item or a quality problem. any other case that goes to a person keeps it; when hivemind
 settles the problem itself, the customer is told it was not used. one sent before its problem is clear waits for the
-next message (photos_left). one that answers our photo question stays with that question's problem, which goes on
-beside whatever else the message says.
+next message (photos_left).
+
+an answer to our question (a photo, an order id, yes or no) counts whatever else the message says: that question's
+problem goes on, or is left, beside the rest. a safety or legal message is answered alone, and the answer is kept for
+the customer's next message.
 
 intake reads a typed message while the injection check (c2) looks at it side by side; the issues of a message it
 flags go to a person at the approval router.
@@ -257,8 +260,8 @@ def intake_node(state: RunState, runtime: Run) -> dict:
             except AllUsedUp as exc:  # no model can read it today: a person reads it (a short busy spell still fails)
                 span.set_attribute("hivemind.intake.unread", str(exc)[:300])
                 if asked is not None:
-                    asked.result()  # its own models are used up too: it ends at once
-                return {"recent_orders": recent, "unread": True, "todo": []}
+                    label, _ = asked.result()  # its own models are used up too: it ends at once, with the patterns
+                return {"recent_orders": recent, "unread": True, "todo": [], **_flagged(pending, label)}
             span.set_attribute("hivemind.intake.source", result.source)
             set_output(span, result.model_dump())
             if asked is not None:
@@ -271,11 +274,19 @@ def intake_node(state: RunState, runtime: Run) -> dict:
         result = result.model_copy(update={"issues": [
             i if i.injection_suspect else i.model_copy(update={"injection_suspect": label}) for i in result.issues]})
     update = {"recent_orders": recent, "intake": result, "todo": list(result.issues),
-              "worked": [conversation.left(i) for i in result.dropped]}
+              "worked": [conversation.left(i) for i in result.dropped], **_flagged(pending, label)}
     if result.stopped and after_intake({"intake": result}) == "triage":  # something else is answered after it
         update["pieces"] = [Reply(kind="dropped", text=replies.DROPPED_FIRST)]
         ctx.out.part_done(replies.DROPPED_FIRST)
     return update
+
+
+def _flagged(pending: dict | None, label: str) -> dict:
+    """our open question, marked when the message that leaves it open, or only answers it for later, tries to give the
+    system orders."""
+    if label == "none" or not pending or pending.get("injection_suspect"):
+        return {}
+    return {"pending": {**pending, "injection_suspect": label}}
 
 
 def after_intake(state: RunState) -> str:
@@ -339,7 +350,8 @@ def _for_a_person(state: RunState, runtime: Run, scope: str) -> dict:
     """a safety or legal message (high priority), or one no model could read: a case of its own, straight to a
     person with a ticket; the customer's words go with it. when the business cannot open it, the customer is
     pointed to the app's help. a question of ours stays open: it is not put under a safety or legal reply, and
-    follows one about a message no model could read (its buttons need none). a photo that answers it stays with it."""
+    follows one about a message no model could read (its buttons need none). a photo that answers it stays with it, and
+    so does an answer in words."""
     runtime.context.photos.update(dict.fromkeys(_answer_photos(state), "asked"))
     return _with_open_question(state, _case_for_a_person(state, runtime, scope), follows=scope == "unread")
 
@@ -354,12 +366,34 @@ def _with_open_question(state: RunState, update: dict, follows: bool) -> dict:
     if not state.get("pending"):
         return update
     reply, pending, sent = update["reply"], state["pending"], _answer_photos(state)
+    given = intake.answer_in(pending, state["guard"].sanitised_text) if pending.get("asks") != "photo" else None
+    if given is not None:
+        pending = _for_next(given)
+        if pending is None:  # they said no, and nothing else waits
+            return update
+        text = reply.text
+        if given["asks"] != "next" and not given.get("left"):
+            text += replies.PART_BREAK + replies.ANSWER_KEPT
+        elif follows or given.get("left"):
+            text += replies.PART_BREAK + replies.GO_ON
+        return {**update, "reply": reply.model_copy(update={"text": text, "meta": {**reply.meta, "pending": pending}})}
     if follows and not sent:
         return {**update, "reply": _then_ask(reply, {"pending": pending, "chips": state.get("pending_chips")})}
     text = reply.text
     if sent and (follows or state.get("photos")):  # the question has its photo: its problem waits for their next message
         text += replies.PART_BREAK + replies.photo_kept_for_later(len(sent))
     return {**update, "reply": reply.model_copy(update={"text": text, "meta": {**reply.meta, "pending": pending}})}
+
+
+def _for_next(given: dict) -> dict | None:
+    """the problem our question was about, with its answer, and those waiting behind it, to go on with the customer's
+    next message; none when nothing is left to go on with."""
+    waits = intake.unanswered(given)[1 if given.get("left") else 0:]
+    if not waits:
+        return None
+    first, *rest = waits
+    return {"asks": "next", "case_type": first.case_type, "order_id": first.order_id, "coupon_code": first.coupon_code,
+            "queue": [issue.model_dump() for issue in rest], "question": replies.GO_ON, **_claim_words(first)}
 
 
 def _case_for_a_person(state: RunState, runtime: Run, scope: str) -> dict:
@@ -420,6 +454,8 @@ def _fixed_reply(state: RunState) -> Reply:
         kind, text = "legal", replies.LEGAL
     elif result.stopped:
         kind, text = "dropped", replies.DROPPED
+        if result.also:
+            text = replies.DROPPED_FIRST + replies.PART_BREAK + ALSO[result.also]
     elif result.scope == "small_talk":
         thanks = intake.THANKS.match(state["guard"].sanitised_text)
         kind, text = ("thanks", replies.THANKS) if thanks else ("greeting", replies.GREETING)
@@ -1193,9 +1229,9 @@ ALSO = {"out_of_scope": replies.OUT_OF_SCOPE, "clarify": replies.CLARIFY, "engli
 
 
 def reply_node(state: RunState, runtime: Run) -> dict:
-    """one reply: the parts in the order of the issues, a word on a photo no check looked at and on words beside a photo
-    that no problem was read from, then one question, if any: a person's before ours, each other question waiting in
-    the one before it."""
+    """one reply: the parts in the order of the issues, a word on a photo no check looked at and on words beside an
+    answer that no problem was read from, then one question, if any: a person's before ours, each other question waiting
+    in the one before it."""
     ctx = runtime.context
     pieces, ask = list(state.get("pieces", [])), state.get("ask")
     parts = [p for p in pieces if p.kind != "person_asks"]

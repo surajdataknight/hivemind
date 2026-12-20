@@ -121,6 +121,8 @@ def _settle_order(issue: Issue, recent: list[OrderRef], backend: BackendClient, 
         return _coupon(issue, recent, backend)
     if issue.order_id:
         return Triage(issue)
+    if issue.other_than:  # "my other order": never the one we asked about
+        recent = [o for o in recent if o.order_id != issue.other_than] or recent
     fitting = [o for o in recent if _fits(issue.case_type, o)]
     if issue.latest_order and fitting:  # "my last order": the newest one this problem can be about
         return Triage(issue.model_copy(update={"order_id": fitting[0].order_id}))

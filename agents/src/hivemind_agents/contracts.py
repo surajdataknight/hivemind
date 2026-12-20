@@ -65,6 +65,8 @@ class Issue(BaseModel):
                                                         "they are asked before anything is cancelled")
     another: bool = Field(default=False, description="a new claim on an order with a claim of this kind in this chat: "
                                                      "other items, so a case of its own")
+    other_than: str | None = Field(default=None, description="the order this is not about: we asked whether to cancel it, "
+                                                             "and the customer said another one, with no id")
 
 
 class Problem(BaseModel):
@@ -115,8 +117,8 @@ class IntakeV1(BaseModel):
     stopped: bool = Field(default=False, description="the customer wants to leave a problem")
     dropped: list[Issue] = Field(default=[], description="the problems waiting on our question that were left")
     also: Literal["out_of_scope", "clarify", "english_only"] | None = Field(
-        default=None, description="what the customer is told about words beside the photo we asked for that no problem "
-                                  "was read from")
+        default=None, description="what the customer is told about words beside the answer to our question that no "
+                                  "problem was read from")
 
 
 class IntentHint(BaseModel):

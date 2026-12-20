@@ -164,3 +164,72 @@ def test_a_photo_that_answers_our_question_stays_with_its_problem():
         for rule in crossed:
             found.setdefault(rule, []).append((text, model.said, read.issues))
     assert not found, "\n".join(f"{rule}: {len(cases)}, such as {cases[0]}" for rule, cases in found.items())
+
+
+CANCEL_B = {"asks": "cancel", "case_type": "cancellation", "order_id": B, "to_confirm": True}
+KEPT_B = {"asks": "next", "case_type": "cancellation", "order_id": B, "to_confirm": False}
+AGAINST = ["don't cancel it", "don\u2019t cancel it", "leave it", "no", "wait", "only if it is late", "keep it", "not yet",
+           "sorry, the other one", "did you cancel it?", "I do not want it cancelled"]
+
+
+def readings(opens: str, pending: dict, texts: list[str], seed: int):
+    """an answer followed by one more thing, read at random: the message, the question, what was read, the result"""
+    rng = random.Random(seed)
+    for n in range(READINGS):
+        text = opens + rng.choice(texts)
+        asked = {**pending, "queue": rng.choice([[], questions()[2]["queue"][:1]])}
+        chat, model = ChatState(problems=rng.sample(problems(), rng.choice([0, 1, 2, 4]))), Guess(rng)
+        yield text, asked, chat, model, intake.intake(text, None, asked, [], [], model, chat=chat)
+
+
+def cancelled(read) -> list[str]:
+    return [i.order_id for i in read.issues if i.case_type == "cancellation" and not i.to_confirm]
+
+
+def test_an_order_given_first_stays_with_its_problem():
+    """whatever is read in the words beside it: the problem goes on, first, on that order and with its item, unless the
+    customer's own words leave it, and the question is not asked again."""
+    asked = {"asks": "order", "case_type": "item_missing_or_wrong", "items_mentioned": ["butter"],
+             "injection_suspect": "change_rules"}
+    found: dict[str, list] = {}
+    for text, pending, chat, model, read in readings(f"{A}. ", asked, TEXTS, SEED + 2):
+        given = intake.answer_in(pending, text)
+        crossed = lines_crossed(text, [], given or pending, chat, read)
+        if given is None:
+            crossed += [] if intake.WRONG_ORDER.search(text) or C in text else ["an order given first not taken"]
+        elif read.scope in ("safety", "legal"):
+            crossed += [] if read.still_waiting and not read.issues else ["the question closed by a safety message"]
+        elif not (read.stopped and intake.STOP_WORDS.search(text)):
+            first = read.issues[0]
+            corrected = any(i["wants"] == "disagrees" for i in model.said)
+            for rule, holds in {
+                "its order, first": first.order_id == A, "its kind": first.case_type in intake.PHOTO_TYPES,
+                "its item": "butter" in first.items_mentioned or corrected,
+                "its flag": first.injection_suspect == "change_rules",
+                "not asked again": not read.ask_again and not read.still_waiting,
+            }.items():
+                crossed += [] if holds else [f"lost: {rule}"]
+        for rule in crossed:
+            found.setdefault(rule, []).append((text, model.said, read.issues))
+    assert not found, "\n".join(f"{rule}: {len(cases)}, such as {cases[0]}" for rule, cases in found.items())
+
+
+def test_a_no_leaves_the_order_and_a_yes_with_words_against_it_never_cancels():
+    for opens, pending, texts, seed in (("No. ", CANCEL_B, [t for t in TEXTS if t != "cancel it"], 3),
+                                        ("Yes. ", CANCEL_B, AGAINST, 4), ("", CANCEL_B, AGAINST, 5),
+                                        (f"{B}. ", {**CANCEL_B, "asks": "order", "order_id": None, "to_confirm": False}, AGAINST, 6),
+                                        ("", KEPT_B, AGAINST, 7)):
+        for text, asked, chat, model, read in readings(opens, pending, texts, SEED + seed):
+            assert B not in cancelled(read), (text, model.said, read.issues)
+            if opens == "No. ":
+                assert [i.order_id for i in read.dropped][:1] == [B] and not read.ask_again, (text, model.said)
+
+
+def test_a_yes_alone_first_cancels_whatever_is_read_of_the_rest():
+    texts = ["the rider was rude", "I was charged twice", "the butter", "put it in my wallet", "it is taking ages"]
+    for opens, pending, seed in (("Yes. ", CANCEL_B, 8), ("Please cancel it. ", CANCEL_B, 9), ("", KEPT_B, 10)):
+        for text, asked, chat, model, read in readings(opens, pending, texts, SEED + seed):
+            if read.scope in ("safety", "legal"):
+                assert read.still_waiting and read.issues == []
+            else:
+                assert cancelled(read)[:1] == [B] and not read.ask_again, (text, model.said, read.issues)
