@@ -6,9 +6,10 @@
     POST /v1/conversations/{id}/messages        send a message; the reply comes back as server-sent events
     GET  /v1/panel/cases                        the scenario panel: the latest cases (panel key in the header)
     GET  /v1/panel/cases/{case_id}              one case: plan, checks, findings, fact sheets, reads
+    GET  /v1/panel/live/{conversation_id}       the live map: what each message of a chat went through, step by step
 
-the panel shows what hivemind found, the risk check included, so a customer's session token never opens it: it
-needs the panel key (HM_PANEL_KEY in .env); with none set, the panel is off.
+the panel and the live map show what hivemind found, the risk check included, so a customer's session token never
+opens them: they need the panel key (HM_PANEL_KEY in .env); with none set, both are off.
 
 a message is refused with 429 and a wait (Retry-After) when too many are running at once, or when the messages sent
 here have used the day's model calls (limits.py); the refusal's detail is in the customer's words.
@@ -36,6 +37,7 @@ from hivemind_agents.capabilities.input_guard import MAX_MESSAGE_CHARS
 from hivemind_agents.chat import Busy, ChatService, NotYours
 from hivemind_agents.contracts import IntentHint
 from hivemind_agents.limits import Limits
+from hivemind_agents.live_map import LiveMap
 from hivemind_agents.panel import PanelReader
 from hivemind_agents.relay import Relay
 from hivemind_agents.sweep import Sweep
@@ -62,7 +64,8 @@ def sse(event: dict) -> str:
 
 
 def create_app(service: ChatService, panel: PanelReader | None = None, panel_key: str | None = None,
-               relay: Relay | None = None, sweep: Sweep | None = None, limits: Limits | None = None) -> FastAPI:
+               relay: Relay | None = None, sweep: Sweep | None = None, limits: Limits | None = None,
+               live: LiveMap | None = None) -> FastAPI:
     limits = limits or Limits()
 
     @asynccontextmanager
@@ -163,12 +166,15 @@ def create_app(service: ChatService, panel: PanelReader | None = None, panel_key
         return StreamingResponse(stream(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
-    def panel_reader(authorization: str | None) -> PanelReader:
-        if panel is None or not panel_key:
-            raise HTTPException(status_code=503, detail="the scenario panel is off: set HM_PANEL_KEY in .env")
+    def check_panel_key(authorization: str | None, what: str, there: bool) -> None:
+        if not there or not panel_key:
+            raise HTTPException(status_code=503, detail=f"{what} is off: set HM_PANEL_KEY in .env")
         given = authorization.removeprefix("Bearer ") if authorization and authorization.startswith("Bearer ") else ""
         if not secrets.compare_digest(given.encode(), panel_key.encode()):
             raise HTTPException(status_code=401, detail="send the panel key as `Authorization: Bearer <key>`")
+
+    def panel_reader(authorization: str | None) -> PanelReader:
+        check_panel_key(authorization, "the scenario panel", panel is not None)
         return panel
 
     @app.get("/v1/panel/cases")
@@ -181,5 +187,13 @@ def create_app(service: ChatService, panel: PanelReader | None = None, panel_key
         if found is None:
             raise HTTPException(status_code=404, detail="no such case")
         return found
+
+    @app.get("/v1/panel/live/{conversation_id}")
+    def panel_live(conversation_id: str, authorization: Annotated[str | None, Header()] = None) -> dict:
+        check_panel_key(authorization, "the live map", live is not None)
+        if service.deps.store.owner(conversation_id) is None:  # a chat that was erased is gone from here too
+            live.forget({conversation_id})
+            raise HTTPException(status_code=404, detail="no such conversation")
+        return {"stories": live.stories(conversation_id)}
 
     return app

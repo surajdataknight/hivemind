@@ -11,7 +11,7 @@ backend sits behind an OpenAPI contract (`backend/openapi.json`), so a real syst
 
 ```mermaid
 flowchart LR
-    web["web (React, Vite)<br/>chat, console, panel"] --> agents["agents service<br/>FastAPI + LangGraph<br/>one graph run per customer message"]
+    web["web (React, Vite)<br/>chat with live map, console, panel"] --> agents["agents service<br/>FastAPI + LangGraph<br/>one graph run per customer message"]
     agents -->|"HTTP, case token"| backend["simulated backend<br/>FastAPI"]
     backend --> pg[("Postgres")]
     agents --> pg
@@ -251,7 +251,7 @@ The Vite dev server proxies `/shop` to the backend and `/api` to the agents serv
 
 | URL | What |
 |---|---|
-| `http://127.0.0.1:5173/` | customer chat (fake sign-in; pick a customer or type an id such as `CUST-00086`) |
+| `http://127.0.0.1:5173/` | customer chat (fake sign-in; pick a customer or type an id such as `CUST-00086`); on a window at least 1000 px wide, beside a live map of how HiveMind handles each message, or one of three saved example runs, which asks for `HM_PANEL_KEY` |
 | `http://127.0.0.1:5173/console` | executive console: tickets, approve / reject / ask for more information |
 | `http://127.0.0.1:5173/panel` | scenario panel: per case, the plan, findings, evidence and decision record; asks for `HM_PANEL_KEY` |
 | `http://127.0.0.1:6006` | Phoenix: one `case_run` trace per message |
@@ -326,9 +326,9 @@ to `evals-*` files (git-ignored). `flags`, `load`, `spot-check`, `suite-scenario
 |---|---|
 | `backend/` | simulated business: migrations, FastAPI app, case-token auth, gateway, eligibility, tickets, OpenAPI |
 | `datagen/` | seeded generator, planted faults, photo generator, `truth` loader |
-| `agents/` | `graph.py` (case graph), `ticket_graph.py` (paused cases), `capabilities/` (one module per part; `input_guard.py` with `pii_finder.py`), `chat.py`, `api.py`, `sweep.py`, `retention.py`, `relay.py`, `limits.py`, `llm.py` (provider chains), `models.toml` |
+| `agents/` | `graph.py` (case graph), `ticket_graph.py` (paused cases), `capabilities/` (one module per part; `input_guard.py` with `pii_finder.py`), `chat.py`, `api.py`, `live_map.py` (the live map's steps, from the traces), `sweep.py`, `retention.py`, `relay.py`, `limits.py`, `llm.py` (provider chains), `models.toml` |
 | `evals/` | scenarios, simulated customer, grader, baselines; the full suite (`suite.py`, `report.py`), tone judge, reviewer check, load run |
-| `web/` | React 19, Vite 8, TypeScript: `Chat`, `Console`, `Panel` |
+| `web/` | React 19, Vite 8, TypeScript: `Chat`, `Hive` (the chat beside the live map; `map/`, three.js), `Console`, `Panel` |
 | `pyproject.toml`, `uv.lock` | one uv workspace and one lock file; pytest markers `db`, `live_capable`, `l6`, `l7`, `pii_models` |
 
 Everything is pinned to exact versions (LangGraph 1.2.20, Pydantic 2.14.3, FastAPI 0.162.4, psycopg 3.3.8).

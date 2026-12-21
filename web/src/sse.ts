@@ -10,14 +10,25 @@ export type ChatEvent =
 export type Intent = { case_type: string; order_id?: string | null; coupon_code?: string | null; items?: string[] };
 export type Chip = { label: string; text: string; intent: Intent };
 
+// money a reply tells of, as the business confirmed it
+export type Paid = {
+  order_id: string;
+  amount_paise: number;
+  to: "wallet" | "source";
+  cancelled: boolean;
+};
+
 export type ServerMessage = {
   seq: number;
   role: "customer" | "assistant";
   text: string;
   kind: string;
   case_id: string | null;
+  client_msg_id?: string | null; // a customer message's own id, sent with it
   chips: Chip[];
   photo_ids?: string[]; // photos the customer sent with the message
+  paid?: Paid[];
+  with_a_person?: boolean; // a problem in this chat waits for a person in customer care
   created_at: string;
 };
 

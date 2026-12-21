@@ -51,16 +51,19 @@ def app():
     from hivemind_agents import settings
     from hivemind_agents.api import create_app
     from hivemind_agents.limits import Limits
+    from hivemind_agents.live_map import LiveMap
     from hivemind_agents.panel import PanelReader
     from hivemind_agents.relay import Relay
     from hivemind_agents.retention import Retention, traces_client
     from hivemind_agents.sweep import Sweep
 
     service = build_service()
+    live = LiveMap()
+    service.deps.tracer.provider.add_span_processor(live)
     retention = Retention(service.deps.store, service.deps.tickets, traces_client(settings.traces_endpoint()))
     return create_app(service, PanelReader(settings.agent_conninfo()), settings.panel_key(),
                       Relay(service.deps.tickets), Sweep(service, retention=retention),
-                      Limits(*settings.screen_limits()))
+                      Limits(*settings.screen_limits()), live)
 
 
 def new_keys() -> str:

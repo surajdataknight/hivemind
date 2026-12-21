@@ -55,6 +55,17 @@ class Deps:
     finder: Finder | None = None  # the guard's local models (pii_finder); none: the patterns alone
 
 
+def _paid(meta: dict) -> list[dict]:
+    """the money a reply tells of, as the business confirmed it: how much, for which order, and where to."""
+    paid = []
+    for made in [meta.get("action")] + [(p.get("meta") or {}).get("action") for p in meta.get("parts") or []]:
+        refund = (made or {}).get("refund") if (made or {}).get("status") == "CANCELLED" else made
+        if refund and refund.get("amount_paise"):
+            paid.append({"order_id": refund["order_id"], "amount_paise": refund["amount_paise"],
+                         "to": refund["destination"], "cancelled": refund is not made})
+    return paid
+
+
 class ChatService:
     def __init__(self, deps: Deps):
         self.deps = deps
@@ -87,10 +98,14 @@ class ChatService:
 
     @staticmethod
     def _shown(row: dict, vault: PiiVault) -> dict:
-        """a stored message as the customer sees it."""
+        """a stored message as the customer sees it. `paid` and `with_a_person` repeat what its words already say,
+        for the screen's receipt and its "with a person" line."""
+        meta = row["meta"]
         return {"seq": row["seq"], "role": row["role"], "text": vault.restore(row["text"]), "kind": row["kind"],
-                "case_id": row["case_id"], "chips": row["meta"].get("chips", []),
-                "photo_ids": row["meta"].get("photo_ids", []),
+                "case_id": row["case_id"], "client_msg_id": row.get("client_msg_id"), "chips": meta.get("chips", []),
+                "photo_ids": meta.get("photo_ids", []),
+                "paid": _paid(meta), "with_a_person": any(p.get("stands") == "with_a_person" for p in
+                                                          (meta.get("state") or {}).get("problems", [])),
                 "created_at": row["created_at"].isoformat()}
 
     # one message
@@ -212,6 +227,8 @@ class ChatService:
         with deps.tracer.run(conversation_id, customer_id, "") as run_span:
             state: dict[str, Any] = {}
             sent_seq: int | None = kept
+            if client_msg_id:
+                run_span.set_attribute("hivemind.client_msg_id", client_msg_id)
             if kept is not None:
                 run_span.set_attribute("hivemind.run_again_of", kept)
 

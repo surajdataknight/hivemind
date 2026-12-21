@@ -127,6 +127,37 @@ describe("chatReducer", () => {
       welcome.text, "where is my order", "It's on the way.", "Your refund has reached you."]);
   });
 
+  it("keeps every check that started, in order, and keeps them with the stored reply", () => {
+    let state = afterSend();
+    const started = (text: string) => ({ type: "event", event: { type: "progress", state: "started", text } }) as const;
+    state = chatReducer(state, started("Checking your order details"));
+    state = chatReducer(state, started("Reviewing delivery information"));
+    state = chatReducer(state, started("Checking your order details"));
+    expect(state.messages[2].lines).toEqual(["Checking your order details", "Reviewing delivery information"]);
+    const final = stored(3, "assistant", "It's on the way.");
+    state = chatReducer(state, { type: "event", event: { type: "done", message: final } });
+    expect(state.messages[2].lines).toEqual(["Checking your order details", "Reviewing delivery information"]);
+  });
+
+  it("knows each customer message by its own id, sent or stored", () => {
+    const sent = afterSend();
+    expect(sent.messages[1].clientMsgId).toBe("m1");
+    const loaded = chatReducer(emptyChat, {
+      type: "loaded",
+      messages: [welcome, { ...stored(2, "customer", "where is my order"), client_msg_id: "m1" }],
+    });
+    expect(loaded.messages.map((m) => m.clientMsgId)).toEqual([null, "m1"]);
+  });
+
+  it("carries the money paid and whether a person has the case", () => {
+    const paid = [{ order_id: "ORD-1", amount_paise: 1200, to: "source" as const, cancelled: false }];
+    const reply = { ...stored(3, "assistant", "A refund of ₹12 has been made."), paid, with_a_person: false };
+    const done = chatReducer(afterSend(), { type: "event", event: { type: "done", message: reply } });
+    expect([done.messages[2].paid, done.messages[2].withAPerson]).toEqual([paid, false]);
+    const waiting = chatReducer(emptyChat, { type: "loaded", messages: [{ ...welcome, with_a_person: true }] });
+    expect([waiting.messages[0].paid, waiting.messages[0].withAPerson]).toEqual([[], true]);
+  });
+
   it("ignores a stray piece when no reply is being written", () => {
     const loaded = chatReducer(emptyChat, { type: "loaded", messages: [welcome] });
     const state = chatReducer(loaded, { type: "event", event: { type: "token", text: "stray" } });

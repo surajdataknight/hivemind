@@ -1,6 +1,6 @@
 // what the chat screen shows, as a pure function of what happened; no network in here
 
-import type { ChatEvent, Chip, ServerMessage } from "./sse";
+import type { ChatEvent, Chip, Paid, ServerMessage } from "./sse";
 
 export type Message = {
   key: string;
@@ -9,7 +9,11 @@ export type Message = {
   chips: Chip[];
   writing: boolean; // an assistant reply that is still arriving
   status: string; // while it is still arriving: what is being looked at, in the service's fixed words
+  lines: string[]; // every check that has started, in order: status is the last of them
   photos: number; // how many photos the customer sent with it
+  clientMsgId: string | null; // a customer message's own id
+  paid: Paid[];
+  withAPerson: boolean;
 };
 
 export type ChatState = {
@@ -34,8 +38,14 @@ const fromServer = (m: ServerMessage): Message => ({
   chips: m.chips,
   writing: false,
   status: "",
+  lines: [],
   photos: m.photo_ids?.length ?? 0,
+  clientMsgId: m.client_msg_id ?? null,
+  paid: m.paid ?? [],
+  withAPerson: m.with_a_person ?? false,
 });
+
+const shell = { chips: [], writing: false, status: "", lines: [], photos: 0, paid: [], withAPerson: false };
 
 function updateDraft(state: ChatState, change: (draft: Message) => Message): ChatState {
   const last = state.messages[state.messages.length - 1];
@@ -67,28 +77,34 @@ export function chatReducer(state: ChatState, action: Action): ChatState {
         messages: [
           ...state.messages,
           {
+            ...shell,
             key: `c${action.clientMsgId}`,
             role: "customer",
             text: action.text,
-            chips: [],
-            writing: false,
-            status: "",
             photos: action.photos ?? 0,
+            clientMsgId: action.clientMsgId,
           },
-          { key: `a${action.clientMsgId}`, role: "assistant", text: "", chips: [], writing: true, status: "", photos: 0 },
+          { ...shell, key: `a${action.clientMsgId}`, role: "assistant", text: "", writing: true, clientMsgId: null },
         ],
       };
     case "event": {
       const event = action.event;
       // the latest check to start is what the customer sees; a finish changes nothing on its own
       if (event.type === "progress")
-        return event.state === "started" ? updateDraft(state, (d) => ({ ...d, status: event.text })) : state;
+        return event.state === "started"
+          ? updateDraft(state, (d) => ({
+              ...d,
+              status: event.text,
+              lines: d.lines.includes(event.text) ? d.lines : [...d.lines, event.text],
+            }))
+          : state;
       if (event.type === "token") return updateDraft(state, (d) => ({ ...d, text: d.text + event.text }));
       if (event.type === "replace") return updateDraft(state, (d) => ({ ...d, text: event.text }));
       if (event.type === "done") {
-        // the stored reply is the last word on what was said
-        const kept = withoutDraft(state.messages);
-        return { messages: [...kept, fromServer(event.message)], busy: false, error: null };
+        // the stored reply is the last word on what was said; the lines it was found by stay with it
+        const kept = withoutDraft(state.messages), draft = state.messages[state.messages.length - 1];
+        const lines = draft?.writing ? draft.lines : [];
+        return { messages: [...kept, { ...fromServer(event.message), lines }], busy: false, error: null };
       }
       return { messages: withoutDraft(state.messages), busy: false, error: event.detail };
     }

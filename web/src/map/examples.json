@@ -1,0 +1,1471 @@
+[
+ {
+  "name": "refund",
+  "customer": "Saanvi Khan",
+  "messages": [
+   {
+    "role": "assistant",
+    "text": "Hi, I'm HiveMind, an AI assistant for HiveMart support, not a person. I can help with a problem on an order: where it is, a missing or wrong item, the quality of an item, a cancellation, a refund, a failed payment, how the delivery partner behaved, or an offer or coupon. What do you need help with?",
+    "paid": [],
+    "with_a_person": false
+   },
+   {
+    "role": "customer",
+    "text": "The PureSip Filter Coffee Powder and Morning Glow Toothpaste did not come in my order ORD-100156. Please put the money in my HiveMart wallet.",
+    "id": "example-refund"
+   },
+   {
+    "role": "assistant",
+    "text": "Thanks for checking with me. ₹279 for PureSip Filter Coffee Powder (200 g) and Morning Glow Toothpaste (150 g) has been added to your HiveMart wallet, and you can use it right away.",
+    "paid": [
+     {
+      "order_id": "ORD-100156",
+      "amount_paise": 27900,
+      "to": "wallet",
+      "cancelled": false
+     }
+    ],
+    "with_a_person": false,
+    "lines": [
+     {
+      "text": "Looking into your request",
+      "step": 5
+     },
+     {
+      "text": "Checking your order details",
+      "step": 7
+     },
+     {
+      "text": "Checking how your order was packed",
+      "step": 7
+     },
+     {
+      "text": "Reviewing delivery information",
+      "step": 7
+     },
+     {
+      "text": "Reviewing your request",
+      "step": 7
+     },
+     {
+      "text": "Working out the next step",
+      "step": 9
+     },
+     {
+      "text": "Putting this right",
+      "step": 13
+     }
+    ]
+   }
+  ],
+  "story": {
+   "message_id": "example-refund",
+   "running": false,
+   "waits": null,
+   "took_ms": null,
+   "asked": 0,
+   "steps": [
+    {
+     "id": "r0.1",
+     "at": [
+      "identity"
+     ],
+     "state": "done",
+     "title": "First, who is asking?",
+     "why": "Without this, anyone could ask for a refund on someone else's order.",
+     "detail": "The sign-in is valid. From here on, HiveMind can open only this customer's own orders.",
+     "by": "Always goes this way",
+     "asks": [],
+     "unused": [],
+     "saved": "",
+     "head": "",
+     "board": [],
+     "also": [],
+     "ai": [],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": 21
+    },
+    {
+     "id": "r0.2",
+     "at": [
+      "guard"
+     ],
+     "state": "done",
+     "title": "Nothing private in this message",
+     "why": "A cloud AI may read the message next, so private details are looked for first, on this machine.",
+     "detail": "Names, addresses, phone, card and bank numbers were looked for.",
+     "by": "Always goes this way",
+     "asks": [],
+     "unused": [],
+     "saved": "",
+     "head": "",
+     "board": [],
+     "also": [],
+     "ai": [],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": 0
+    },
+    {
+     "id": "r0.3",
+     "at": [
+      "guard",
+      "intake"
+     ],
+     "state": "done",
+     "title": "The message becomes a clear problem: a missing or wrong item",
+     "why": "Their words name PureSip Filter Coffee Powder and Morning Glow Toothpaste, and ask for the money in the wallet.",
+     "detail": "Named: PureSip Filter Coffee Powder and Morning Glow Toothpaste. Order ORD-100156. At the same moment, the guard's AI looked for a trick in it and found none.",
+     "by": "The customer's words decided",
+     "asks": [],
+     "unused": [
+      [
+       "A fixed reply",
+       "only for things HiveMind does not handle"
+      ]
+     ],
+     "saved": "",
+     "head": "",
+     "board": [],
+     "also": [],
+     "ai": [
+      "guard",
+      "intake"
+     ],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": 47
+    },
+    {
+     "id": "r0.4",
+     "at": [
+      "manager"
+     ],
+     "state": "done",
+     "title": "A case is opened",
+     "why": "A missing item needs proof, so it takes the full path.",
+     "detail": "Type: a missing or wrong item. Order ORD-100156.",
+     "by": "The customer's words decided",
+     "asks": [],
+     "unused": [
+      [
+       "The short path",
+       "only for simple questions, such as “where is my order?”"
+      ]
+     ],
+     "saved": "CASE-74F563EC2BBE",
+     "head": "",
+     "board": [],
+     "also": [],
+     "ai": [],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": 62
+    },
+    {
+     "id": "r0.5",
+     "at": [
+      "lead"
+     ],
+     "state": "done",
+     "title": "An AI plans the checks, and only plans",
+     "why": "The 5 must-run checks already cover a missing or wrong item, so it added none.",
+     "detail": "Five checks always run for a missing or wrong item. The AI adds none.",
+     "by": "The AI decided",
+     "asks": [],
+     "unused": [
+      [
+       "media",
+       "no photo was sent"
+      ],
+      [
+       "payment",
+       "the AI did not ask for it"
+      ],
+      [
+       "promo",
+       "no coupon in this problem"
+      ]
+     ],
+     "saved": "",
+     "head": "",
+     "board": [],
+     "also": [],
+     "ai": [
+      "lead"
+     ],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": 0
+    },
+    {
+     "id": "r0.6",
+     "at": [
+      "validator"
+     ],
+     "state": "done",
+     "title": "Code checks the plan before anything runs",
+     "why": "An AI wrote this plan, and an AI can be wrong.",
+     "detail": "Accepted: 5 checks, no loops.",
+     "by": "Always goes this way",
+     "asks": [],
+     "unused": [
+      [
+       "ticket",
+       "if a must-run check could not run, a person would take the case"
+      ]
+     ],
+     "saved": "",
+     "head": "",
+     "board": [],
+     "also": [],
+     "ai": [],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": null
+    },
+    {
+     "id": "r0.7",
+     "at": [
+      "scheduler"
+     ],
+     "state": "done",
+     "title": "Four checks can start at once",
+     "why": "These 4 need nothing from each other. One at a time would only keep the customer waiting.",
+     "detail": "The risk check waits, because it needs the history check and the order check first.",
+     "by": "Always goes this way",
+     "asks": [],
+     "unused": [
+      [
+       "risk",
+       "has to wait for the history check and the order check"
+      ]
+     ],
+     "saved": "",
+     "head": "",
+     "board": [],
+     "also": [],
+     "ai": [],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": 0
+    },
+    {
+     "id": "r0.8",
+     "at": [
+      "order",
+      "store",
+      "delivery",
+      "history"
+     ],
+     "state": "done",
+     "title": "Four parts look at the same moment",
+     "why": "Each one answers a different question about PureSip Filter Coffee Powder and Morning Glow Toothpaste, and none has to wait for another.",
+     "detail": "Each one only reads, and posts what it found on the case board with its proof.",
+     "by": "Always goes this way",
+     "asks": [
+      [
+       "order",
+       "is it on the order, and what did it cost?"
+      ],
+      [
+       "store",
+       "was it packed?"
+      ],
+      [
+       "delivery",
+       "did the bags arrive, and when?"
+      ],
+      [
+       "history",
+       "any past claims?"
+      ]
+     ],
+     "unused": [],
+     "saved": "",
+     "head": "Case board",
+     "board": [
+      {
+       "text": "PureSip Filter Coffee Powder and Morning Glow Toothpaste: on the order",
+       "strong": false,
+       "big": false
+      },
+      {
+       "text": "PureSip Filter Coffee Powder: scanned at packing",
+       "strong": false,
+       "big": false
+      },
+      {
+       "text": "Morning Glow Toothpaste: scanned at packing",
+       "strong": false,
+       "big": false
+      },
+      {
+       "text": "2 bags packed",
+       "strong": false,
+       "big": false
+      },
+      {
+       "text": "1 bag handed over, code matched",
+       "strong": false,
+       "big": false
+      },
+      {
+       "text": "No claims in 180 days",
+       "strong": false,
+       "big": false
+      }
+     ],
+     "also": [
+      "progress"
+     ],
+     "ai": [],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": 182
+    },
+    {
+     "id": "r0.9",
+     "at": [
+      "risk"
+     ],
+     "state": "done",
+     "title": "Now the risk check can run",
+     "why": "It needs the past claims and what this one is worth, and both have just arrived. Without it, HiveMind may not pay alone.",
+     "detail": "The risk is low: nothing unusual was seen. The customer is never told about this check. It can bring in a person, but never refuse a claim.",
+     "by": "Always goes this way",
+     "asks": [],
+     "unused": [],
+     "saved": "",
+     "head": "Case board",
+     "board": [
+      {
+       "text": "PureSip Filter Coffee Powder and Morning Glow Toothpaste: on the order",
+       "strong": false,
+       "big": false
+      },
+      {
+       "text": "PureSip Filter Coffee Powder: scanned at packing",
+       "strong": false,
+       "big": false
+      },
+      {
+       "text": "Morning Glow Toothpaste: scanned at packing",
+       "strong": false,
+       "big": false
+      },
+      {
+       "text": "2 bags packed",
+       "strong": false,
+       "big": false
+      },
+      {
+       "text": "1 bag handed over, code matched",
+       "strong": false,
+       "big": false
+      },
+      {
+       "text": "No claims in 180 days",
+       "strong": false,
+       "big": false
+      },
+      {
+       "text": "Risk is low",
+       "strong": true,
+       "big": false
+      }
+     ],
+     "also": [
+      "progress"
+     ],
+     "ai": [],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": 33
+    },
+    {
+     "id": "r0.10",
+     "at": [
+      "reconciler"
+     ],
+     "state": "done",
+     "title": "What do the findings add up to?",
+     "why": "Five checks have answered, but nothing has said yet what the answers add up to.",
+     "detail": "PureSip Filter Coffee Powder: missing, proven. Morning Glow Toothpaste: missing, proven.",
+     "by": "The AI decided",
+     "asks": [],
+     "unused": [
+      [
+       "lead",
+       "would plan one more round, if something were still open"
+      ]
+     ],
+     "saved": "",
+     "head": "Fact sheet",
+     "board": [
+      {
+       "text": "PureSip Filter Coffee Powder",
+       "strong": true,
+       "big": false
+      },
+      {
+       "text": "missing, proven",
+       "strong": false,
+       "big": false
+      },
+      {
+       "text": "Morning Glow Toothpaste",
+       "strong": true,
+       "big": false
+      },
+      {
+       "text": "missing, proven",
+       "strong": false,
+       "big": false
+      }
+     ],
+     "also": [],
+     "ai": [
+      "reconciler"
+     ],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": 1
+    },
+    {
+     "id": "r0.11",
+     "at": [
+      "rules"
+     ],
+     "state": "done",
+     "title": "Code, not AI, decides what is allowed",
+     "why": "PureSip Filter Coffee Powder and Morning Glow Toothpaste: the records show it never came.",
+     "detail": "The same rules are checked again before any money moves. Version: rules@58e3ea3b.",
+     "by": "The findings decided",
+     "asks": [],
+     "unused": [],
+     "saved": "records_show_it_missing",
+     "head": "What the rules allow",
+     "board": [
+      {
+       "text": "PureSip Filter Coffee Powder",
+       "strong": true,
+       "big": false
+      },
+      {
+       "text": "refund ₹180",
+       "strong": false,
+       "big": false
+      },
+      {
+       "text": "Morning Glow Toothpaste",
+       "strong": true,
+       "big": false
+      },
+      {
+       "text": "refund ₹99",
+       "strong": false,
+       "big": false
+      }
+     ],
+     "also": [],
+     "ai": [],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": 76
+    },
+    {
+     "id": "r0.12",
+     "at": [
+      "router"
+     ],
+     "state": "done",
+     "title": "HiveMind may settle this one alone",
+     "why": "The rules allow it, and it is under the limits.",
+     "detail": "No second look and no person is needed.",
+     "by": "The findings decided",
+     "asks": [],
+     "unused": [
+      [
+       "reviewer",
+       "only if the risk is raised or the records disagree"
+      ],
+      [
+       "ticket",
+       "only if a rule asks for a person"
+      ]
+     ],
+     "saved": "within the rules and the limits",
+     "head": "Who may say yes",
+     "board": [
+      {
+       "text": "HiveMind may act alone",
+       "strong": true,
+       "big": false
+      }
+     ],
+     "also": [],
+     "ai": [],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": 0
+    },
+    {
+     "id": "r0.13",
+     "at": [
+      "planner"
+     ],
+     "state": "done",
+     "title": "One payment, to the HiveMart wallet",
+     "why": "The customer asked for it in the wallet.",
+     "detail": "2 parts, ₹279 in all.",
+     "by": "The customer's words decided",
+     "asks": [],
+     "unused": [
+      [
+       "back the way it was paid",
+       "not what they asked for"
+      ]
+     ],
+     "saved": "the customer asked for the HiveMart wallet",
+     "head": "How to put it right",
+     "board": [
+      {
+       "text": "₹279",
+       "strong": false,
+       "big": true
+      },
+      {
+       "text": "to the HiveMart wallet",
+       "strong": false,
+       "big": false
+      }
+     ],
+     "also": [],
+     "ai": [],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": 0
+    },
+    {
+     "id": "r0.14",
+     "at": [
+      "gateway"
+     ],
+     "state": "done",
+     "title": "The money moves here, and only here",
+     "why": "Only this part can change an order or move money, and it checks the limits once more.",
+     "detail": "Each change has its own key, so a retry can never pay twice.",
+     "by": "Always goes this way",
+     "asks": [],
+     "unused": [
+      [
+       "ticket",
+       "if this last check said no, a person would decide"
+      ]
+     ],
+     "saved": "RF-7B82BDA66494",
+     "head": "Paid, once",
+     "board": [
+      {
+       "text": "₹279",
+       "strong": false,
+       "big": true
+      },
+      {
+       "text": "to the HiveMart wallet",
+       "strong": false,
+       "big": false
+      }
+     ],
+     "also": [],
+     "ai": [],
+     "person": false,
+     "pays": true,
+     "answers": false,
+     "ms": 71
+    },
+    {
+     "id": "r0.15",
+     "at": [
+      "comm"
+     ],
+     "state": "done",
+     "title": "The customer gets a straight answer",
+     "why": "It may only say what was really found or paid, so code checks every amount in it first.",
+     "detail": "An AI wrote it, and code checked its amounts and promises before it was shown.",
+     "by": "The findings decided",
+     "asks": [],
+     "unused": [
+      [
+       "A ready-made sentence",
+       "used if the AI's words fail the check twice"
+      ]
+     ],
+     "saved": "",
+     "head": "",
+     "board": [],
+     "also": [],
+     "ai": [
+      "comm"
+     ],
+     "person": false,
+     "pays": false,
+     "answers": true,
+     "ms": 2
+    }
+   ]
+  }
+ },
+ {
+  "name": "person",
+  "customer": "Joseph Pillai",
+  "messages": [
+   {
+    "role": "assistant",
+    "text": "Hi, I'm HiveMind, an AI assistant for HiveMart support, not a person. I can help with a problem on an order: where it is, a missing or wrong item, the quality of an item, a cancellation, a refund, a failed payment, how the delivery partner behaved, or an offer or coupon. What do you need help with?",
+    "paid": [],
+    "with_a_person": false
+   },
+   {
+    "role": "customer",
+    "text": "The Hearth & Grain Pav did not come in my order ORD-100286. Please check.",
+    "id": "example-person"
+   },
+   {
+    "role": "assistant",
+    "text": "I understand this is about a missing or wrong item. I've recorded it for a person in customer care to review, and you'll get the update here in this chat.",
+    "paid": [],
+    "with_a_person": true,
+    "lines": [
+     {
+      "text": "Looking into your request",
+      "step": 5
+     },
+     {
+      "text": "Checking your order details",
+      "step": 7
+     },
+     {
+      "text": "Checking how your order was packed",
+      "step": 7
+     },
+     {
+      "text": "Reviewing delivery information",
+      "step": 7
+     },
+     {
+      "text": "Reviewing your request",
+      "step": 7
+     },
+     {
+      "text": "Working out the next step",
+      "step": 9
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "text": "A person in customer care has looked at your case on order ORD-100286. I'm sorry, but we can't give a refund this time: the delivery records show the item reached you. If something else went wrong, tell me here.",
+    "paid": [],
+    "with_a_person": false
+   }
+  ],
+  "story": {
+   "message_id": "example-person",
+   "running": false,
+   "waits": null,
+   "took_ms": null,
+   "asked": 0,
+   "steps": [
+    {
+     "id": "r0.1",
+     "at": [
+      "identity"
+     ],
+     "state": "done",
+     "title": "First, who is asking?",
+     "why": "Without this, anyone could ask for a refund on someone else's order.",
+     "detail": "The sign-in is valid. From here on, HiveMind can open only this customer's own orders.",
+     "by": "Always goes this way",
+     "asks": [],
+     "unused": [],
+     "saved": "",
+     "head": "",
+     "board": [],
+     "also": [],
+     "ai": [],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": 24
+    },
+    {
+     "id": "r0.2",
+     "at": [
+      "guard"
+     ],
+     "state": "done",
+     "title": "Nothing private in this message",
+     "why": "A cloud AI may read the message next, so private details are looked for first, on this machine.",
+     "detail": "Names, addresses, phone, card and bank numbers were looked for.",
+     "by": "Always goes this way",
+     "asks": [],
+     "unused": [],
+     "saved": "",
+     "head": "",
+     "board": [],
+     "also": [],
+     "ai": [],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": 0
+    },
+    {
+     "id": "r0.3",
+     "at": [
+      "guard",
+      "intake"
+     ],
+     "state": "done",
+     "title": "The message becomes a clear problem: a missing or wrong item",
+     "why": "Their words name Hearth & Grain Pav.",
+     "detail": "Named: Hearth & Grain Pav. Order ORD-100286. At the same moment, the guard's AI looked for a trick in it and found none.",
+     "by": "The customer's words decided",
+     "asks": [],
+     "unused": [
+      [
+       "A fixed reply",
+       "only for things HiveMind does not handle"
+      ]
+     ],
+     "saved": "",
+     "head": "",
+     "board": [],
+     "also": [],
+     "ai": [
+      "guard",
+      "intake"
+     ],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": 65
+    },
+    {
+     "id": "r0.4",
+     "at": [
+      "manager"
+     ],
+     "state": "done",
+     "title": "A case is opened",
+     "why": "A missing item needs proof, so it takes the full path.",
+     "detail": "Type: a missing or wrong item. Order ORD-100286.",
+     "by": "The customer's words decided",
+     "asks": [],
+     "unused": [
+      [
+       "The short path",
+       "only for simple questions, such as “where is my order?”"
+      ]
+     ],
+     "saved": "CASE-4EA64D06AC81",
+     "head": "",
+     "board": [],
+     "also": [],
+     "ai": [],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": 79
+    },
+    {
+     "id": "r0.5",
+     "at": [
+      "lead"
+     ],
+     "state": "done",
+     "title": "An AI plans the checks, and only plans",
+     "why": "The 5 must-run checks already cover a missing or wrong item, so it added none.",
+     "detail": "Five checks always run for a missing or wrong item. The AI adds none.",
+     "by": "The AI decided",
+     "asks": [],
+     "unused": [
+      [
+       "media",
+       "no photo was sent"
+      ],
+      [
+       "payment",
+       "the AI did not ask for it"
+      ],
+      [
+       "promo",
+       "no coupon in this problem"
+      ]
+     ],
+     "saved": "",
+     "head": "",
+     "board": [],
+     "also": [],
+     "ai": [
+      "lead"
+     ],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": 1
+    },
+    {
+     "id": "r0.6",
+     "at": [
+      "validator"
+     ],
+     "state": "done",
+     "title": "Code checks the plan before anything runs",
+     "why": "An AI wrote this plan, and an AI can be wrong.",
+     "detail": "Accepted: 5 checks, no loops.",
+     "by": "Always goes this way",
+     "asks": [],
+     "unused": [
+      [
+       "ticket",
+       "if a must-run check could not run, a person would take the case"
+      ]
+     ],
+     "saved": "",
+     "head": "",
+     "board": [],
+     "also": [],
+     "ai": [],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": null
+    },
+    {
+     "id": "r0.7",
+     "at": [
+      "scheduler"
+     ],
+     "state": "done",
+     "title": "Four checks can start at once",
+     "why": "These 4 need nothing from each other. One at a time would only keep the customer waiting.",
+     "detail": "The risk check waits, because it needs the history check and the order check first.",
+     "by": "Always goes this way",
+     "asks": [],
+     "unused": [
+      [
+       "risk",
+       "has to wait for the history check and the order check"
+      ]
+     ],
+     "saved": "",
+     "head": "",
+     "board": [],
+     "also": [],
+     "ai": [],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": 0
+    },
+    {
+     "id": "r0.8",
+     "at": [
+      "order",
+      "store",
+      "delivery",
+      "history"
+     ],
+     "state": "done",
+     "title": "Four parts look at the same moment",
+     "why": "Each one answers a different question about Hearth & Grain Pav, and none has to wait for another.",
+     "detail": "Each one only reads, and posts what it found on the case board with its proof.",
+     "by": "Always goes this way",
+     "asks": [
+      [
+       "order",
+       "is it on the order, and what did it cost?"
+      ],
+      [
+       "store",
+       "was it packed?"
+      ],
+      [
+       "delivery",
+       "did the bags arrive, and when?"
+      ],
+      [
+       "history",
+       "any past claims?"
+      ]
+     ],
+     "unused": [],
+     "saved": "",
+     "head": "Case board",
+     "board": [
+      {
+       "text": "Hearth & Grain Pav: on the order",
+       "strong": false,
+       "big": false
+      },
+      {
+       "text": "Hearth & Grain Pav: scanned at packing",
+       "strong": false,
+       "big": false
+      },
+      {
+       "text": "1 bag packed",
+       "strong": false,
+       "big": false
+      },
+      {
+       "text": "Store log: staff shortage",
+       "strong": false,
+       "big": false
+      },
+      {
+       "text": "1 bag handed over, code matched",
+       "strong": false,
+       "big": false
+      },
+      {
+       "text": "7 earlier claims in 180 days",
+       "strong": false,
+       "big": false
+      }
+     ],
+     "also": [
+      "progress"
+     ],
+     "ai": [
+      "store"
+     ],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": 164
+    },
+    {
+     "id": "r0.9",
+     "at": [
+      "risk"
+     ],
+     "state": "done",
+     "title": "Now the risk check can run",
+     "why": "It needs the past claims and what this one is worth, and both have just arrived. Without it, HiveMind may not pay alone.",
+     "detail": "The risk is high: 3 or more claims in 30 days, claims on many of their orders and shares a phone, address or UPI id with accounts that have claims. The customer is never told about this check. It can bring in a person, but never refuse a claim.",
+     "by": "Always goes this way",
+     "asks": [],
+     "unused": [],
+     "saved": "",
+     "head": "Case board",
+     "board": [
+      {
+       "text": "Hearth & Grain Pav: on the order",
+       "strong": false,
+       "big": false
+      },
+      {
+       "text": "Hearth & Grain Pav: scanned at packing",
+       "strong": false,
+       "big": false
+      },
+      {
+       "text": "1 bag packed",
+       "strong": false,
+       "big": false
+      },
+      {
+       "text": "Store log: staff shortage",
+       "strong": false,
+       "big": false
+      },
+      {
+       "text": "1 bag handed over, code matched",
+       "strong": false,
+       "big": false
+      },
+      {
+       "text": "7 earlier claims in 180 days",
+       "strong": false,
+       "big": false
+      },
+      {
+       "text": "Risk is high",
+       "strong": true,
+       "big": false
+      }
+     ],
+     "also": [
+      "progress"
+     ],
+     "ai": [],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": 33
+    },
+    {
+     "id": "r0.10",
+     "at": [
+      "reconciler"
+     ],
+     "state": "done",
+     "title": "What do the findings add up to?",
+     "why": "Five checks have answered, but nothing has said yet what the answers add up to.",
+     "detail": "Hearth & Grain Pav: the records say otherwise.",
+     "by": "The AI decided",
+     "asks": [],
+     "unused": [
+      [
+       "lead",
+       "would plan one more round, if something were still open"
+      ]
+     ],
+     "saved": "",
+     "head": "Fact sheet",
+     "board": [
+      {
+       "text": "Hearth & Grain Pav",
+       "strong": true,
+       "big": false
+      },
+      {
+       "text": "the records say otherwise",
+       "strong": false,
+       "big": false
+      }
+     ],
+     "also": [],
+     "ai": [
+      "reconciler"
+     ],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": 1
+    },
+    {
+     "id": "r0.11",
+     "at": [
+      "rules"
+     ],
+     "state": "done",
+     "title": "Code, not AI, decides what is allowed",
+     "why": "Hearth & Grain Pav: it can't be proven, and goodwill is only for low-risk customers.",
+     "detail": "The same rules are checked again before any money moves. Version: rules@58e3ea3b.",
+     "by": "The findings decided",
+     "asks": [],
+     "unused": [],
+     "saved": "risk_not_low",
+     "head": "What the rules allow",
+     "board": [
+      {
+       "text": "Hearth & Grain Pav",
+       "strong": true,
+       "big": false
+      },
+      {
+       "text": "a person must decide",
+       "strong": false,
+       "big": false
+      }
+     ],
+     "also": [],
+     "ai": [],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": 79
+    },
+    {
+     "id": "r0.12",
+     "at": [
+      "router"
+     ],
+     "state": "done",
+     "title": "So it goes to a person",
+     "why": "It can't be proven, and goodwill is only for low-risk customers.",
+     "detail": "The customer is told so in neutral words.",
+     "by": "The findings decided",
+     "asks": [],
+     "unused": [
+      [
+       "reviewer",
+       "a second AI can't overrule this"
+      ],
+      [
+       "gateway",
+       "nothing may be paid yet"
+      ]
+     ],
+     "saved": "line:3: risk_not_low",
+     "head": "Who may say yes",
+     "board": [
+      {
+       "text": "A person must decide",
+       "strong": true,
+       "big": false
+      }
+     ],
+     "also": [],
+     "ai": [],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": 0
+    },
+    {
+     "id": "r0.13",
+     "at": [
+      "ticket"
+     ],
+     "state": "done",
+     "title": "The whole case file goes to a person",
+     "why": "The rules or the approval check said a person must decide.",
+     "detail": "An AI wrote the summary from the case file. The facts, the reason and a suggested next step are on one ticket, so the customer never has to explain it again.",
+     "by": "The findings decided",
+     "asks": [],
+     "unused": [],
+     "saved": "decided_a_person",
+     "head": "Ticket",
+     "board": [
+      {
+       "text": "The customer's words",
+       "strong": false,
+       "big": false
+      },
+      {
+       "text": "What the records show",
+       "strong": false,
+       "big": false
+      },
+      {
+       "text": "A suggested next step",
+       "strong": false,
+       "big": false
+      }
+     ],
+     "also": [],
+     "ai": [
+      "ticket"
+     ],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": 114
+    },
+    {
+     "id": "r0.14",
+     "at": [
+      "comm"
+     ],
+     "state": "done",
+     "title": "The customer is told a person will look",
+     "why": "The customer asked here, so they hear the answer here.",
+     "detail": "In neutral words. The risk check is never mentioned.",
+     "by": "Always goes this way",
+     "asks": [],
+     "unused": [],
+     "saved": "",
+     "head": "",
+     "board": [],
+     "also": [],
+     "ai": [],
+     "person": false,
+     "pays": false,
+     "answers": true,
+     "ms": null
+    },
+    {
+     "id": "r0.15",
+     "at": [],
+     "state": "done",
+     "title": "A person in customer care decides",
+     "why": "HiveMind can't go on until they answer.",
+     "detail": "The case is saved and waits as long as it takes. They can approve, reject or ask the customer a question.",
+     "by": "A person decides",
+     "asks": [],
+     "unused": [
+      [
+       "A refusal by HiveMind",
+       "it never turns a claim down because of risk"
+      ]
+     ],
+     "saved": "",
+     "head": "Waiting for a person",
+     "board": [
+      {
+       "text": "The case is saved here,",
+       "strong": false,
+       "big": false
+      },
+      {
+       "text": "even if HiveMind restarts",
+       "strong": false,
+       "big": false
+      }
+     ],
+     "also": [],
+     "ai": [],
+     "person": true,
+     "pays": false,
+     "answers": false,
+     "ms": null
+    },
+    {
+     "id": "r1.1",
+     "at": [
+      "ticket"
+     ],
+     "state": "done",
+     "title": "They said no",
+     "why": "The customer never chats with the person. HiveMind carries the decision.",
+     "detail": "They gave a reason, and the customer hears it.",
+     "by": "A person decides",
+     "asks": [],
+     "unused": [],
+     "saved": "",
+     "head": "Decided by a person",
+     "board": [
+      {
+       "text": "They said no",
+       "strong": true,
+       "big": false
+      }
+     ],
+     "also": [],
+     "ai": [],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": 123
+    },
+    {
+     "id": "r1.2",
+     "at": [
+      "comm"
+     ],
+     "state": "done",
+     "title": "The customer hears it in the same chat",
+     "why": "The customer asked here, so they hear the answer here.",
+     "detail": "A fixed sentence carries the decision; no AI writes it.",
+     "by": "Always goes this way",
+     "asks": [],
+     "unused": [],
+     "saved": "",
+     "head": "",
+     "board": [],
+     "also": [],
+     "ai": [],
+     "person": false,
+     "pays": false,
+     "answers": true,
+     "ms": null
+    }
+   ]
+  }
+ },
+ {
+  "name": "where",
+  "customer": "Lalit Kumar",
+  "messages": [
+   {
+    "role": "assistant",
+    "text": "Hi, I'm HiveMind, an AI assistant for HiveMart support, not a person. I can help with a problem on an order: where it is, a missing or wrong item, the quality of an item, a cancellation, a refund, a failed payment, how the delivery partner behaved, or an offer or coupon. What do you need help with?",
+    "paid": [],
+    "with_a_person": false
+   },
+   {
+    "role": "customer",
+    "text": "Where is my order ORD-100358?",
+    "id": "example-where"
+   },
+   {
+    "role": "assistant",
+    "text": "Your order ORD-100358 is on its way: the delivery partner picked it up at 7:52 PM. It should reach you by 8:09 PM.",
+    "paid": [],
+    "with_a_person": false,
+    "lines": []
+   }
+  ],
+  "story": {
+   "message_id": "example-where",
+   "running": false,
+   "waits": null,
+   "took_ms": null,
+   "asked": 0,
+   "steps": [
+    {
+     "id": "r0.1",
+     "at": [
+      "identity"
+     ],
+     "state": "done",
+     "title": "First, who is asking?",
+     "why": "Without this, anyone could ask for a refund on someone else's order.",
+     "detail": "The sign-in is valid. From here on, HiveMind can open only this customer's own orders.",
+     "by": "Always goes this way",
+     "asks": [],
+     "unused": [],
+     "saved": "",
+     "head": "",
+     "board": [],
+     "also": [],
+     "ai": [],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": 22
+    },
+    {
+     "id": "r0.2",
+     "at": [
+      "guard"
+     ],
+     "state": "done",
+     "title": "Nothing private in this message",
+     "why": "A cloud AI may read the message next, so private details are looked for first, on this machine.",
+     "detail": "Names, addresses, phone, card and bank numbers were looked for.",
+     "by": "Always goes this way",
+     "asks": [],
+     "unused": [],
+     "saved": "",
+     "head": "",
+     "board": [],
+     "also": [],
+     "ai": [],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": 0
+    },
+    {
+     "id": "r0.3",
+     "at": [
+      "intake"
+     ],
+     "state": "done",
+     "title": "This is about where an order is",
+     "why": "The message was plain enough for a fixed rule, so no AI had to read it.",
+     "detail": "Order ORD-100358.",
+     "by": "The customer's words decided",
+     "asks": [],
+     "unused": [
+      [
+       "A fixed reply",
+       "only for things HiveMind does not handle"
+      ]
+     ],
+     "saved": "",
+     "head": "",
+     "board": [],
+     "also": [],
+     "ai": [],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": 21
+    },
+    {
+     "id": "r0.4",
+     "at": [
+      "manager"
+     ],
+     "state": "done",
+     "title": "A case is opened",
+     "why": "It is a question, not a claim: nothing to prove and nothing to pay.",
+     "detail": "Type: where an order is. Order ORD-100358.",
+     "by": "The customer's words decided",
+     "asks": [],
+     "unused": [
+      [
+       "lead",
+       "there is nothing to plan"
+      ],
+      [
+       "rules",
+       "no money is involved"
+      ]
+     ],
+     "saved": "CASE-59C956A7B0E2",
+     "head": "",
+     "board": [],
+     "also": [],
+     "ai": [],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": 80
+    },
+    {
+     "id": "r0.5",
+     "at": [
+      "order",
+      "delivery"
+     ],
+     "state": "done",
+     "title": "Two quick looks: the order and its trip",
+     "why": "The order says where it is now, and the trip says when it arrives.",
+     "detail": "The order is on its way.",
+     "by": "Always goes this way",
+     "asks": [],
+     "unused": [
+      [
+       "store",
+       "only needed when an item is missing or wrong"
+      ]
+     ],
+     "saved": "",
+     "head": "",
+     "board": [],
+     "also": [],
+     "ai": [],
+     "person": false,
+     "pays": false,
+     "answers": false,
+     "ms": 80
+    },
+    {
+     "id": "r0.6",
+     "at": [
+      "comm"
+     ],
+     "state": "done",
+     "title": "A ready-made sentence, filled in by code",
+     "why": "The facts fill a fixed sentence, so no AI has to write it.",
+     "detail": "What it says: the order is on its way.",
+     "by": "Always goes this way",
+     "asks": [],
+     "unused": [],
+     "saved": "",
+     "head": "",
+     "board": [],
+     "also": [],
+     "ai": [],
+     "person": false,
+     "pays": false,
+     "answers": true,
+     "ms": null
+    }
+   ]
+  }
+ }
+]
