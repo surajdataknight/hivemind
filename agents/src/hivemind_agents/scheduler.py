@@ -18,8 +18,8 @@ from hivemind_agents.capabilities.registry import Capability, CheckInput
 from hivemind_agents.contracts import CheckResult, Task, TaskOutcome
 
 MAX_PARALLEL = 5
-TASK_SECONDS = 8.0      # one try of one check (blueprint 2.3, deadline_ms 8000)
-# the case's budgets (blueprint c6), counted from the start of its plan, the case lead's own call included
+TASK_SECONDS = 8.0      # one try of one check (deadline_ms 8000)
+# the case's budgets, counted from the start of its plan, the case lead's own call included
 CASE_SECONDS = 60.0     # wall clock for the automated path
 MAX_MODEL_CALLS = 25
 MAX_TOKENS = 80_000     # input plus output

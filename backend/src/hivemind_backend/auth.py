@@ -119,7 +119,7 @@ def executive(authorization: Annotated[str | None, Header()] = None) -> str:
     return claims["sub"]
 
 
-# hivemind's own service token (blueprint 5.9): for what belongs to no one customer, such as reading the business's
+# hivemind's own service token: for what belongs to no one customer, such as reading the business's
 # events. signed with the case token key; it names no customer and opens no customer's data
 
 SERVICE_SUBJECT = "hivemind"

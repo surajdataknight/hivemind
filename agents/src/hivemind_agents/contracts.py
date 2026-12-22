@@ -153,7 +153,7 @@ class CaseRef(BaseModel):
     state: str
     opened: bool
     disputes: int = Field(default=0, description="how many times the customer reopened this case after it was "
-                                                 "resolved (blueprint 4.5: the second goes to a person)")
+                                                 "resolved (the second goes to a person)")
     ticket_id: str | None = Field(default=None, description="the case's ticket, once a person was asked to decide")
     ticket_status: str | None = Field(default=None, description="APPROVED while the approved action is being made")
     was_acting: bool = Field(default=False, description="an earlier run was acting on it (cut off, or the business "
@@ -173,7 +173,7 @@ class Lease(BaseModel):
 
 
 class Finding(BaseModel):
-    """one fact an investigator found, tied to the reads that prove it (blueprint 2.3, the result envelope)."""
+    """one fact an investigator found, tied to the reads that prove it (the result envelope)."""
 
     finding_id: str = Field(default_factory=lambda: "f_" + uuid4().hex[:16])
     case_id: str
@@ -265,7 +265,7 @@ class PlanV1(BaseModel):
 
 
 class Task(BaseModel):
-    """a check the validator let through. it runs once, after the checks it depends on (blueprint 2.3, the task
+    """a check the validator let through. it runs once, after the checks it depends on (the task
     envelope: who asked for it and how deep in a chain of requests it sits)."""
 
     task_id: str
@@ -284,7 +284,7 @@ class Task(BaseModel):
 
 
 class InfoRequest(BaseModel):
-    """a check asking for another check (blueprint 2.3, info_requests). it never starts one itself: the validator
+    """a check asking for another check (info_requests). it never starts one itself: the validator
     decides, and the params come from the issue, as for every check."""
 
     capability: str = Field(max_length=40)
@@ -335,9 +335,9 @@ class TaskOutcome(BaseModel):
 
 
 class FactSheet(BaseModel):
-    """what the evidence reconciler makes of the case board (blueprint c17): facts each citing findings and the
+    """what the evidence reconciler makes of the case board: facts each citing findings and the
     evidence behind them, the status of each part of the claim, contradictions, gaps, the follow-ups it asked for,
-    and its verdict. the deciding steps (phase 3) read only this."""
+    and its verdict. the deciding steps read only this."""
 
     case_id: str
     round: int = Field(ge=1, description="1 after the first checks, 2 after the follow-ups")
@@ -414,7 +414,7 @@ class ReviewRound(BaseModel):
 class Review(BaseModel):
     """c20: why the case was reviewed, each round, and what came of it. the reviewer never pays less on its own: a
     reason against a part or an amount sends the case to a person; it can only strike an untrue point of the
-    explanation, and then looks once more (blueprint c20: one revise round, then a person)."""
+    explanation, and then looks once more (one revise round, then a person)."""
 
     gate: list[str] = []
     rounds: list[ReviewRound] = []
@@ -438,7 +438,7 @@ class Decision(BaseModel):
 def add_to_boards(left: dict[str, list[Finding]] | None,
                   right: dict[str, list[Finding]] | None) -> dict[str, list[Finding]]:
     """the case board's reducer: findings are only ever added, one list per case, each finding once
-    (blueprint b.5: a typed state channel with an append-only reducer)."""
+    (a typed state channel with an append-only reducer)."""
     boards = {case_id: list(findings) for case_id, findings in (left or {}).items()}
     for case_id, findings in (right or {}).items():
         board = boards.setdefault(case_id, [])
@@ -487,6 +487,7 @@ class RunState(TypedDict, total=False):
     # the issue being worked, cleared before the next one
     issue: Issue | None
     claimed: list[str]                # the order lines its items name
+    not_on_order: list[dict]          # items named beside lines of an order that are not on it: order_id, items
     case: CaseRef | None
     finding: PromotionFinding | None
     policy: list[PolicySection] | None

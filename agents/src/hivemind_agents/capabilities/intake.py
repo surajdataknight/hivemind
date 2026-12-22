@@ -62,7 +62,7 @@ _PLAIN = frozenset(
     "thx do done go ahead continue see look check find asked requested attached attaching attachment sent sending send "
     "uploaded shared took taken got have has here's heres that's thats order photo photos pic pics picture pictures image "
     "images".split())
-# the case types a photo is asked for (blueprint s18; a wrong item only, not a missing one: phase 5's open point)
+# the case types a photo is asked for (a wrong item only, not a missing one)
 PHOTO_TYPES = ("quality", "item_missing_or_wrong")
 # the customer's own words that leave a problem: without them a reading of "stop" does not count, code reads no answer
 # from a message that has them, and they name no item ("leave it" is not the coriander leaves)
@@ -156,8 +156,9 @@ or a product that made someone ill.
 - legal: a legal notice, a lawyer, a court, a consumer forum, a police complaint, or a threat to sue.
 - small_talk: a greeting, thanks, goodbye, or asking what you can do; nothing to act on.
 - out_of_scope: anything else, for example membership, a dispute about fees or charges, changing an address, \
-account or app problems, changing an order, substitutions, asking where an already promised refund is, wallet, \
-invoices, gifting, privacy, general feedback.
+account or app problems, changing an order, substitutions, asking where a refund promised outside this chat is, \
+wallet, invoices, gifting, privacy, general feedback. Asking about a refund for a problem listed under "Problems \
+this chat is about" is in scope: wants update.
 
 case types (use only when scope is in_scope):
 - where_is_my_order: asks where an order is or when it will arrive, or says it is late.
@@ -176,10 +177,10 @@ answers the assistant's question about it, asks about it, disagrees with it or a
 could be about several and does not say which, P1, the one talked about last. new when it is about none of them, or \
 none is listed.
 - wants: what the customer wants about the listed problem. update: how it stands, whether it is done, how long it \
-will take. why: the reason for what happened or was decided. disagrees: the answer or the outcome is wrong, the \
-problem is still there, or they named the wrong order ("sorry, I meant ORD-123456": that id goes in order_id). \
-adds: another item, or another problem on the same order. stop: they want to leave it ("leave it", "never mind"). \
-none: a new problem, or an answer to the assistant's question.
+will take, when the money will arrive. why: the reason for what happened or was decided. disagrees: the answer or \
+the outcome is wrong, the problem is still there, or they named the wrong order ("sorry, I meant ORD-123456": that \
+id goes in order_id). adds: another item, or another problem on the same order. stop: they want to leave it ("leave \
+it", "never mind"). none: a new problem, or an answer to the assistant's question.
 - case_type of an entry about a listed problem: that problem's, unless it adds another kind of problem.
 - all_items: true when the customer says it is every item of the order ("nothing came", "all of them"). Otherwise \
 false.
@@ -255,6 +256,11 @@ def _claim_words(pending: dict[str, Any]) -> dict:
             "all_items": bool(pending.get("all_items")), "to_confirm": bool(pending.get("to_confirm"))}
 
 
+def kept(pending: dict[str, Any] | None, answer: list[str]) -> list[str]:
+    """the items an answer to "which item?" names, after those the question did not ask about (graph._question)."""
+    return list(dict.fromkeys(list((pending or {}).get("keep") or []) + answer))
+
+
 def asks_to_cancel(text: str) -> bool:
     return CANCEL_WORDS.search(text) is not None and NOT_CANCEL.search(text) is None
 
@@ -267,8 +273,8 @@ def answers_button(hint: IntentHint, pending: dict[str, Any] | None) -> bool:
 def from_button(hint: IntentHint, pending: dict[str, Any] | None = None) -> IntakeV1:
     answers = answers_button(hint, pending)
     claim = _claim_words(pending) if answers else {}
-    if hint.items:  # a "which item?" button names its line
-        claim["items_mentioned"] = list(hint.items)
+    if hint.items:  # a "which item?" button names its line, beside the items that needed no question
+        claim["items_mentioned"] = kept(pending if answers else None, list(hint.items))
     if answers and pending.get("asks") == "cancel":  # "yes, cancel it"
         claim["to_confirm"] = False
     issue = Issue(case_type=hint.case_type, order_id=hint.order_id, coupon_code=hint.coupon_code, **claim)
@@ -423,7 +429,7 @@ def from_pending(pending: dict[str, Any] | None, text: str, photos: list[str] | 
         issue.coupon_code = word
     elif asks == "items" and not find_order_ids(text) and (
             named := items.named_exactly(text, pending.get("lines") or [])):
-        issue.items_mentioned = named
+        issue.items_mentioned = kept(pending, named)
     else:
         return None
     return IntakeV1(scope="in_scope", issues=[issue] + waiting(pending), source="rule")
@@ -498,6 +504,36 @@ def money_to(said: str, text: str, history: list[Turn]) -> str | None:
 
 def _order_ref(issue: Issue) -> tuple:
     return issue.order_id, issue.latest_order, issue.order_day
+
+
+def _same_problem(issue: Issue) -> tuple:
+    return (issue.case_type, _order_ref(issue), issue.other_than, issue.wants, issue.follows)
+
+
+def fold_same(issues: list[Issue]) -> list[Issue]:
+    """one problem said twice in a message ("the coriander never came in ORD-1. the yogurt from ORD-1 is missing too"):
+    one issue, with every item and photo of both. the same kind, about an order named the same way, wanting the same.
+    a flag or a doubt about cancelling stays."""
+    kept: list[Issue] = []
+    for issue in issues:
+        into = next((k for k in kept if _same_problem(k) == _same_problem(issue)), None)
+        if into is None:
+            kept.append(issue)
+            continue
+        kept[kept.index(into)] = into.model_copy(update={
+            "items_mentioned": into.items_mentioned + [w for w in issue.items_mentioned
+                                                       if w not in into.items_mentioned],
+            "photo_ids": list(dict.fromkeys(into.photo_ids + issue.photo_ids))[:3],
+            "all_items": into.all_items or issue.all_items,
+            "wrong_item": into.wrong_item or issue.wrong_item,
+            "to_confirm": into.to_confirm or issue.to_confirm,
+            "photo_asked": into.photo_asked or issue.photo_asked,
+            "another": into.another or issue.another,
+            "claimed_amount_paise": into.claimed_amount_paise or issue.claimed_amount_paise,
+            "coupon_code": into.coupon_code or issue.coupon_code,
+            "money_to": into.money_to or issue.money_to,
+            "injection_suspect": into.injection_suspect or issue.injection_suspect})
+    return kept
 
 
 def fold_refunds(issues: list[Issue]) -> list[Issue]:
@@ -584,7 +620,9 @@ def _answered(asked: Issue, said: Issue, wants: str, text: str, pending: dict[st
     if asks == "items":  # a word that names no line of the order is no answer
         brands = pending.get("brands") or {}
         lines = [{"name": n, "brand": brands.get(n)} for n in pending.get("lines") or []]
-        named = [row["mention"] for row in items.match(named, lines)[0]]
+        # the question's own lines only: a word for an item not on them is asked about again either way
+        named = [row["mention"] for row in items.match(named, lines, [])[0]]
+        named = kept(pending, named) if named else []
     told = {k: v for k, v in (
         ("order_id", said.order_id), ("latest_order", said.latest_order), ("order_day", said.order_day),
         ("items_mentioned", named), ("all_items", said.all_items), ("coupon_code", said.coupon_code),
@@ -657,7 +695,9 @@ def _read(draft: IntakeDraft, text: str, history: list[Turn], about: list[Topic]
             money_to=money_to(item.money_to, text, history),
             wrong_item=item.wrong_item and item.case_type == "item_missing_or_wrong",
             all_items=item.all_items and item.case_type in PHOTO_TYPES and bool(ALL_WORDS.search(text)),
-            to_confirm=cancels and (guessed or not asks_to_cancel(text)))
+            # straight on only when words asking to cancel name no other order: "cancel A, and where is B?" read
+            # the other way round asks before B is cancelled
+            to_confirm=cancels and (guessed or not _cancel_asked(text, order_id)))
         if cancels and asks == "cancel" and OTHER_ORDER.search(text) and (
                 said.order_id, said.latest_order, said.order_day) == (None, False, None):
             topic, said.other_than, said.to_confirm = None, question.order_id, True  # "no, cancel my other order"
@@ -680,7 +720,7 @@ def _read(draft: IntakeDraft, text: str, history: list[Turn], about: list[Topic]
         if topic is None and wants != "stop" and question is not None and not said.other_than and _one_claim(
                 said.case_type, question.case_type) and (
                 (said.order_id, said.latest_order, said.order_day) == (None, False, None)
-                or (given and said.order_id == question.order_id)
+                or (said.order_id is not None and said.order_id == question.order_id)
                 or (asks == "order" and not given and not _names_others(said, question))):
             topic = about[0]  # the same kind of problem, no other order named, while our question about one is open
 
@@ -747,7 +787,7 @@ def _read(draft: IntakeDraft, text: str, history: list[Turn], about: list[Topic]
         issues = []
     nothing = scope == "in_scope" and not issues and not stopped and not unanswered_still
     return IntakeV1(
-        scope=scope, issues=fold_refunds(issues), sentiment=draft.sentiment, urgency=draft.urgency,
+        scope=scope, issues=fold_refunds(fold_same(issues)), sentiment=draft.sentiment, urgency=draft.urgency,
         language=language,
         needs_clarification=(draft.needs_clarification and not stopped) or nothing, source="llm", stopped=stopped,
         dropped=dropped,

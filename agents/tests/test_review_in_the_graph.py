@@ -1,4 +1,4 @@
-"""phase 4.1 in whole chats: the independent reviewer (c20) on a case the router gates for review, through the chat
+"""in whole chats: the independent reviewer (c20) on a case the router gates for review, through the chat
 service, the real backend and the test database, on the scripted model.
 
 a store miss told in a message with a second issue is gated ("several issues in one message"): the reviewer's
@@ -74,7 +74,7 @@ def test_the_reviewers_approve_lets_support_refund_alone(chat_as, data, model, c
 
 def test_with_the_reviewer_switched_off_a_gated_case_goes_ahead_as_the_rules_allow_and_says_so(
         chat_as, data, model, cases, rows, service):
-    """phase 4.4's other side: the same case with no reviewer (an evaluation run only)."""
+    """the other side: the same case with no reviewer (an evaluation run only)."""
     service.deps.reviewer = False
     model.reviews.append({"verdict": "escalate", "reasons": []})  # never asked
     fault, chat, done = claim_with_a_second_issue(chat_as, data, model)
@@ -128,7 +128,7 @@ def test_a_claim_on_its_own_from_a_low_risk_customer_is_not_reviewed(chat_as, da
     assert done["message"]["kind"] == "refunded" and reviews(model) == []
 
 
-# disputes (blueprint 4.5): the first is worked again and reviewed, the second goes to a person
+# disputes: the first is worked again and reviewed, the second goes to a person
 
 
 def say_claim(chat, model, fault, words):

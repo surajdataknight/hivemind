@@ -29,7 +29,7 @@
                                |     service opens its ticket after the run, see ticket_graph)
                                +---- the next issue in the message, until none is left; then reply
 
-each issue in a message gets its own case and its own part of one reply (blueprint s21). an issue that needs a
+each issue in a message gets its own case and its own part of one reply. an issue that needs a
 question (which order? which coupon? which item? a photo? cancel it?) waits for the answer; the reply ends with one question, and the
 other issues that need one wait in it. a person's question comes first, whichever chat the customer writes in, since
 their ticket waits for the answer; ours is asked again after it.
@@ -106,7 +106,7 @@ class RunContext:
     retry_sleep: Callable[[float], None] = time.sleep
     rng: random.Random = field(default_factory=random.Random)
     stop_judge: StopJudge | None = reconciler.stop_judge  # none: every planned check runs
-    case_lead: bool = True  # false: the minimum plan only, never revised (an evaluation run, blueprint b.6)
+    case_lead: bool = True  # false: the minimum plan only, never revised (an evaluation run)
     reviewer: bool = True  # false: a case the router gates for review is acted on alone (an evaluation run, 4.4)
     again: bool = False  # the message is run again: its first run was cut off (sweep.py)
     message_seq: int | None = None  # the customer's message being answered, once it is kept
@@ -483,11 +483,12 @@ def _question(result: triage.Triage, issue: Issue, backend: BackendClient) -> Re
                    "question": text, **_claim_words(issue)}
         chips = replies.order_chips(issue.case_type, result.choices, now, issue.coupon_code)
         return Reply(kind="ask_order", text=text, chips=chips, meta={"pending": pending})
-    if result.ask == "items":
-        text = replies.which_item(issue.case_type, issue.order_id)
+    if result.ask == "items":  # with items that need no question, it asks only of the unclear words, and keeps those
+        text = (replies.which_item_by(issue.case_type, issue.order_id, result.unclear) if result.keep
+                else replies.which_item(issue.case_type, issue.order_id))
         pending = {"asks": "items", "case_type": issue.case_type, "order_id": issue.order_id,
                    "coupon_code": issue.coupon_code, "lines": result.lines, "brands": result.brands, "queue": [],
-                   "question": text, **_claim_words(issue)}
+                   "question": text, "keep": result.keep, **_claim_words(issue)}
         chips = replies.item_chips(issue.case_type, issue.order_id, result.lines[:triage.MAX_ITEM_CHIPS])
         return Reply(kind="ask_items", text=text, chips=chips, meta={"pending": pending})
     if result.ask == "photo":  # asked once: the answer, or going on without one, carries photo_asked
@@ -552,6 +553,10 @@ def triage_node(state: RunState, runtime: Run) -> dict:
             span.set_attribute("hivemind.triage.same_as_before", True)
             return update
         set_output(span, issue.model_dump())
+        if result.not_on_order:
+            span.set_attribute("hivemind.triage.not_on_order", len(result.not_on_order))
+            update["not_on_order"] = state.get("not_on_order", []) + [
+                {"order_id": issue.order_id, "items": result.not_on_order}]
         return {**update, "issue": issue, "claimed": result.claimed, "seen": state.get("seen", []) + [key]}
 
 
@@ -1229,9 +1234,9 @@ ALSO = {"out_of_scope": replies.OUT_OF_SCOPE, "clarify": replies.CLARIFY, "engli
 
 
 def reply_node(state: RunState, runtime: Run) -> dict:
-    """one reply: the parts in the order of the issues, a word on a photo no check looked at and on words beside an
-    answer that no problem was read from, then one question, if any: a person's before ours, each other question waiting
-    in the one before it."""
+    """one reply: the parts in the order of the issues, a word on items named that are not on their order, on a photo
+    no check looked at and on words beside an answer that no problem was read from, then one question, if any: a
+    person's before ours, each other question waiting in the one before it."""
     ctx = runtime.context
     pieces, ask = list(state.get("pieces", [])), state.get("ask")
     parts = [p for p in pieces if p.kind != "person_asks"]
@@ -1239,7 +1244,8 @@ def reply_node(state: RunState, runtime: Run) -> dict:
     if not pieces and ask is None:  # cannot happen: every issue adds a part or a question; kept as a guard
         return {"reply": Reply(kind="clarify", text=replies.CLARIFY)}
     also = state["intake"].also
-    note = _photo_note(state, ctx) + ([ALSO[also]] if also else [])
+    note = ([replies.not_on_order(x["order_id"], x["items"]) for x in state.get("not_on_order", [])]
+            + _photo_note(state, ctx) + ([ALSO[also]] if also else []))
     if len(parts) + len(asks) == 1:
         only = (parts + asks)[0]
         if note:

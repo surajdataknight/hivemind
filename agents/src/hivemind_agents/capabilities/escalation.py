@@ -1,10 +1,10 @@
-"""c23 escalation & ticketing, hivemind's side: the ticket a person decides a case on (blueprint c23, d3 3.6).
+"""c23 escalation & ticketing, hivemind's side: the ticket a person decides a case on.
 
 - one ticket per case: the business keeps it (a unique case id); handing a case over again updates the same ticket.
 - code fills every field of the case file (`handoff`): the issue, what was checked and on what evidence, what the
   rules allow, what was refused, open questions, the reason and the suggested next step; the parts of the claim an
   executive may approve. a report about a delivery partner carries the customer's words and the trip's records
-  (5.4); a safety or legal message carries the customer's words (record 008), and so does a message no model could
+  (5.4); a safety or legal message carries the customer's words, and so does a message no model could
   read because every free model's daily quota was used up.
 - a model writes the handoff summary from the case file, never from the customer's chat, and the risk explanation
   from the risk check's signals (c15's model part); both for the executive only. an amount the case file does not
@@ -140,7 +140,7 @@ def handoff(case: CaseRef, issue: Issue, reason: str, *, sheet: FactSheet | None
         "next_step": next_step(reason, case.case_type, decision, refused, owed),
     }
     risk = risk_of(board)
-    if risk is not None:  # for the executive only; the customer is never told (blueprint 7.4)
+    if risk is not None:  # for the executive only; the customer is never told
         body["risk"] = risk
     if sheet is not None:
         body["records"] = {"verdict": sheet.verdict, "round": sheet.round, "source": sheet.source,

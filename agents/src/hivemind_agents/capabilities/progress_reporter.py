@@ -1,4 +1,4 @@
-"""c25 progress reporter: tells the customer what is being looked at while the checks run (blueprint c25).
+"""c25 progress reporter: tells the customer what is being looked at while the checks run.
 
 no model. a message goes out only when a check actually starts or finishes, and its words come from a fixed list:
 nothing a check found, and no word of the risk check (it shows the same neutral words as the history check).

@@ -5,6 +5,7 @@ import { Console } from "./Console";
 import { Panel } from "./Panel";
 import { SignIn } from "./SignIn";
 import { CONVERSATION_KEY } from "./useChat";
+import "./styles.css";
 
 const SESSION_KEY = "hivemind.session";
 const WIDE = "(min-width: 1000px)"; // the live map needs a computer's screen; a narrower one gets the plain chat

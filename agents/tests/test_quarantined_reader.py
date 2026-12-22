@@ -1,4 +1,4 @@
-"""the quarantined reader (blueprint c9, c11): a model with no tools answers one label from a fixed list. no database;
+"""the quarantined reader: a model with no tools answers one label from a fixed list. no database;
 the model is scripted, so these tests check what hivemind sends and what it keeps, not how well a model reads."""
 
 import json

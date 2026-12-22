@@ -1,10 +1,10 @@
-"""the capability registry: the checks the case lead may plan and the scheduler may run (blueprint c5, c6).
+"""the capability registry: the checks the case lead may plan and the scheduler may run.
 
 a check is registered with its name, what it is for, the params it needs, the scopes the case token must carry, its
 cost class, and a function that runs it and returns findings (and, if it needs another check, info requests). only
 registered checks can run: a plan or a request naming any other is refused.
 
-the investigators (phase 2.4) are registered at the end of this file; a test may swap one for its own.
+the investigators are registered at the end of this file; a test may swap one for its own.
 """
 
 import threading

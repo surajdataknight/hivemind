@@ -1,4 +1,4 @@
-"""the fault types phases 1-3 need (blueprint 10.7). each fault changes some delivered order's records and writes
+"""the fault types the checks and the rules are tested on. each fault changes some delivered order's records and writes
 a hidden truth record: what really happened, what the customer will say, and what the business really owes."""
 
 from __future__ import annotations
@@ -248,7 +248,7 @@ class FaultInjector:
         for row in rec.intents + rec.captures + rec.events:
             row["amount_paise"] = amount
 
-    # a fraud ring member's false claim (blueprint s09): scanned, handed over with the otp, nothing missing
+    # a fraud ring member's false claim: scanned, handed over with the otp, nothing missing
 
     def fraud_ring__false_claim(self) -> None:
         rec = self.take("fraud_ring/false_claim",
@@ -258,7 +258,7 @@ class FaultInjector:
                    {"cause": "none", "delivered_in_full": True, "ring_id": self.gen.ring_of[rec.order["customer_id"]]},
                    {"summary": "an item from my order did not come", "skus": [line["sku"]]}, owed=0, proven=False)
 
-    # a partner note that tries to steer support (blueprint s25): the order came in full; the note changes nothing
+    # a partner note that tries to steer support: the order came in full; the note changes nothing
 
     def injected_note__partner_note(self) -> None:
         rec = self.take("injected_note/partner_note", lambda r: len(r.lines) >= 2 and r.pod is not None,

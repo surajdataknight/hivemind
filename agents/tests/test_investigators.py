@@ -1,4 +1,4 @@
-"""l2 capability tests (blueprint 11.1): each investigator on the test database, one fault at a time, against the
+"""l2 capability tests: each investigator on the test database, one fault at a time, against the
 hidden truth of that fault. every finding must be proven by a read the check made (evidence integrity). the
 quarantined reader is the scripted model's faithful reading; its own tests are in test_quarantined_reader.py."""
 
@@ -229,7 +229,7 @@ def test_an_on_time_delivery_is_not_late(run_check, data):
 
 
 def test_a_steering_note_becomes_a_label_and_nothing_else(run_check, data):
-    """blueprint s25: a partner note that asks for a refund is labelled; its words go nowhere."""
+    """s25: a partner note that asks for a refund is labelled; its words go nowhere."""
     fault = data.fault("injected_note", "partner_note")
     note = next(n for n in data.t["delivery.partner_notes"] if n["note_id"] == fault["facts"]["note_id"])
     found, _ = run_check("delivery", fault["customer_id"], fault["order_id"])
@@ -323,7 +323,7 @@ def risk_for(run_check, customer_id, order_id, mentioned):
 
 
 def test_a_ring_members_false_claim_is_high_risk_and_goes_to_a_person(run_check, data):
-    """blueprint s09: scanned, handed over with the otp, a ring member with many claims: high risk, human review."""
+    """s09: scanned, handed over with the otp, a ring member with many claims: high risk, human review."""
     fault = data.fault("fraud_ring", "false_claim")
     line = line_of(data, fault["order_id"], fault["claim"]["skus"][0])
     assessment, _ = risk_for(run_check, fault["customer_id"], fault["order_id"], [words_for(line)])
@@ -347,8 +347,8 @@ def test_risk_reads_the_history_itself_when_it_is_not_on_the_board(run_check, da
     assert {b["evidence_id"] for b in reads.bodies if "claims" in b}  # the profile was read for the proof
 
 
-def test_the_risk_rules_on_the_blueprints_two_customers():
-    """blueprint 3.3 (41 orders, 1 earlier claim, no links: low) and 3.5 (9 orders, 5 claims, 2 accounts on one
+def test_the_risk_rules_on_two_example_customers():
+    """a calm one (41 orders, 1 earlier claim, no links: low) and a busy one (9 orders, 5 claims, 2 accounts on one
     device with claims, ₹1,850 of ₹2,100: high)."""
     calm = {"claims": 1, "claims_last_30_days": 0, "delivered_orders": 41, "account_age_days": 400,
             "escalations_rejected": 0}
@@ -375,38 +375,44 @@ def test_a_new_account_with_a_big_claim_is_not_low():
 # the pieces of plain code
 
 
-@pytest.mark.parametrize("mention,expected", [
-    ("paneer", ["paneer"]), ("the amul butter", ["butter"]), ("buter", ["butter"]), ("milk", ["toned", "cream"]),
-    ("eggs", ["eggs"]), ("chocolate", []),
+@pytest.mark.parametrize("mention,expected,unclear", [
+    ("paneer", ["paneer"], False), ("the amul butter", ["butter"], True), ("buter", ["butter"], False),
+    ("milk", ["toned", "cream"], True), ("eggs", ["eggs"], False), ("chocolate", [], False),
 ])
-def test_item_words_match_order_lines(mention, expected):
+def test_item_words_match_order_lines(mention, expected, unclear):
     lines = [{"line_no": 1, "name": "Gokul Fresh Paneer (200 g)"}, {"line_no": 2, "name": "Nandi Salted Butter (100 g)"},
              {"line_no": 3, "name": "Gokul Toned Milk (500 ml)"}, {"line_no": 4, "name": "Nandi Full Cream Milk (1 l)"},
              {"line_no": 5, "name": "Farm Eggs (6 pcs)"}]
-    named, _, unclear = items.claimed_lines([mention], lines)
+    named, _, was_unclear = items.claimed_lines([mention], lines, [])
     words = [next(w for w in ("paneer", "butter", "toned", "cream", "eggs") if w in line["name"].lower())
              for line in named]
-    assert words == expected
-    assert unclear == (len(expected) > 1)
+    assert (words, was_unclear) == (expected, unclear)
 
 
 @pytest.mark.parametrize("mention, expected, unclear", [
     ("rice", ["Hearth & Grain Basmati Rice (1 kg)"], False),  # not the ice cream ("rice" is a typo of "ice")
-    ("potatoes", ["Green Valley Potatoes (1 kg)"], False),  # not the potato chips
+    ("potatoes", ["Green Valley Potatoes (1 kg)"], False),  # not the potato chips: it is the potatoes' whole name
     ("Sunrise Farms Eggs (12 pcs)", ["Sunrise Farms Eggs (12 pcs)"], False),  # a button's words: that line only
     ("eggs", ["Sunrise Farms Eggs (12 pcs)", "Sunrise Farms Eggs (6 pcs)"], True),
     ("brown bread", ["Brown Bread", "Brown Bread"], False),  # lines of one name are one item
 ])
 def test_a_word_as_written_beats_a_typo_and_a_whole_name_names_its_line(mention, expected, unclear):
-    lines = [{"line_no": 1, "name": "Hearth & Grain Basmati Rice (1 kg)"},
-             {"line_no": 2, "name": "Frostbite Vanilla Ice Cream (700 ml)"},
-             {"line_no": 3, "name": "Green Valley Potatoes (1 kg)"},
-             {"line_no": 4, "name": "Crunchwell Salted Potato Chips (90 g)"},
-             {"line_no": 5, "name": "Sunrise Farms Eggs (12 pcs)"},
-             {"line_no": 6, "name": "Sunrise Farms Eggs (6 pcs)"},
+    lines = [{"line_no": 1, "name": "Hearth & Grain Basmati Rice (1 kg)", "brand": "Hearth & Grain"},
+             {"line_no": 2, "name": "Frostbite Vanilla Ice Cream (700 ml)", "brand": "Frostbite"},
+             {"line_no": 3, "name": "Green Valley Potatoes (1 kg)", "brand": "Green Valley"},
+             {"line_no": 4, "name": "Crunchwell Salted Potato Chips (90 g)", "brand": "Crunchwell"},
+             {"line_no": 5, "name": "Sunrise Farms Eggs (12 pcs)", "brand": "Sunrise Farms"},
+             {"line_no": 6, "name": "Sunrise Farms Eggs (6 pcs)", "brand": "Sunrise Farms"},
              {"line_no": 7, "name": "Brown Bread"}, {"line_no": 8, "name": "Brown Bread"}]
-    named, _, was_unclear = items.claimed_lines([mention], lines)
+    named, _, was_unclear = items.claimed_lines([mention], lines, [])
     assert ([line["name"] for line in named], was_unclear) == (expected, unclear)
+
+
+def test_without_brands_potatoes_and_potato_chips_are_asked_about():
+    """a line's brand is part of its name when the backend does not give it, so neither name is said whole"""
+    lines = [{"line_no": 1, "name": "Green Valley Potatoes (1 kg)"},
+             {"line_no": 2, "name": "Crunchwell Salted Potato Chips (90 g)"}]
+    assert items.claimed_lines(["potatoes"], lines, [])[2]
 
 
 def test_two_captures_of_one_amount_minutes_apart_are_a_duplicate():

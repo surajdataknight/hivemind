@@ -14,7 +14,10 @@ from psycopg.types.json import Jsonb
 
 from hivemind_agents import conversation, replies
 from hivemind_agents.capabilities.input_guard import PiiVault
-from hivemind_agents.contracts import ChatState, Turn
+from hivemind_agents.contracts import ChatState, Problem, Turn
+
+# what a person's decision changes in a problem, as the chat where it was written keeps it
+DECIDED = ("stands", "ticket_id", "amount_paise", "paid_to", "settled", "reason")
 
 
 class ChatStore:
@@ -72,9 +75,24 @@ class ChatStore:
 
     def chat_state(self, conversation_id: str, before: int | None = None) -> ChatState:
         """what the chat is about (conversation.py), as the last reply kept it, or the last one before message
-        `before`."""
+        `before`. a case it shows with a person is read from the chat where the case was last raised, where the
+        person's decision is written: with two chats open, "any update?" in this one says what the person decided."""
         with self._connect() as conn:
-            return self._chat_state(conn, conversation_id, before)
+            chat = self._chat_state(conn, conversation_id, before)
+            problems = [self._as_decided(conn, conversation_id, p) for p in chat.problems]
+            return chat.model_copy(update={"problems": problems}) if problems != chat.problems else chat
+
+    def _as_decided(self, conn: psycopg.Connection, conversation_id: str, problem: Problem) -> Problem:
+        if problem.stands != "with_a_person" or not problem.case_id:
+            return problem
+        row = conn.execute("select conversation_id from agent.case_chats where case_id = %s",
+                           (problem.case_id,)).fetchone()
+        if row is None or row["conversation_id"] == conversation_id:
+            return problem
+        there = conversation.by_case(self._chat_state(conn, row["conversation_id"]), problem.case_id)
+        if there is None or there.stands == "with_a_person":
+            return problem
+        return problem.model_copy(update={k: getattr(there, k) for k in DECIDED})
 
     @staticmethod
     def _chat_state(conn: psycopg.Connection, conversation_id: str, before: int | None = None) -> ChatState:

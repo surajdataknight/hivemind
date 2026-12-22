@@ -6,13 +6,23 @@
 key_env = "GEMINI_API_KEY"
 
 [providers.groq]
-# groq, free plan (record 013); no training on inputs or outputs, zero data retention switched on in its console
+# groq, free plan; no training on inputs or outputs, zero data retention switched on in its console
 key_env = "GROQ_API_KEY"
 
 [providers.nvidia]
 # nvidia's api catalog, a free trial: for testing and evaluation, not production; prompts and answers may be used to
 # improve nvidia's models (its api trial terms of service, version of 2025-09-19)
 key_env = "NVIDIA_API_KEY"
+
+# any service that speaks openai-style chat completions can be added the same way; none is, so nothing is sent to one.
+# the names below stand for such a service:
+# [providers.example]
+# kind = "openai"
+# base_url = "https://api.example.com/v1"  # up to /v1; https (plain http only to this machine)
+# key_env = "EXAMPLE_API_KEY"
+# answers = "json_schema"  # or "json_object", or "plain": the answer's shape then goes in the instructions
+# max_tokens = 8000  # reasoning and answer together; left out, the service's own default
+# a job then names it: provider = "example", model = "the service's name for the model"
 
 [chains]
 # models of the same kind, asked in turn. the call goes at once to the next one when a model says it is busy (a 503),
@@ -33,8 +43,8 @@ total_s = 30
 chain = "lite"
 
 [jobs.injection_check]
-# c2's model part: whether the customer's message tries to give the system orders, one label from a fixed list (013:
-# the input guard on a light model). it runs beside intake, so the customer waits for the slower of the two; no
+# c2's model part: whether the customer's message tries to give the system orders, one label from a fixed list (the
+# input guard on a light model). it runs beside intake, so the customer waits for the slower of the two; no
 # answer in time: plain patterns decide
 provider = "google"
 model = "gemini-3.5-flash-lite"
@@ -52,7 +62,7 @@ total_s = 20
 chain = "lite"
 
 [jobs.quarantined_reader]
-# reads one free-text note from a delivery partner or a dark store, with no tools, into one fixed label (013)
+# reads one free-text note from a delivery partner or a dark store, with no tools, into one fixed label
 provider = "google"
 model = "gemini-3.5-flash-lite"
 temperature = 0.0
@@ -63,7 +73,7 @@ total_s = 6
 chain = "lite"
 
 [jobs.case_lead]
-# groq gpt-oss-120b since 2026-11-13 (record 013): 27 of 27 plans and 7/7 three times in the case-lead test;
+# groq gpt-oss-120b since 2026-11-13: 27 of 27 plans and 7/7 three times in the case-lead test;
 # gemini-3.8-flash gave none (timeouts, then its 20 requests a day). 8,000 tokens a minute, and its daily tokens are
 # shared with the independent reviewer
 provider = "groq"
@@ -76,7 +86,7 @@ retry_timeouts = false
 # all tries together, waits included, never past this: the case's 60 s clock keeps 15 s for the checks
 total_s = 45
 # when the model says it is busy (or rests, or its quota is used up), the next try goes at once to this one, then
-# down the chain, within the 45 s (record 013); not after a timeout, when no time is left. the plan's note says
+# down the chain, within the 45 s; not after a timeout, when no time is left. the plan's note says
 # so. another provider, so a busy spell at groq does not reach it: minimax m3.1 flash on nvidia's free trial, 20 of
 # 21 in the case-lead test, as 120b the same day; its free use has a per-minute limit that varies, so the chain
 # stays behind it
@@ -85,7 +95,7 @@ fallback = "minimaxai/minimax-m3.1-flash"
 chain = "lite"
 
 [jobs.reconciler]
-# c17: reads the case board once the checks are done into a fact sheet and a verdict (013: a light job)
+# c17: reads the case board once the checks are done into a fact sheet and a verdict (a light job)
 provider = "google"
 model = "gemini-3.5-flash-lite"
 temperature = 0.0
@@ -94,7 +104,7 @@ total_s = 20
 chain = "lite"
 
 [jobs.reconciler_complex]
-# c17 for a message with more than one issue: more to weigh, the case lead's model (013); busy: the same fallback
+# c17 for a message with more than one issue: more to weigh, the case lead's model; busy: the same fallback
 provider = "groq"
 model = "openai/gpt-oss-120b"
 temperature = 0.0
@@ -106,7 +116,7 @@ fallback = "minimaxai/minimax-m3.1-flash"
 chain = "lite"
 
 [jobs.resolution_planner]
-# c19 (013: a light job). not called at present: the way to pay is what the customer asked for, read by intake, and
+# c19 (a light job). not called at present: the way to pay is what the customer asked for, read by intake, and
 # code writes the reason and the points (capabilities/resolver.py). kept for a choice code cannot make
 provider = "google"
 model = "gemini-3.5-flash-lite"
@@ -115,7 +125,7 @@ total_s = 20
 chain = "lite"
 
 [jobs.resolution_planner_complex]
-# c19 for a message with more than one issue (013: the case lead's model); busy: the same fallback. not called at
+# c19 for a message with more than one issue (the case lead's model); busy: the same fallback. not called at
 # present, as above
 provider = "groq"
 model = "openai/gpt-oss-120b"
@@ -126,9 +136,9 @@ fallback = "minimaxai/minimax-m3.1-flash"
 chain = "lite"
 
 [jobs.independent_reviewer]
-# c20: a fresh look at a proposal before support acts alone on a case gated for review (record 013: groq gpt-oss-120b,
+# c20: a fresh look at a proposal before support acts alone on a case gated for review (groq gpt-oss-120b,
 # another family than the google models of most jobs; it shares 120b's daily tokens with the case lead). busy:
-# gemma 4 at google (record 013's fallback); no answer from either: a person decides
+# gemma 4 at google as the fallback; no answer from either: a person decides
 provider = "groq"
 model = "openai/gpt-oss-120b"
 temperature = 0.0
@@ -137,7 +147,7 @@ fallback_provider = "google"
 fallback = "gemma-4-31b-it"
 
 [jobs.media_analyst]
-# c13: looks at one photo a customer sent and answers from a fixed list (record 013: gemini-3.6-flash, its own free
+# c13: looks at one photo a customer sent and answers from a fixed list (gemini-3.6-flash, its own free
 # quota, so photos do not use up the other jobs'). inside a check's 8 s: one try, no retry after a timeout; an unread
 # photo counts neither way
 provider = "google"
@@ -148,7 +158,7 @@ retry_timeouts = false
 total_s = 7
 
 [jobs.ticket_summary]
-# c23: the handoff summary an executive reads first, from the case file (record 013: a light job); no answer, or an
+# c23: the handoff summary an executive reads first, from the case file (a light job); no answer, or an
 # amount the case file does not hold: code writes it. the customer waits for it, so no long waits
 provider = "google"
 model = "gemini-3.5-flash-lite"
@@ -157,7 +167,7 @@ total_s = 15
 chain = "lite"
 
 [jobs.risk_explanation]
-# c15's model part: the risk check's signals in words, for the executive only (record 013: a light job); no answer:
+# c15's model part: the risk check's signals in words, for the executive only (a light job); no answer:
 # code writes it
 provider = "google"
 model = "gemini-3.5-flash-lite"
@@ -165,10 +175,10 @@ temperature = 0.0
 total_s = 15
 chain = "lite"
 
-# evaluation only (record 014): never used by hivemind itself
+# evaluation only: never used by hivemind itself
 
 [jobs.simulated_customer]
-# plays a customer with a persona and a secret goal (record 013, 2026-11-13: groq, after google answered gemma 4
+# plays a customer with a persona and a secret goal (groq, after google answered gemma 4
 # busy so often that one small-set run took over an hour)
 provider = "groq"
 model = "openai/gpt-oss-20b"
@@ -177,7 +187,7 @@ temperature = 0.7
 busy_waits = [5, 15, 30, 60]
 
 [jobs.baseline_agent]
-# the single-agent baseline of blueprint part b.6: the case lead's model, so the comparison is about the shape
+# the single-agent baseline of the b.6 comparison: the case lead's model, so the comparison is about the shape
 provider = "groq"
 model = "openai/gpt-oss-120b"
 temperature = 0.0

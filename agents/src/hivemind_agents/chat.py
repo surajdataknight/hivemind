@@ -49,8 +49,8 @@ class Deps:
     tracer: Tracer
     verifier: IdentityVerifier
     stop_judge: StopJudge | None = reconciler.stop_judge  # c17's stop judge; none: every planned check runs
-    case_lead: bool = True  # false: the minimum plan only (an evaluation run, blueprint b.6)
-    reviewer: bool = True  # false: gated cases are acted on without the reviewer (an evaluation run, phase 4.4)
+    case_lead: bool = True  # false: the minimum plan only (an evaluation run)
+    reviewer: bool = True  # false: gated cases are acted on without the reviewer (an evaluation run)
     tickets: Tickets | None = None  # the paused cases (c23, 5.3); none: a case for a person gets no ticket
     finder: Finder | None = None  # the guard's local models (pii_finder); none: the patterns alone
 
@@ -182,17 +182,18 @@ class ChatService:
 
     lock_for = _lock
 
-    def _hand_over(self, handovers: list[dict], span, prepared: set[str] = frozenset()
+    def _hand_over(self, handovers: list[dict], span, prepared: set[str] = frozenset(), llm: ModelRouter | None = None
                    ) -> tuple[dict[str, str], list[str]]:
         """opens the ticket of each case the run handed to a person, outside the run (ticket_graph); (the tickets by
-        case, the cases whose ticket could not be opened). `prepared`: the cases whose hand-over the run saved."""
+        case, the cases whose ticket could not be opened). `prepared`: the cases whose hand-over the run saved.
+        `llm`: the run's router: the tickets' model calls are the message's."""
         opened, failed = {}, []
         for handover in handovers:
             if self.deps.tickets is None:
                 failed.append(handover["case_id"])
                 continue
             try:
-                waiting = self.deps.tickets.start(handover, prepared=handover["case_id"] in prepared)
+                waiting = self.deps.tickets.start(handover, prepared=handover["case_id"] in prepared, llm=llm)
                 opened[handover["case_id"]] = waiting["ticket_id"]
             except Exception as exc:  # the reply still goes out; the sweep tries the saved hand-over again
                 span.set_attribute("hivemind.ticket.error", f"{handover['case_id']}: {type(exc).__name__}: {exc}"[:300])
@@ -311,7 +312,7 @@ class ChatService:
                     {reply.case_id} if reply.case_id else set()):
                 store.link_case(case_id, conversation_id)  # what the business says later about it comes here
             handovers = {h["case_id"]: h for h in state.get("handovers", [])} | prepared
-            tickets, no_ticket = self._hand_over(list(handovers.values()), run_span, set(prepared))
+            tickets, no_ticket = self._hand_over(list(handovers.values()), run_span, set(prepared), llm)
             if no_ticket and reply.kind in NO_TICKET:
                 reply = reply.model_copy(update={"text": reply.text.replace(TO_A_PERSON[reply.kind],
                                                                             NO_TICKET[reply.kind])})
@@ -324,6 +325,9 @@ class ChatService:
                     "chips": [c.model_dump() for c in reply.chips]}
             if "intake" in state:
                 meta["intake"] = state["intake"].model_dump()
+            ran = deps.tracer.notes.current()
+            if ran:
+                meta["ran"] = ran
             chat = before = store.chat_state(conversation_id)
             if kept is not None:  # run again: the customer may have written since
                 waiting = list(dict.fromkeys(waiting + [p for p in before.photos if p not in photos]))[:3]

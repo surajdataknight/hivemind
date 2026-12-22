@@ -1,4 +1,4 @@
-"""the paused case (blueprint d3 3.6, c23): a case a person decides waits here, from its ticket to the executive's
+"""the paused case (c23): a case a person decides waits here, from its ticket to the executive's
 decision, and then carries the decision back to the customer.
 
     write -> hand_over -> wait (interrupt) -> carry -> wait   (the executive asked the customer, or the action
@@ -13,14 +13,14 @@ a hand-over whose ticket could not be opened, for a day. any other step that wen
 
 the executive's decision reaches it as a business event (`ticket.updated`), read by the relay: `resume`. an approval
 is acted on through the action gateway under its own key, with the business checking the records again (s33); a
-refusal reopens the ticket. the executive never chats with the customer (record 004): hivemind tells them, in fixed
+refusal reopens the ticket. the executive never chats with the customer: hivemind tells them, in fixed
 words, and an executive's question waits for the customer's answer, which goes to the ticket with no model.
 """
 
 import random
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, TypedDict
 
@@ -307,10 +307,12 @@ class Tickets:
         """a prepared case whose run went no further: the sweep may take it."""
         self._end(case_id)
 
-    def start(self, state: TicketState, prepared: bool = False) -> dict:
+    def start(self, state: TicketState, prepared: bool = False, llm: ModelRouter | None = None) -> dict:
         """hands the case over (c23) and leaves it waiting; a case already waiting is left as it is. a prepared
-        hand-over goes on from its save."""
+        hand-over goes on from its save. `llm`: the router of the message that handed it over, so the summary's
+        model calls count with that message's."""
         case_id = state["case_id"]
+        ctx = self.ctx if llm is None or self.ctx.llm is None else replace(self.ctx, llm=llm)
         if not prepared:
             self._begin(case_id)
         try:
@@ -320,10 +322,10 @@ class Tickets:
             with self.ctx.tracer.run(state["conversation_id"], state["customer_id"], "") as span:
                 span.set_attribute("hivemind.case_id", case_id)
                 if prepared and self.graph.get_state(self.config(case_id)).next:
-                    self.graph.invoke(None, self.config(case_id), context=self.ctx)
+                    self.graph.invoke(None, self.config(case_id), context=ctx)
                 else:
                     self.graph.invoke({**state, "ticket_id": None, "event": None, "outcome": None},
-                                      self.config(case_id), context=self.ctx)
+                                      self.config(case_id), context=ctx)
         finally:
             self._end(case_id)
         return self.waiting(case_id) or {}

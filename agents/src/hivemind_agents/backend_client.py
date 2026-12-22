@@ -194,6 +194,14 @@ class BackendClient:
     def offer(self, code: str) -> dict:
         return self._call("getOffer", "GET", f"/v1/promotions/offers/{code}")
 
+    # catalog: the same for every customer and seldom changed, so read once in 10 minutes for the whole process
+    def products(self) -> list[dict]:
+        now = time.monotonic()
+        if _PRODUCTS["rows"] is None or now - _PRODUCTS["at"] > PRODUCTS_S:
+            _PRODUCTS["rows"] = self._call("listProducts", "GET", "/v1/catalog/products")["products"]
+            _PRODUCTS["at"] = now
+        return _PRODUCTS["rows"]
+
     # policy
     def policy_sections(self, issue_type: str) -> dict:
         return self._call("listPolicySections", "GET", "/v1/policy/sections", params={"issue_type": issue_type})
@@ -262,6 +270,10 @@ class BackendClient:
 
     def photo(self, attachment_id: str) -> dict:
         return self._call("getAttachment", "GET", f"/v1/attachments/{attachment_id}")
+
+
+PRODUCTS_S = 600.0
+_PRODUCTS: dict[str, Any] = {"rows": None, "at": 0.0}
 
 
 def _detail(response: Any) -> str:

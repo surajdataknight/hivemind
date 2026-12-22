@@ -1,4 +1,4 @@
-"""c10 payment investigator: the money side of an order, by arithmetic only (blueprint c10). what was captured, a
+"""c10 payment investigator: the money side of an order, by arithmetic only. what was captured, a
 second capture of the same amount (a duplicate), a failed attempt that took money and gave none back by the time the
 rbi allows (t+1 day for upi and wallets, t+5 days for cards), and refunds already made.
 

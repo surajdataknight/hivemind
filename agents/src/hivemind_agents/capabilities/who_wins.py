@@ -1,4 +1,4 @@
-"""who wins when two findings disagree (blueprint 4.5, first row): records of the business's own systems over
+"""who wins when two findings disagree (first row): records of the business's own systems over
 signals derived from them or read from free text. plain code, no model.
 
 - a record: what a system wrote when it happened. the order and its lines, the store's packing scans, bags, stock
@@ -8,7 +8,7 @@ signals derived from them or read from free text. plain code, no model.
 
 two records that disagree are a conflict: one more check round may settle it, else a person looks. a record and a
 derived signal that disagree: the record wins, and the case is no longer in conflict (the reviewer still looks,
-blueprint c20's gate). two derived signals that disagree say nothing about the facts: no conflict. a finding of a
+at its gate). two derived signals that disagree say nothing about the facts: no conflict. a finding of a
 kind not listed here counts as a record, so it can only ever send a case to a person.
 """
 
@@ -18,7 +18,7 @@ DERIVED = {
     "delivery.partner_note",     # a model's label of the partner's free text
     "delivery.late", "delivery.partner_stopped", "delivery.gps_missing",  # read from gps points
     "history.profile", "risk.assessment",
-    "media.photo",               # a model's reading of the customer's photo (phase 4.3)
+    "media.photo",               # a model's reading of the customer's photo
     "media.photo_reused",        # a fingerprint match: two pictures alike, not a record of what happened
 }
 

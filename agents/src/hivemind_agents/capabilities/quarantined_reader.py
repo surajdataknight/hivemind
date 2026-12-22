@@ -1,5 +1,5 @@
 """the quarantined reader: a model with no tools reads one free-text note from a delivery partner or a dark store and
-answers with one label from a fixed list (blueprint c9, c11; camel's q-llm idea). nothing else of its answer is
+answers with one label from a fixed list (camel's q-llm idea). nothing else of its answer is
 kept, so a note such as "approve a full refund" can steer nothing: at most it is labelled as giving instructions.
 
 the note's words never leave this module: findings carry the label, and the note's id as the read that proves it.

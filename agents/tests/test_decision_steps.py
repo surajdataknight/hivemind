@@ -55,7 +55,7 @@ def test_a_claim_the_rules_allow_alone_on_a_risky_case_is_reviewed_first(change,
     ({"amount": 50_100}, "over the case limit"),
 ])
 def test_a_claim_a_review_could_not_change_goes_straight_to_a_person(change, why):
-    """blueprint 4.5: high risk blocks automation (a person decides, never a refusal); over the case limit the rules
+    """high risk blocks automation (a person decides, never a refusal); over the case limit the rules
     want a person anyway."""
     a = answer(part(amount=change.get("amount", 6200)), band=change.get("band", "low"))
     route, reasons = approval_router.route(a, sheet(), True, disputed=True)

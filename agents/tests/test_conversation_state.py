@@ -128,6 +128,29 @@ def test_a_reply_about_trouble_on_our_side_keeps_the_question_and_what_the_chat_
     assert state(chat)[0].order_id == second
 
 
+def test_with_two_chats_open_a_case_decided_in_the_other_reads_as_decided(service, data, chat_as):
+    """before, "any update?" in the first chat still said the case was with a person, after the person had decided it
+    and the decision was written in the newer chat"""
+    store, customer = service.deps.store, data.orders[0]["customer_id"]
+    first, newer = chat_as(customer).conversation_id, chat_as(customer).conversation_id
+    decided = Problem(case_type=MISSING, order_id="ORD-100001", case_id="CASE-0000000000B1", stands="with_a_person",
+                      ticket_id="TKT-0000000001")
+    waiting = Problem(case_type="refund", order_id="ORD-100002", case_id="CASE-0000000000B2", stands="with_a_person")
+    here = Problem(case_type="quality", order_id="ORD-100003", case_id="CASE-0000000000B3", stands="with_a_person")
+    for chat, problems in ((first, [decided, waiting, here]), (newer, [decided, waiting])):
+        store.add_message(chat, "assistant", "A specialist will look.", "waiting_for_person", meta={
+            "state": ChatState(problems=problems).model_dump(mode="json", exclude_defaults=True)})
+    for case_id, chat in ((decided.case_id, newer), (waiting.case_id, newer), (here.case_id, first)):
+        store.link_case(case_id, chat)
+    store.tell(newer, decided.case_id, "...", "person_approved", {"event_id": uuid4().hex},
+               {"stands": "refunded", "amount_paise": 9500, "paid_to": "wallet", "reason": "person"})
+    seen = {p.case_id: p for p in store.chat_state(first).problems}
+    assert (seen[decided.case_id].stands, seen[decided.case_id].amount_paise) == ("refunded", 9500)
+    assert seen[decided.case_id].paid_to == "wallet" and seen[decided.case_id].order_id == "ORD-100001"
+    assert seen[waiting.case_id].stands == "with_a_person" and seen[here.case_id].stands == "with_a_person"
+    assert [p.case_id for p in store.chat_state(first).problems] == [decided.case_id, waiting.case_id, here.case_id]
+
+
 def test_a_message_written_later_keeps_the_open_question_and_says_how_the_case_stands(service, data, chat_as):
     store = service.deps.store
     chat = chat_as(data.orders[0]["customer_id"]).conversation_id

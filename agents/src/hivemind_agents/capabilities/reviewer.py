@@ -1,11 +1,11 @@
 """c20 independent reviewer: a fresh look at a proposal before support acts alone on a case the router gates for
-review (blueprint c20): risk band elevated, records that disagreed, several issues in one message, or a customer
+review: risk band elevated, records that disagreed, several issues in one message, or a customer
 disputing an earlier outcome.
 
 the reviewer starts from a clean context: the fact sheet with the findings it cites, what the rules allow and the
 risk band, the proposal (its parts R1, R2 ... and the points of its explanation P1, P2 ...) and the policy passages
 for the case type. never the chat, never the customer's words. it is a model of another family than the ones that
-planned and reconciled the case where the settings allow (record 013), and it answers approve, revise or escalate
+planned and reconciled the case where the settings allow, and it answers approve, revise or escalate
 with typed reasons.
 
 code fences the answer:
@@ -13,7 +13,7 @@ code fences the answer:
 - escalate, or no answer at all: a person decides.
 - revise: the reviewer may only strike a point of the explanation it names as untrue (false_explanation on a P
   label); then it looks once more at the proposal without them, and only an approve lets support act alone
-  (blueprint c20: one revise round, then a person). any other reason, against a part, an amount, the policy or the
+  (one revise round, then a person). any other reason, against a part, an amount, the policy or the
   evidence, sends the case to a person: the reviewer never pays less on its own.
 """
 
@@ -111,7 +111,7 @@ def build_prompt(case_type: str, sheet: FactSheet | None, board: list[Finding], 
             "(a part or an amount does not follow from the facts or the policy, or anything else is wrong: a person "
             "decides). reasons: one per problem, each with its kind (unsupported_remedy, amount_exceeds_fact, "
             "false_explanation, policy_mismatch, missing_evidence, other), the label it is about (R1.., P1.., or "
-            "proposal) and why, in one sentence. approve needs no reason.")
+            "proposal) and why, in one sentence under 200 characters; at most 6 reasons. approve needs no reason.")
 
 
 def _round(answer: ReviewAnswer, fallback: bool) -> ReviewRound:

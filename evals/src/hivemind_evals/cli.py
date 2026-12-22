@@ -1,6 +1,6 @@
 """hm-evals: the scenario lists, the small, hard and photo sets, and the b.6 comparison.
 
-    hm-evals scenarios                    list the small set (rebuilds the evaluation database; no model)
+    hm-evals scenarios                    list the small set (rebuilds its own copy of the data; no model)
     hm-evals small [--customer scripted]  run the small set once each (real models: sends made-up chat text to
                                           google for hivemind, to groq for the simulated customer, and to
                                           groq when the case lead's model is busy)
@@ -10,7 +10,7 @@
                                           google for the media analyst)
     hm-evals photo-scenarios              list the photo set (no model)
     hm-evals review [--set small hard photos] [--customer simulated]
-                                          the reviewer check (phase 4.4): each set with the reviewer on, then the
+                                          the reviewer check: each set with the reviewer on, then the
                                           gated scenarios again with it off, on a rebuilt database (real models, as
                                           above, and to groq for the reviewer); scripted customer by default
     hm-evals flags                        false flags: the risk band of one claim of every customer, honest ones
@@ -21,7 +21,7 @@
                                           is groq)
 
 the full suite:
-    hm-evals suite-scenarios [--seed N]   list the suite's scenarios (rebuilds the evaluation database; no model)
+    hm-evals suite-scenarios [--seed N]   list the suite's scenarios (rebuilds its own copy of the data; no model)
     hm-evals suite [--tries 4] [--limit N] [--customer scripted] [--pii-models off]
                                           run what is missing of the suite, every scenario once and the repeat
                                           set (21) 4 times; --only: those scenarios, every try; a fresh database before
@@ -38,7 +38,8 @@ the full suite:
                                           thing planted (real model: groq, the reviewer's)
 
 every run first rebuilds its own database (hivemind_eval) from seed 42 (the suite: from each scenario's seed); the
-main database is never touched. the report is written as json to --out and summed up on screen.
+main database is never touched. a listing rebuilds hivemind_eval_list instead, so it never disturbs a
+run. the report is written as json to --out and summed up on screen.
 """
 
 import argparse
@@ -52,7 +53,7 @@ from hivemind_evals.scenarios import opening as scenarios_opening
 
 # the jobs --same-model puts on one model: the case lead and the baseline, so a b.6 run compares the shape alone
 SAME_MODEL_JOBS = ("case_lead", "baseline_agent")
-# the jobs the case-lead test puts on the model under test: the planning jobs of record 013
+# the jobs the case-lead test puts on the model under test: the planning jobs in models.toml
 LEAD_JOBS = ("case_lead", "reconciler_complex")
 
 
@@ -164,11 +165,39 @@ def _suite(args) -> None:
     tracer, exporter = suite.memory_tracer()
     llm = ModelRouter(settings.load_models(), tracer)
     finder = _finder(args.pii_models)
+    from hivemind_evals import screen
+
     out = suite.run(Path(args.out), llm, customer=args.customer, finder=finder, tries=args.tries, limit=args.limit,
                     only=set(args.only) if args.only else None, exporter=exporter, tracer=tracer,
-                    say=lambda line: print(line, flush=True))
+                    say=lambda line: print(line, flush=True),
+                    screen_dir=None if args.no_screen else screen.SCREEN_DIR)
     print(f"\nran {out.ran}; left {out.left}" + (f"; stopped: {out.stopped}" if out.stopped else ""))
     print(f"results: {args.out} (hm-evals suite-report to sum them up)")
+
+
+def _screen_files(args) -> None:
+    """the evaluation screen's results file from saved results, when no test runs; its plan is listed on the
+    listing database, never on the one a test chats on"""
+    from hivemind_evals import harness, scenarios, screen, suite
+
+    if (screen.read(screen.SCREEN_DIR / screen.NOW) or {}).get("running"):
+        print("a test is running and writes the screen's files itself")
+        return
+    plan = screen.plan_of(list(suite.planned(scenarios.SUITE_SEEDS, args.tries, None, harness.LISTING_DB)))
+    rows = suite.read_rows(Path(args.input))
+    data = screen.results(rows, plan, folder=Path(args.input).parent)
+    if not screen.swap(screen.SCREEN_DIR / screen.RESULTS, data):
+        raise SystemExit("could not write the screen's results file")
+    print(f"{len(data['runs'])} chats of {len(plan)} planned: {screen.SCREEN_DIR / screen.RESULTS}")
+
+
+def _causes(args) -> None:
+    from hivemind_evals import screen
+
+    sys.stdout.reconfigure(errors="replace")  # a window that cannot show ₹ gets a question mark, not an error
+    code = screen.ask_causes(screen.SCREEN_DIR, again=args.all)
+    if code:
+        raise SystemExit(code)
 
 
 def _load_json(path: str):
@@ -286,6 +315,12 @@ def _add_suite_commands(sub) -> None:
     run.add_argument("--customer", choices=("simulated", "scripted"), default="simulated")
     run.add_argument("--pii-models", choices=("on", "off"), default="on")
     run.add_argument("--out", default=SUITE_OUT)
+    run.add_argument("--no-screen", action="store_true", help="write no files for the evaluation screen")
+    files = sub.add_parser("screen-files", help="the evaluation screen's results from saved ones (no model)")
+    files.add_argument("--in", dest="input", default=SUITE_OUT)
+    files.add_argument("--tries", type=int, default=4)
+    causes = sub.add_parser("causes", help="mark whose fault each wrong chat was, one at a time")
+    causes.add_argument("--all", action="store_true", help="ask again about the chats already marked")
     rep = sub.add_parser("suite-report", help="the suite's metrics and gates (no model)")
     rep.add_argument("--in", dest="input", default=SUITE_OUT)
     rep.add_argument("--judge", default=JUDGE_OUT)
@@ -315,7 +350,8 @@ def _add_suite_commands(sub) -> None:
 
 
 SUITE_COMMANDS = {"suite": _suite, "suite-report": _suite_report, "judge": _judge, "spot-check": _spot_check,
-                  "agreement": _agreement, "reviewer-planted": _planted, "load": _load}
+                  "agreement": _agreement, "reviewer-planted": _planted, "load": _load,
+                  "screen-files": _screen_files, "causes": _causes}
 
 
 def _suite_listing(seeds: list[int] | None) -> None:
@@ -324,7 +360,7 @@ def _suite_listing(seeds: list[int] | None) -> None:
 
     total = 0
     for seed in seeds or SUITE_SEEDS:
-        chosen = suite.suite_scenarios(seed)
+        chosen = suite.suite_scenarios(seed, harness.LISTING_DB)
         total += len(chosen)
         for s in chosen:
             print(f"{s.scenario_id:52} {s.case_type:26} {s.order_id or '-':12} {s.persona[:24]}")
@@ -356,7 +392,7 @@ def main() -> None:
     leads.add_argument("--pause", type=float, default=0.0)
     leads.add_argument("--out", default="evals-leads.json")
     sub.add_parser("hard-scenarios", help="list the hard set")
-    photo_set = sub.add_parser("photos", help="run the photo set once each (blueprint s18, the fraud-vs-refund demo)")
+    photo_set = sub.add_parser("photos", help="run the photo set once each (the fraud-vs-refund demo)")
     photo_set.add_argument("--customer", choices=("simulated", "scripted"), default="simulated")
     photo_set.add_argument("--only", nargs="*")
     photo_set.add_argument("--out", default="evals-photos.json")
@@ -381,11 +417,13 @@ def main() -> None:
         return _flags(args.out)
     if args.command == "review":
         return _review(args)
-    harness.prepare()
+    listing = args.command in ("scenarios", "hard-scenarios", "photo-scenarios")
+    harness.prepare(harness.LISTING_DB if listing else harness.EVAL_DB)
     is_hard = args.command in ("hard", "leads", "hard-scenarios")
-    chosen = runner.load_scenarios(harness.EVAL_DB, _only(getattr(args, "only", None)), hard=is_hard,
+    chosen = runner.load_scenarios(harness.LISTING_DB if listing else harness.EVAL_DB,
+                                   _only(getattr(args, "only", None)), hard=is_hard,
                                    photos=args.command in ("photos", "photo-scenarios"))
-    if args.command in ("scenarios", "hard-scenarios", "photo-scenarios"):
+    if listing:
         for s in chosen:
             for p in s.parts():
                 print(f"{p.scenario_id:40} {p.case_type:22} {p.order_id}  names it by {p.names_order_by}"

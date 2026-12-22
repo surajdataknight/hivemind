@@ -21,9 +21,11 @@ from hivemind_evals.customer import MAX_TURNS, Customer
 from hivemind_evals.scenarios import Scenario
 
 EVAL_DB = "hivemind_eval"
+LISTING_DB = "hivemind_eval_list"  # where a listing rebuilds the data: never the database a running set chats on
 SEED = 42
-# replies that ask the customer something
-ASKS = ("ask_order", "ask_coupon_code", "ask_items", "ask_photo", "ask_again", "clarify")
+# replies that ask the customer something by their kind; any other reply asks when it leaves a question open (an
+# answer with our question after it, a person's question)
+ASKS = ("ask_order", "ask_coupon_code", "ask_items", "ask_photo", "ask_again", "clarify", "person_asks")
 PHOTO_WORDS = "Here is the photo."  # what goes with a photo sent with no words (a message needs some)
 
 
@@ -124,17 +126,26 @@ def run_chat(scenario: Scenario, customer: Customer, service: ChatService, shop,
             answered_at = time.monotonic()
             message = done["message"]
             chips = message.get("chips", [])
+            kept = _kept(service, out, message)
             out.turns.append({"role": "assistant", "text": message["text"], "kind": message["kind"],
                               "buttons": [c["text"] for c in chips],
-                              "asks": message["kind"] in ASKS or bool(chips),  # buttons come only with a question
+                              # the reply as kept leaves a question waiting for the customer's answer
+                              "asks": message["kind"] in ASKS or bool(chips) or bool(kept.get("pending")),
                               "llm_calls": done.get("llm_calls", 0), "llm_tokens": done.get("llm_tokens", 0),
                               # hivemind's own time on the message, apart from the customer's
                               "reply_s": round(answered_at - sent_at, 3),
-                              "first_event_s": round((first[0] if first else answered_at) - sent_at, 3)})
+                              "first_event_s": round((first[0] if first else answered_at) - sent_at, 3),
+                              **({"ran": kept["ran"]} if kept.get("ran") else {})})  # its parts and ai calls
     except Exception as exc:  # a run that breaks is graded as failed, with the reason kept
         out.error = f"{type(exc).__name__}: {exc}"
     out.seconds = round(time.monotonic() - started, 2)
     return out
+
+
+def _kept(service: ChatService, out: Transcript, message: dict) -> dict:
+    """what the reply's own row keeps beside its words."""
+    kept = service.deps.store.message(out.conversation_id, message["seq"])
+    return (kept["meta"] or {}) if kept else {}
 
 
 def _send_photo(scenario: Scenario, out: Transcript, service: ChatService, token: str, wanted: bool) -> list[str]:

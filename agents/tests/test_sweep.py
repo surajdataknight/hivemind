@@ -1,4 +1,4 @@
-"""a process that dies mid-case, and the sweep that finishes what it left (blueprint 3.7, s30).
+"""a process that dies mid-case, and the sweep that finishes what it left.
 
 a death is a BaseException at one point of a run: from then on the dead run makes no call, writes nothing and lets
 go of no lease (a killed process runs none of its finally blocks). then a new process starts (a new chat service, a

@@ -106,7 +106,7 @@ def test_a_try_never_runs_past_the_case_clock():
     assert scheduler.seconds_left(100.0, 100.0 + scheduler.CASE_SECONDS + 5) == 0.0
 
 
-def test_the_default_time_limit_is_the_blueprints_eight_seconds():
+def test_the_default_time_limit_is_eight_seconds():
     assert scheduler.TASK_SECONDS == 8.0
 
 

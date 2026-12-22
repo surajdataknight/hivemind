@@ -1,4 +1,4 @@
-"""the outbox relay, hivemind's side (blueprint 5.4, m9): reads the business's events in order and acts on the two
+"""the outbox relay, hivemind's side (m9): reads the business's events in order and acts on the two
 that concern a case waiting on someone else.
 
 - `ticket.updated`: the executive decided; the paused case is resumed with the decision (ticket_graph).

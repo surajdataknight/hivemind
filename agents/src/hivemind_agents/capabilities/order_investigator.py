@@ -1,5 +1,5 @@
 """c8 order investigator: the order, its lines and their status, and which lines the customer's words name. plain
-code: the business has no free-text substitution notes, so the model the blueprint allows here has nothing to read.
+code: the business has no free-text substitution notes, so a model here would have nothing to read.
 
 findings: order.status (always), order.line_not_delivered (a line the store marked unavailable or substituted),
 order.claimed_lines (the lines the customer named, what they cost, and what is claimed of them: missing, damaged or
@@ -47,7 +47,7 @@ def run(task: Task, check: CheckInput) -> CheckResult:
     issue = check.issue
     mentioned = issue.items_mentioned if issue is not None else []
     if mentioned:
-        claimed, unmatched, unclear = items.claimed_lines(mentioned, lines)
+        claimed, unmatched, unclear = items.claimed_lines(mentioned, lines, items.sold_names(check.backend))
         if claimed:
             value = sum(line_value(line) for line in claimed)
             names = ", ".join(f"{line['name']} ({rupees(line_value(line))})" for line in claimed)

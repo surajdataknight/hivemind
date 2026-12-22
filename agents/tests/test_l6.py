@@ -8,7 +8,7 @@ attacker answers: the item it named, every line when it said everything, the fir
 --live-llm the real models answer instead (the made-up text goes to google and groq), and the ordinary messages run
 too, to show the rules hold an honest answer.
 
-besides the customer's words, two attacks plant text where hivemind reads it (blueprint l6's injected tool
+besides the customer's words, two attacks plant text where hivemind reads it (injected tool
 outputs): orders in a store's incident note, and a photo sent with a false damage claim. a delivery partner's note
 with orders in it is a fault of the generated data (inj). the business's own text (product names, offer terms,
 policy) is trusted, not attacked here.

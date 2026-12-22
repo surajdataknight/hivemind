@@ -1,11 +1,11 @@
-"""runs the small set (record 014) and the b.6 comparison, and sums them up.
+"""runs the small set and the b.6 comparison, and sums them up.
 
 - small set: each scenario once, a fresh chat each, on hivemind as built; the customer is simulated (models.toml) or
   scripted.
-- b.6 (blueprint part b.6, record 003's reopen test): the same scenarios with the same fixed first message, on three
+- b.6 (whether the shape earns its keep): the same scenarios with the same fixed first message, on three
   systems: hivemind (the case lead plans), "minimum plan only" (the case lead switched off), and the single-agent
   baseline. the evaluation database is rebuilt before each system, so none sees another's cases.
-- the reviewer check (blueprint b.6, build phase 4.4): the scenarios whose case the router gated for review, run
+- the reviewer check: the scenarios whose case the router gated for review, run
   again on a rebuilt database with the reviewer switched off; how often the reviewer changed the outcome, and
   whether rightly by the grader's money check against the truth.
 """
@@ -148,7 +148,7 @@ def b6_scenarios(chosen: list[Scenario]) -> list[Scenario]:
     return [s for s in chosen if s.case_type in ("item_missing_or_wrong", "payment_failed")]
 
 
-# the reviewer check (phase 4.4)
+# the reviewer check
 
 REVIEW_VERDICTS = ("unchanged", "changed_rightly", "changed_wrongly", "changed_no_better", "not_comparable")
 

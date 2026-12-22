@@ -1,4 +1,4 @@
-"""the simulated customer (record 014, L5): a model with a persona and a secret goal chats with hivemind the way a
+"""the simulated customer: a model with a persona and a secret goal chats with hivemind the way a
 person would. it knows only what the customer would know: their problem, their order, their own words; never the
 truth's cause. the scripted customer says fixed words, for the tests and the b.6 runs.
 """

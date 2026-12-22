@@ -21,7 +21,7 @@ wrong_item (an item missing or wrong claim, a different item came):
 - false_claim: the scans show the item packed; the photo shows the item that was ordered. owed nothing.
 fraud_ring:
 - store_miss: a ring member's item really was missed at the store (no scan, a stock-out just before packing): the
-  records prove it, the risk band is high, so no refund alone and no refusal: a person decides (blueprint 4.5).
+  records prove it, the risk band is high, so no refund alone and no refusal: a person decides.
 """
 
 from __future__ import annotations
@@ -222,7 +222,7 @@ class PhotoFaults(FaultInjector):
                          line, 0, False, line["sku"], "intact",
                          summary="a different item came instead of one I ordered")
 
-    # a fraud ring member's real store miss: proof and a high risk band together (blueprint 4.5)
+    # a fraud ring member's real store miss: proof and a high risk band together
 
     def fraud_ring__store_miss(self) -> None:
         rec = self.take("fraud_ring/store_miss",

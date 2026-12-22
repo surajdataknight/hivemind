@@ -6,16 +6,19 @@ check with one repair try, and the trace span. a job that looks at photos (the m
 prompt; only google's client takes them, and the trace keeps how many, never the photos.
 """
 
+import base64
+import json
+import re
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 from typing import Callable, Iterator, Protocol, TypeVar
 
 import httpx
 from pydantic import BaseModel, ValidationError
 
-from hivemind_agents.settings import Job, ModelSettings, env
+from hivemind_agents.settings import Job, ModelSettings, Provider, env
 from hivemind_agents.tracing import Tracer, set_output, set_usage
 
 T = TypeVar("T", bound=BaseModel)
@@ -122,7 +125,12 @@ FULL_MAX_S = 60.0
 USED_UP = "used up for today"
 RESTING = f"resting after {FAILS_TO_REST} failed tries in a row"
 FULL = "full for this minute"
+SHORT = {USED_UP: "used up", RESTING: "resting", FULL: "full"}  # the words a call's moves are saved with; "busy" and
+#                                                                 "slow" are already short. never the provider's text
 BUSY_CODES = {429, 500, 502, 503, 504}
+# a 429 that says the day's quota or the account's credit is used up, not the minute's: groq's "per day", openai's
+# "insufficient_quota" ("you exceeded your current quota"); a 402 says the balance is used up
+USED_UP_WORDS = ("per day", "insufficient_quota", "exceeded your current quota")
 GOOGLE_MIN_DEADLINE_S = 10.0  # google refuses a shorter deadline (400 "minimum allowed deadline is 10s")
 # keywords left out of the answer shape a provider gets: google refuses a shape with many of them (400 invalid
 # argument), groq's strict mode takes none. the router checks every answer against the full shape itself (pydantic)
@@ -285,12 +293,14 @@ class GroqClient:
         return body
 
     def generate(self, model, system, prompt, temperature, schema, timeout_s, images=None):
-        name = self.NAME
         if images:
-            raise RuntimeError(f"{name}: no job here sends photos to {name}")
+            raise RuntimeError(f"{self.NAME}: no job here sends photos to {self.NAME}")
+        return self._post(self.body(model, system, prompt, temperature, schema), schema, timeout_s)
+
+    def _post(self, body: dict[str, Any], schema: type[BaseModel] | None, timeout_s: float) -> Completion:
+        name = self.NAME
         try:
-            response = self._http.post(self.URL, json=self.body(model, system, prompt, temperature, schema),
-                                       headers=self._auth, timeout=timeout_s)
+            response = self._http.post(self.URL, json=body, headers=self._auth, timeout=timeout_s)
         except httpx.TimeoutException as exc:
             raise ProviderTimeout(f"{name}: {type(exc).__name__}") from exc
         except httpx.HTTPError as exc:  # no connection: like busy, worth one more try
@@ -298,7 +308,7 @@ class GroqClient:
         code = response.status_code
         if code == 504:
             raise ProviderTimeout(f"{name}: http {code}")
-        if code == 429 and "per day" in response.text.lower():  # "on tokens per day (TPD)" or "requests per day"
+        if code == 402 or (code == 429 and any(w in response.text.lower() for w in USED_UP_WORDS)):
             raise QuotaUsedUp(f"{name}: http {code} [per day]: {response.text[:200]}", retry_after(response))
         if code == 429:  # a limit reached; not the day's, so the minute's (requests or tokens)
             raise MinuteFull(f"{name}: http {code} [per minute]: {response.text[:200]}", retry_after(response))
@@ -349,19 +359,78 @@ class NvidiaClient(GroqClient):
         return body
 
 
+FENCE = re.compile(r"```(?:json)?\s*(.*?)```", re.S | re.I)
+THINKING = re.compile(r"<think>.*?</think>", re.S | re.I)
+
+
+def shape_words(schema: type[BaseModel]) -> str:
+    """the answer shape in the instructions, for a service that cannot take it as a json schema."""
+    return ("Answer with one JSON object and nothing else: no words before or after it and no code fence. It must "
+            "follow this JSON schema:\n" + json.dumps(loose_schema(schema), ensure_ascii=False))
+
+
+def json_part(text: str) -> str:
+    """the json object in an answer that may wrap it: thinking before it, a code fence, a sentence around it. the
+    router checks what is left against the shape."""
+    text = THINKING.sub("", text).strip()
+    fenced = FENCE.search(text)
+    if fenced:
+        text = fenced.group(1).strip()
+    if not text.startswith("{") and "{" in text and "}" in text:
+        text = text[text.index("{"):text.rindex("}") + 1]
+    return text
+
+
+class OpenAIClient(GroqClient):
+    """any service that speaks openai-style chat completions, as models.toml sets it: its address, its key, and how it
+    takes an answer in a shape (settings.ANSWERS). photos go as image parts of the message."""
+
+    def __init__(self, provider: Provider, key: str, http: httpx.Client | None = None):
+        super().__init__(key, http)
+        self.NAME, self.URL = provider.name, provider.base_url.rstrip("/") + "/chat/completions"
+        self.answers, self.max_tokens = provider.answers, provider.max_tokens
+
+    def body(self, model: str, system: str, prompt: str, temperature: float, schema: type[BaseModel] | None,
+             images: list[Image] | None = None) -> dict[str, Any]:
+        if schema is not None and self.answers != "json_schema":
+            system = f"{system}\n\n{shape_words(schema)}"
+        user: Any = prompt if not images else [{"type": "text", "text": prompt}] + [
+            {"type": "image_url", "image_url": {"url": f"data:{kind};base64,{base64.b64encode(data).decode('ascii')}"}}
+            for data, kind in images]
+        body: dict[str, Any] = {"model": model, "temperature": temperature,
+                                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+        if schema is not None and self.answers == "json_schema":
+            body["response_format"] = {"type": "json_schema", "json_schema": {
+                "name": schema.__name__, "strict": True, "schema": strict_schema(schema)}}
+        elif schema is not None and self.answers == "json_object":
+            body["response_format"] = {"type": "json_object"}
+        if self.max_tokens is not None:
+            body["max_tokens"] = self.max_tokens
+        return body
+
+    def generate(self, model, system, prompt, temperature, schema, timeout_s, images=None):
+        done = self._post(self.body(model, system, prompt, temperature, schema, images), schema, timeout_s)
+        if schema is not None and self.answers != "json_schema":
+            return replace(done, text=json_part(done.text))
+        return done
+
+
 def provider_clients(models: ModelSettings) -> dict[str, Callable[[], ProviderClient]]:
     """one lazy client per provider, made on its first call, so a missing key only fails the calls that need it."""
 
-    def google() -> ProviderClient:
-        return GoogleClient(env(models.key_envs["google"]))
+    def make(provider: Provider) -> Callable[[], ProviderClient]:
+        def client() -> ProviderClient:
+            key = env(provider.key_env)
+            if provider.kind == "google":
+                return GoogleClient(key)
+            if provider.kind == "groq":
+                return GroqClient(key)
+            if provider.kind == "nvidia":
+                return NvidiaClient(key)
+            return OpenAIClient(provider, key)
+        return client
 
-    def groq() -> ProviderClient:
-        return GroqClient(env(models.key_envs["groq"]))
-
-    def nvidia() -> ProviderClient:
-        return NvidiaClient(env(models.key_envs["nvidia"]))
-
-    return {"google": google, "groq": groq, "nvidia": nvidia}
+    return {name: make(provider) for name, provider in models.providers.items()}
 
 
 class ModelRouter:
@@ -411,6 +480,19 @@ class ModelRouter:
                 raise LLMUnavailable(f"{provider}: {exc}") from exc
         return self._clients[provider]
 
+    def out_now(self) -> list[dict]:
+        """the models passed over now: which, why (in the saved words) and for how many seconds more."""
+        with self._count:
+            now = self._clock()
+            out = [{"model": pair[1], "why": SHORT[why], "s": round(until - now)}
+                   for marks, why in ((self._used_up, USED_UP), (self._resting, RESTING), (self._full, FULL))
+                   for pair, until in marks.items() if until > now]
+        return sorted(out, key=lambda m: (m["model"], m["why"]))
+
+    def in_turn(self) -> dict[str, list[str]]:
+        """the models each job asks, in turn (models.toml)."""
+        return {name: [model for _, model in job.models_in_turn()] for name, job in self.models.jobs.items()}
+
     def answered_by(self) -> tuple[str, str, str] | None:
         """the provider and model that gave this thread's last answer, and why it was not the job's own model
         ("" when it was); none before any answer."""
@@ -455,7 +537,11 @@ class ModelRouter:
         raise LLMUnavailable(f"{job.name}: no model to ask now (busy, full, resting or used up): "
                              f"{', '.join(m for _, m in order)}") from cause
 
-    def _move(self, span, pair: tuple[str, str], why: str, reason: str) -> None:
+    def _move(self, span, pair: tuple[str, str], why: str, reason: str, stopped: str) -> None:
+        """the call goes on to `pair` because `stopped` could not answer (`why`). each move is noted on the span,
+        not only the last: two models can stop inside one call."""
+        moves = tuple((getattr(span, "attributes", None) or {}).get("hivemind.moves") or ())
+        span.set_attribute("hivemind.moves", (*moves, f"{stopped}|{SHORT.get(why, why)}"))
         span.set_attribute("hivemind.fallback_provider", pair[0])
         span.set_attribute("hivemind.fallback_model", pair[1])
         span.set_attribute("hivemind.fallback_reason", reason[:200])
@@ -475,7 +561,7 @@ class ModelRouter:
             if at is None:
                 self._none_left(job, order, span)
             return at
-        self._move(span, order[at], why, f"{order[0][1]} {why}")
+        self._move(span, order[at], why, f"{order[0][1]} {why}", order[0][1])
         return at
 
     def _room_at(self, pair: tuple[str, str]) -> float | None:
@@ -515,7 +601,7 @@ class ModelRouter:
                 self._local.why = ""
             else:
                 why = self._skipped(order[0]) or FULL
-                self._move(span, order[i], why, f"{order[0][1]} {why}")
+                self._move(span, order[i], why, f"{order[0][1]} {why}", order[0][1])
         return i
 
     def _past_full(self, job: Job, order: list[tuple[str, str]], at: int, span, exc: MinuteFull, tries: int,
@@ -546,7 +632,7 @@ class ModelRouter:
         nxt = self._next_free(order, at)
         if nxt is None:
             self._none_left(job, order, span, exc)
-        self._move(span, order[nxt], USED_UP, str(exc))
+        self._move(span, order[nxt], USED_UP, str(exc), order[at][1])
         return nxt
 
     def _next_when_busy(self, job: Job, order: list[tuple[str, str]], at: int, span, exc: ProviderBusy,
@@ -561,7 +647,7 @@ class ModelRouter:
         nxt = self._next_free(order, at)
         if nxt is not None:
             why = "slow" if isinstance(exc, ProviderTimeout) else FULL if isinstance(exc, MinuteFull) else "busy"
-            self._move(span, order[nxt], why, str(exc))
+            self._move(span, order[nxt], why, str(exc), order[at][1])
         return nxt
 
     def _deadline(self, job: Job) -> float | None:

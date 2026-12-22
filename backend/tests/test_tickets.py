@@ -293,6 +293,24 @@ def test_s33_an_approved_cancel_is_refused_once_the_order_left_the_store(client,
         admin("update orders.orders set status = 'PACKING' where order_id = %s", order["order_id"])
 
 
+def test_the_console_offers_to_cancel_only_an_order_the_business_would_still_cancel(client, test_db):
+    """before, every cancellation ticket offered it, and once the order had left the store the business refused it"""
+    order = next(o for o in test_db["orders.orders"] if o["status"] == "PACKING")
+    ticket, _ = ticket_for(client, test_db, "cancellation", order["order_id"])
+
+    def offered() -> bool:
+        return client.get(f"/v1/console/tickets/{ticket['ticket_id']}", headers=console()).json()["can_cancel"]
+
+    assert offered()
+    admin("update orders.orders set status = 'OUT_FOR_DELIVERY' where order_id = %s", order["order_id"])
+    try:
+        assert not offered()
+    finally:
+        admin("update orders.orders set status = 'PACKING' where order_id = %s", order["order_id"])
+    missing = ticket_for(client, test_db, "item_missing_or_wrong", order["order_id"])[0]
+    assert not client.get(f"/v1/console/tickets/{missing['ticket_id']}", headers=console()).json()["can_cancel"]
+
+
 def test_an_approved_cancel_while_packing_cancels_and_refunds(client, test_db):
     order = next(o for o in test_db["orders.orders"] if o["status"] == "PACKING")
     ticket, headers = ticket_for(client, test_db, "cancellation", order["order_id"])

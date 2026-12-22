@@ -117,7 +117,7 @@ def test_the_board_only_ever_grows():
 
 
 def test_findings_posted_side_by_side_all_reach_the_board():
-    """two investigators run side by side (langgraph fan-out); neither one's findings are lost (blueprint b.5)."""
+    """two investigators run side by side (langgraph fan-out); neither one's findings are lost."""
 
     class State(TypedDict, total=False):
         boards: Annotated[dict[str, list[Finding]], add_to_boards]

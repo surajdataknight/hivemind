@@ -1,4 +1,4 @@
-"""the independent reviewer (blueprint c20) without the database: what it is shown and the fences around its answer.
+"""the independent reviewer without the database: what it is shown and the fences around its answer.
 the model is scripted, so these tests check what hivemind does with an answer, not how well a model reviews."""
 
 import json
@@ -128,3 +128,13 @@ def test_the_answer_shape_fits_groqs_strict_mode():
     shape = strict_schema(reviewer.ReviewAnswer)
     assert shape["required"] == ["verdict", "reasons"] and shape["additionalProperties"] is False
     json.dumps(shape)
+
+
+def test_the_prompt_states_the_limits_the_answer_is_checked_against():
+    import inspect
+
+    reasons = next(m.max_length for m in reviewer.ReviewAnswer.model_fields["reasons"].metadata
+                   if hasattr(m, "max_length"))
+    why = next(m.max_length for m in reviewer.ReviewReason.model_fields["why"].metadata if hasattr(m, "max_length"))
+    assert f"in one sentence under {why} characters; at most {reasons} reasons" in inspect.getsource(
+        reviewer.build_prompt)

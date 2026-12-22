@@ -3,18 +3,18 @@ nothing is owed. code only.
 
 the whole case goes to a person when any part of it needs one. a claim refund (proven or benefit of doubt) over the
 case limit, or on a risk band that is high or unknown, goes to a person too: a review could not change that
-(blueprint 4.5: fraud blocks automation, never decides). a claim refund the rules allow alone is reviewed first (c20)
+(fraud blocks automation, never decides). a claim refund the rules allow alone is reviewed first (c20)
 when the risk band is elevated, the records disagreed and the who-wins rules settled it, the message has several
 issues, or the customer disputes an earlier outcome on the case. a payment error the business's own records show
 (charged twice, a failed payment that took money) is the business's mistake and is always put right, unreviewed.
 money proven owed and benefit of doubt (wallet only) in one case are paid alone only when the customer
 asked for the wallet: otherwise the owed money would go to the wallet unasked, and a person decides.
 a note from a delivery partner or the store that the quarantined reader labelled as giving instructions sends the
-whole case to a person, whatever the rules allow (blueprint t1, t2): someone tried to steer this case, so nothing is
+whole case to a person, whatever the rules allow: someone tried to steer this case, so nothing is
 paid on it alone, benefit of doubt least of all. the note's words still reach nothing; only its id is named. a
-photo with writing that gives instructions, or a near copy of a photo sent with another claim, does the same
-(phase 4.3, blueprint c13). so does a customer's message the injection check (c2) flagged as trying to give the
-system orders: its case is decided by a person, whatever the rules would allow alone (blueprint t1).
+photo with writing that gives instructions, or a near copy of a photo sent with another claim, does the same.
+so does a customer's message the injection check (c2) flagged as trying to give the
+system orders: its case is decided by a person, whatever the rules would allow alone.
 """
 
 from hivemind_agents.contracts import FactSheet, Finding
@@ -63,7 +63,7 @@ def route(answer: dict, sheet: FactSheet | None, several_issues: bool, money_to:
 
 
 def review_gate(band: str | None, sheet: FactSheet | None, several_issues: bool, disputed: bool) -> list[str]:
-    """why a claim refund the rules allow alone is reviewed first (blueprint c20's gate); none: it is not."""
+    """why a claim refund the rules allow alone is reviewed first (the reviewer's gate); none: it is not."""
     why = []
     if band == "elevated":
         why.append("review: risk band elevated")

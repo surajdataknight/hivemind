@@ -629,7 +629,7 @@ class Generator:
                 "lat": round(a[0] + (b[0] - a[0]) * frac + self.rng.uniform(-jitter, jitter), 6),
                 "lng": round(a[1] + (b[1] - a[1]) * frac + self.rng.uniform(-jitter, jitter), 6)}))
 
-    # fraud rings and earlier claims (blueprint 7.4, 10.7)
+    # fraud rings and earlier claims
 
     def delivered_by_customer(self, skip: frozenset[str] | set[str] = frozenset(),
                               settled_before: datetime | None = None) -> dict[str, list[OrderRec]]:
@@ -688,7 +688,7 @@ class Generator:
 
     def build_past_claims(self, fault_orders: set[str]) -> None:
         """closed support cases on delivered orders: most customers have none, some one or two, ring members many
-        (blueprint 3.5: claims on most orders). never on an order that carries a fault."""
+        (claims on most orders). never on an order that carries a fault."""
         rng, as_of = self.side, self.cfg.as_of
         delivered = self.delivered_by_customer(skip=fault_orders, settled_before=as_of - timedelta(hours=2))
         for customer in self.customers:

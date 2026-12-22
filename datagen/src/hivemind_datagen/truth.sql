@@ -14,7 +14,7 @@ create table if not exists truth.order_faults (
   expected jsonb not null   -- owed_paise, proven_by_records
 );
 
--- accounts that share a device, an address or a upi id, with many claims (blueprint 7.4)
+-- accounts that share a device, an address or a upi id, with many claims
 create table if not exists truth.fraud_rings (
   ring_id text primary key,
   link_type text not null,  -- device, address, upi
@@ -22,7 +22,7 @@ create table if not exists truth.fraud_rings (
   members jsonb not null    -- customer ids
 );
 
--- the photo each photo fault's customer will send (blueprint s18): the business sees it only once it is sent
+-- the photo each photo fault's customer will send: the business sees it only once it is sent
 create table if not exists truth.photos (
   photo_id text primary key,
   fault_id text not null,

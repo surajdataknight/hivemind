@@ -15,7 +15,7 @@ WELCOME = (f"Hi, I'm HiveMind, an AI assistant for {BUSINESS_NAME} support, not 
 OUT_OF_SCOPE = (f"I can only help with a problem on an order: {CAN_HELP_WITH}. For anything else, please use Help "
                 f"in the {BUSINESS_NAME} app.")
 
-# a safety or legal message opens a ticket a person takes up first (record 008); when the ticket cannot be opened,
+# a safety or legal message opens a ticket a person takes up first; when the ticket cannot be opened,
 # the customer is pointed to the app's Help instead
 SAFETY = ("I'm sorry this happened. If anyone is in danger, please call 112 right away. I'm an AI and can't handle a "
           f"safety matter myself, so I've passed your message to a person at {BUSINESS_NAME} as a priority. You'll "
@@ -98,7 +98,7 @@ def partner_report() -> str:
 
 
 def with_a_person(case_type: str) -> str:
-    """a case support may not settle alone: neutral words, never why (blueprint s09)."""
+    """a case support may not settle alone: neutral words, never why."""
     return (f"I understand this is about {CASE_LABELS[case_type]}. I've recorded it for a person in customer care to "
             "review, and you'll get the update here in this chat.")
 
@@ -175,6 +175,14 @@ def which_item(case_type: str, order_id: str) -> str:
 NO_PHOTO_CHIP = "Go on without a photo"
 
 
+def which_item_by(case_type: str, order_id: str, words: list[str]) -> str:
+    """which item, asked only of the words that named no one item: the others need no question."""
+    said = " and ".join(f'"{w}"' for w in words)
+    many = len(words) > 1
+    return (f"Which item{'s' if many else ''} did you mean by {said} in order {order_id}? Tap "
+            f"{'them' if many else 'it'} below, or type the name{'s' if many else ''}.")
+
+
 def ask_photo(case_type: str, order_id: str) -> str:
     what = "the item that came instead" if case_type == "item_missing_or_wrong" else "the item"
     return (f"Could you send a photo of {what} from order {order_id}? Use the photo button below. If you can't, "
@@ -222,6 +230,15 @@ PHOTO_NOT_USED = ("I can't use a photo for this: I go by our records. If an item
                   "one and send its photo with that message.")
 
 
+def not_on_order(order_id: str, mentions: list[str]) -> str:
+    """the items a customer named beside ones on the order that are not on it: nothing is done for them."""
+    names = ", ".join(f'"{m}"' for m in mentions[:-1]) + (" and " if len(mentions) > 1 else "") + f'"{mentions[-1]}"'
+    one = len(mentions) == 1
+    return (f"You also named {names}, which {'is' if one else 'are'} not on order {order_id}, so nothing was done for "
+            f"{'it' if one else 'them'}. If {'it was' if one else 'they were'} in another order, please tell me the "
+            "item and that order.")
+
+
 def ask_again(question: str) -> str:
     """our question once more, when the customer's message did not answer it."""
     return f"Sorry, I couldn't tell the answer from that. {question}"
@@ -239,7 +256,7 @@ def order_chips(case_type: str, orders: list[OrderRef], now: datetime, coupon_co
             for o in orders]
 
 
-# what a person decided on the ticket, told by hivemind (the executive never chats with the customer, record 004)
+# what a person decided on the ticket, told by hivemind (the executive never chats with the customer)
 
 REJECT_WORDS = {
     "records_show_it_arrived": "the delivery records show the item reached you",

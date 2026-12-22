@@ -274,7 +274,7 @@ class RefundsResponse(Refunds, Evidenced):
     pass
 
 
-# support profile: the customer's earlier support cases, counted (blueprint 6.2, l3; c14). counts only, no text
+# support profile: the customer's earlier support cases, counted. counts only, no text
 
 
 ClaimType = Literal["item_missing_or_wrong", "quality", "refund"]
@@ -318,7 +318,7 @@ class SupportProfileResponse(SupportProfile, Evidenced):
     pass
 
 
-# risk signals: accounts that share a device, an address or a upi id with this customer (blueprint 7.4, c15)
+# risk signals: accounts that share a device, an address or a upi id with this customer
 
 
 class LinkedAccounts(BaseModel):
@@ -498,6 +498,24 @@ class PolicyResponse(PolicyBody, Evidenced):
     pass
 
 
+# catalog
+
+
+class Product(BaseModel):
+    product_id: str
+    name: str = Field(description="the product's name, without its brand or pack size")
+    brand: str
+    category: str
+
+
+class Products(BaseModel):
+    products: list[Product] = Field(description="every product the business sells")
+
+
+class ProductsResponse(Products, Evidenced):
+    pass
+
+
 # support: cases
 
 
@@ -505,7 +523,7 @@ CaseState = Literal["OPEN", "INVESTIGATING", "DECIDING", "AWAITING_CUSTOMER", "A
                     "ACTIONING", "ESCALATED", "RESOLVED", "CLOSED", "REOPENED"]
 
 
-# a case is about one of the case types, or is a safety or legal message a person takes up (record 008), or a
+# a case is about one of the case types, or is a safety or legal message a person takes up, or a
 # message support could not read because every free model's daily quota was used up
 CaseIssueType = Literal["where_is_my_order", "item_missing_or_wrong", "quality", "cancellation", "refund",
                         "payment_failed", "delivery_partner_behaviour", "offers_coupons", "safety", "legal", "unread"]
@@ -701,7 +719,7 @@ class OutcomeRecorded(BaseModel):
     replayed: bool
 
 
-# support: photos a customer sends with a claim (blueprint c13)
+# support: photos a customer sends with a claim
 
 AttachmentId = Annotated[str, Field(pattern=r"^ATT-[0-9A-F]{12}$", examples=["ATT-0123456789AB"])]
 
@@ -731,7 +749,8 @@ class AttachmentList(BaseModel):
 
 
 class EarlierClaims(BaseModel):
-    same_customer: int = Field(ge=0, description="photos on this customer's other cases that are the same picture")
+    same_customer: int = Field(ge=0, description="photos on this customer's cases about other orders that are the "
+                                                 "same picture (a case about this photo's order is the same problem)")
     other_customers: int = Field(ge=0, description="photos on other customers' cases that are the same picture")
 
 
@@ -745,7 +764,7 @@ class AttachmentResponse(AttachmentBody, Evidenced):
     pass
 
 
-# support: tickets (blueprint c23) and the customer care executive's console
+# support: tickets and the customer care executive's console
 
 TicketId = Annotated[str, Field(pattern=r"^TKT-[0-9A-F]{6,10}$", examples=["TKT-0123456789"])]
 TicketStatus = Literal["OPEN", "INFO_REQUESTED", "APPROVED", "REJECTED", "CLOSED"]
@@ -862,7 +881,7 @@ class TicketView(Ticket):
     events: list[TicketEvent]
     decision_records: list[DecisionRecordRow]
     claimable: list[Claimable] = Field(description="what may be approved now (an open ticket only)")
-    can_cancel: bool
+    can_cancel: bool = Field(description="a cancellation case whose order the business would still cancel")
 
 
 class DecisionPart(BaseModel):

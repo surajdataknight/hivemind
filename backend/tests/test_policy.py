@@ -120,9 +120,9 @@ def test_two_active_versions_of_one_section_are_refused(test_db_name):
         conn.rollback()
 
 
-# the text may only promise what hivemind can do. the remedies are refund, wallet credit and cancel (record 009:
-# no "change order"; build phases 3.3); anything else in a text would reach a customer as a promise nobody keeps.
-# phase 3.1 adds the full check that every rule has its text and every text its rule (blueprint a.5).
+# the text may only promise what hivemind can do. the remedies are refund, wallet credit and cancel (no
+# "change order"); anything else in a text would reach a customer as a promise nobody keeps. the full check that
+# every rule has its text and every text its rule is in test_actions.py.
 REMEDIES_HIVEMIND_CANNOT_GIVE = re.compile(
     r"\b(replac\w*|exchang\w*|re-?ship\w*|re-?deliver\w*|resend\w*|send (it|them|the \w+) again|new order|"
     r"voucher\w*|cashback|gift)\b", re.IGNORECASE)

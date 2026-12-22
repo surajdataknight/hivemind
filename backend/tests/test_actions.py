@@ -1,7 +1,7 @@
 """the business's rules (c18) and the action gateway (c22), on the seeded test database.
 
 rules: what each kind of claim may get, from what the investigation concluded and the business's own records; every
-rule names active policy text and every active section has a rule (blueprint a.5).
+rule names active policy text and every active section has a rule.
 gateway: once per key (a repeat returns the first answer; a key reused for another request is refused); the rules
 are run again and anything over them is refused; a part is paid once whichever case asks; the money, the outbox
 event and the decision record are one database step; the decision records of a case form a hash chain.

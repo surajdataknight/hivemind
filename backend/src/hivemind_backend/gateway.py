@@ -1,13 +1,13 @@
-"""the action gateway (blueprint c22): the only code that changes money or an order for support. every action:
+"""the action gateway: the only code that changes money or an order for support. every action:
 
-- comes with an idempotency key (`<case>:remedy:<n>`, `<case>:cancel`, `<case>:outcome:<n>`) and follows the
-  blueprint's steps (5.6): a key seen with the same request and finished returns the stored answer; a key seen with
+- comes with an idempotency key (`<case>:remedy:<n>`, `<case>:cancel`, `<case>:outcome:<n>`) and follows these
+  steps: a key seen with the same request and finished returns the stored answer; a key seen with
   another request is refused (422); the work and the key's answer are kept in one database step, so a retry after a
   lost answer finds the same refund, never a second one.
 - runs the eligibility engine again on the same inputs and refuses anything over what it allows, or anything it
   says a person must approve. a case a person decided is acted on only with the executive's approval: this case's,
   for this remedy and these parts at no more than approved, unused and not expired; it is used up in the same step.
-  the records are checked again then (blueprint s33): a part paid since, more than was paid for the order, or an
+  the records are checked again then: a part paid since, more than was paid for the order, or an
   order that left the store is refused.
 - holds the case and the order while it works, and a part (an order line, an extra capture, a failed debit, an
   order) is paid at most once whichever case asks (a unique index). money is paid one action at a time: the daily

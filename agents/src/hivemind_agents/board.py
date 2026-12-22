@@ -1,7 +1,7 @@
-"""the case board: where investigators post findings with their proof (blueprint 2.3, b.5).
+"""the case board: where investigators post findings with their proof.
 
 no capability talks to another except through the board. a finding is kept only when every evidence id it cites
-is a read made in this case, by a tool call, and recorded in the evidence ledger (blueprint 2.3, the evidence rule);
+is a read made in this case, by a tool call, and recorded in the evidence ledger (the evidence rule);
 any other is dropped, so a claim without proof never reaches a decision. kept findings go to the run's state (one
 append-only list per case) and to `agent.findings`, under this run's lease.
 """

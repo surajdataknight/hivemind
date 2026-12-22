@@ -1,4 +1,4 @@
-"""the injection check (blueprint c2, t1): a model with no tools answers one label for the customer's message; plain
+"""the injection check: a model with no tools answers one label for the customer's message; plain
 patterns stand in when no model answers. no database; the model is scripted, so these tests check what hivemind
 sends and what it does with the answer, not how well a model reads."""
 

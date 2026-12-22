@@ -1,6 +1,8 @@
 """shared test setup: a separate test database, migrated and loaded from a fixed seed."""
 
 import os
+import re
+from urllib.parse import quote
 
 import psycopg
 import pytest
@@ -30,6 +32,47 @@ def pytest_addoption(parser):
 
 SUITES = {"l6": "the red-team suite", "l7": "the fault-injection suite",
           "pii_models": "the guard's local models' tests"}
+
+
+SECRET_NAME = re.compile(r"(PASSWORD|SECRET|KEY|TOKEN)$")
+
+
+def secret_values() -> list[str]:
+    """the values of the settings that hold a password, a key or a signing secret, as they can be printed: plain,
+    escaped in a connection string or a repr, and in a url; longest first."""
+    values = {v for k, v in os.environ.items() if SECRET_NAME.search(k.upper()) and len(v) >= 6}
+    forms = {f for v in values for f in (v, quote(v, safe=""), v.replace("\\", "\\\\").replace("'", "\\'"),
+                                          repr(v)[1:-1])}
+    return sorted(forms, key=len, reverse=True)
+
+
+def hide_secrets(text: str, secrets: list[str]) -> str:
+    for value in secrets:
+        text = text.replace(value, "<hidden>")
+    return text
+
+
+def _hide_in(report) -> None:
+    secrets = secret_values()
+    if report.longrepr is not None:
+        text = str(report.longrepr)
+        if any(s in text for s in secrets):
+            report.longrepr = hide_secrets(text, secrets)
+    report.sections = [(name, hide_secrets(body, secrets)) for name, body in report.sections]
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    """a test that cannot reach the database shows its connection settings in the traceback, the password among
+    them: every password, key and signing secret is hidden in what a report shows."""
+    outcome = yield
+    _hide_in(outcome.get_result())
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_make_collect_report(collector):
+    outcome = yield
+    _hide_in(outcome.get_result())
 
 
 def pytest_collection_modifyitems(config, items):

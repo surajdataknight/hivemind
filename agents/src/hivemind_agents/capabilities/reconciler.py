@@ -1,11 +1,11 @@
-"""c17 evidence reconciler: reads the case board once the checks are done and writes the case's fact sheet
-(blueprint c17): facts that each cite findings, the status of each part of the customer's claim, contradictions,
+"""c17 evidence reconciler: reads the case board once the checks are done and writes the case's fact sheet:
+facts that each cite findings, the status of each part of the customer's claim, contradictions,
 gaps, at most one round of follow-ups for the case lead, and a verdict (sufficient, sufficient_with_uncertainty,
 insufficient_escalate).
 
-a model makes the judgement (it is an agent, record 009); code fences it:
+a model makes the judgement (it is an agent); code fences it:
 - the findings go to the model as labels F1, F2 ... and the claimed order lines as L1, L2 ...; a fact or a claim
-  status that cites no label on the board is dropped (blueprint c17 guardrail: every fact cites ledger evidence;
+  status that cites no label on the board is dropped (every fact cites ledger evidence;
   each finding on the board was already checked against the ledger when it was posted).
 - cross-checks in plain code come first (bags packed against bags handed over; a claimed item's scans, stock-outs
   and incidents; another item packed in a line's place; what the customer's photos show of a claimed line; double
@@ -13,7 +13,7 @@ a model makes the judgement (it is an agent, record 009); code fences it:
   the problem counts neither way (damage sop); a photo of another product backs a wrong item only beside the
   packing record (missing item sop), so alone it counts neither way; a photo sent with another claim before, or
   carrying writing that gives instructions, counts for nothing at all, whatever it shows.
-- who wins (blueprint 4.5, `who_wins.py`): a contradiction between a record and a derived signal is settled for the
+- who wins (`who_wins.py`): a contradiction between a record and a derived signal is settled for the
   record, one between two derived signals is no conflict; only records that disagree stay a conflict. while the plan
   may still be revised, an open conflict asks for the checks left that read records (one more round); after it, a
   person looks.
@@ -307,7 +307,9 @@ def build_prompt(issue: Issue, board: list[Finding], plan: Plan, outcomes: dict[
             "opposite), uncorroborated (neither); contradictions (two findings that cannot both be true); gaps (a "
             "part of the claim no finding settles); follow_ups (check, why); verdict: sufficient (every part settled), "
             "sufficient_with_uncertainty (some part unsettled and no check could settle it), insufficient_escalate "
-            "(records missing or in conflict: a person must look).")
+            "(records missing or in conflict: a person must look). keep within the limits the answer is checked "
+            "against: at most 20 facts, 12 claims, 10 contradictions and 10 gaps; a statement under 300 characters, "
+            "each why under 200, an about under 80; at most 8 labels cited each.")
 
 
 # the fences

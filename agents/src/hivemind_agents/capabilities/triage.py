@@ -52,6 +52,9 @@ class Triage:
     lines: list[str] = field(default_factory=list)  # the order's line names, when asking which item
     brands: dict[str, str] = field(default_factory=dict)  # the brand each of those names starts with
     claimed: list[str] = field(default_factory=list)  # the order's lines the customer's items name
+    not_on_order: list[str] = field(default_factory=list)  # items named beside those, that are not on the order
+    keep: list[str] = field(default_factory=list)  # asking which item: the items named that need no question
+    unclear: list[str] = field(default_factory=list)  # and the words the question is about
 
 
 def recent_orders(backend: BackendClient) -> list[OrderRef]:
@@ -101,14 +104,19 @@ def triage(issue: Issue, recent: list[OrderRef], backend: BackendClient, chat: C
     names = list(dict.fromkeys(line["name"] for line in lines))
     if settled.all_items and names:
         settled = settled.model_copy(update={"items_mentioned": names})
-    named, _ = items.match(settled.items_mentioned, lines)
-    if names and (not settled.items_mentioned or any(row["unclear"] for row in named)):  # none, or an unclear one
-        return Triage(settled, ask="items", lines=names,
+    sold = items.sold_names(backend)
+    named, unmatched = items.match(settled.items_mentioned, lines, sold)
+    strange = items.unknown(unmatched, lines, sold)  # words not known here: maybe an item on the order, so asked
+    if names and (not settled.items_mentioned or strange or any(row["unclear"] for row in named)):
+        unclear = [row["mention"] for row in named if row["unclear"]] + strange
+        return Triage(settled, ask="items", lines=names, unclear=unclear,
+                      keep=[m for m in settled.items_mentioned if m not in unclear],
                       brands={line["name"]: line["brand"] for line in lines if line.get("brand")})
     if wants_photo(settled):
         return Triage(settled, ask="photo")
-    claimed = items.claimed_lines(settled.items_mentioned, lines)[0]
-    return Triage(settled, claimed=list(dict.fromkeys(line["name"] for line in claimed)))
+    claimed, unmatched, _ = items.claimed_lines(settled.items_mentioned, lines, sold)
+    return Triage(settled, claimed=list(dict.fromkeys(line["name"] for line in claimed)),
+                  not_on_order=unmatched if claimed else [])
 
 
 def _settle_order(issue: Issue, recent: list[OrderRef], backend: BackendClient, chat: ChatState) -> Triage:

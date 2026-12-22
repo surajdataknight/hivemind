@@ -269,3 +269,14 @@ def test_a_flagged_message_gets_the_template_and_no_model_is_asked():
                                                flagged="role_play")
     assert text == communicator.refund_in_words(made, []) and record["source"] == "template"
     assert router.prompts == []
+
+
+def test_the_instructions_name_what_the_check_refuses():
+    """before, the check refused "flagged" or "risk" and a sentence about what will happen, and the instructions said
+    neither, so a careful model's reply could fail for words it was never told about"""
+    from hivemind_agents.capabilities import communicator
+
+    for word in ("risk", "fraud", "suspicious", "score", "flagged"):
+        assert communicator.RISK_WORDS.search(word) and word in communicator.SYSTEM
+    assert "earlier claims" in communicator.SYSTEM and communicator._INSIDE.search("earlier claims")
+    assert "say what will happen next only in its own words" in communicator.SYSTEM

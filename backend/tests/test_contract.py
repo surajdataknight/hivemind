@@ -48,7 +48,8 @@ def test_error_bodies_are_problem_json():
 
 
 ALL_SCOPES = ["profile:read:self", "orders:read:self", "delivery:read:self", "payments:read:self",
-              "inventory:read", "promotions:read:self", "cases:write:self", "policy:read", "history:read:self",
+              "inventory:read", "promotions:read:self", "cases:write:self", "policy:read", "catalog:read",
+              "history:read:self",
               "risk:read", "eligibility:read", "actions:write:self", "attachments:read:self",
               "attachments:write:self", "tickets:write:self"]
 
@@ -261,6 +262,7 @@ CASES = {
         lambda t: t["refunds_wallet.refunds"][0]["order_id"], "/refunds"),
     ("GET", "/v1/promotions/offers/{code}"): lambda t: ("/v1/promotions/offers/SAVE10", any_customer(t), None),
     ("GET", "/v1/policy/sections"): lambda t: ("/v1/policy/sections", any_customer(t), None),
+    ("GET", "/v1/catalog/products"): lambda t: ("/v1/catalog/products", any_customer(t), None),
     ("GET", "/v1/me/redemptions"): lambda t: ("/v1/me/redemptions", rejected(t)["customer_id"], None),
     ("GET", "/v1/orders/{order_id}/promotion-evaluation"): of_order(
         lambda t: rejected(t)["order_id"], "/promotion-evaluation"),
@@ -435,6 +437,14 @@ def test_an_order_line_says_the_brand_its_name_starts_with(client, test_db):
     assert lines
     for line in lines:
         assert line["brand"] == brands[product_of[line["sku"]]] and line["name"].startswith(line["brand"] + " ")
+
+
+@pytest.mark.db
+def test_the_catalog_lists_every_product_with_its_brand_and_no_pack_size(client, test_db):
+    products = client.get("/v1/catalog/products", headers=bearer(any_customer(test_db))).json()["products"]
+    assert products == [{k: p[k] for k in ("product_id", "name", "brand", "category")}
+                        for p in sorted(test_db["catalog.products"], key=lambda p: p["product_id"])]
+    assert products and all("(" not in p["name"] or not any(c.isdigit() for c in p["name"]) for p in products)
 
 
 @pytest.mark.db
@@ -880,7 +890,7 @@ def test_a_resolved_case_reopens_only_when_no_other_case_about_it_is_open(client
 
 @pytest.mark.db
 def test_a_disputed_claim_reopens_its_resolved_case_and_counts_each_dispute(client, test_db):
-    """blueprint 4.5: a customer who disputes the outcome reopens the case; the count lets hivemind send the
+    """a customer who disputes the outcome reopens the case; the count lets hivemind send the
     second dispute to a person."""
     order = test_db["orders.orders"][11]
     who = bearer(order["customer_id"])
@@ -920,7 +930,7 @@ def test_without_reopen_a_resolved_case_stays_resolved_and_a_new_one_opens(clien
         force_state(case_id, "CLOSED")
 
 
-# support profile and risk signals (phase 2.4)
+# support profile and risk signals
 
 
 def claim_cases_of(customer_id):

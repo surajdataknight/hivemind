@@ -1,5 +1,5 @@
 """c14 customer history analyst: the customer's support profile over 180 days, as the business counts it from its
-own records (blueprint 6.2, l3): orders, earlier claims by type and how they ended, money refunded, account age.
+own records: orders, earlier claims by type and how they ended, money refunded, account age.
 plain code. counts only: no transcript or free text of earlier cases reaches any model (data minimisation).
 
 finding: history.profile, with the counts as facts and the claim-to-order ratio worked out here.

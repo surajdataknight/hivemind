@@ -1,4 +1,4 @@
-"""phase 4.3 in whole chats: the photo a customer sends with a damaged or wrong item (blueprint c13, s18), through the
+"""in whole chats: the photo a customer sends with a damaged or wrong item, through the
 chat service, the real backend and the test database, on the scripted model. the photos are the generator's
 (truth.photos); the scripted media analyst reads what was drawn (scripted.photo_reader).
 

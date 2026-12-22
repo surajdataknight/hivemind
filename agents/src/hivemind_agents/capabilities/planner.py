@@ -8,7 +8,7 @@ the case lead (a model) proposes checks for a case; the validator (code) decides
 - a plan whose minimum checks cannot all run is not run at all: no model call, and the case waits for a person.
 - a check may ask for another check (an info request): the same rules apply, a chain of requests is at most
   MAX_DEPTH deep, never comes back to a check already in it, and a check already in the plan is not run twice.
-- the case lead may revise the plan when the evidence reconciler asks for follow-ups (phase 2.5): at most once, or
+- the case lead may revise the plan when the evidence reconciler asks for follow-ups: at most once, or
   twice when the message held more than one issue (a complex case). a revision can only add checks.
 every refusal is kept on the plan with its reason.
 """
@@ -23,7 +23,7 @@ MAX_TASKS = 12
 MAX_DEPTH = 2           # the plan's checks are depth 1; a check one of them asks for is depth 2, and may ask for none
 REPLANS = {"standard": 1, "complex": 2}
 
-# the checks each case type always runs (blueprint c5, coverage rule). the case types not listed have no plan yet.
+# the checks each case type always runs (coverage rule). the case types not listed have no plan yet.
 # a quality case reads the store's records too (a damaged-stock incident before packing proves the damage); with a
 # photo, the media check runs as well (`minimum`)
 MINIMUM = {
@@ -33,7 +33,7 @@ MINIMUM = {
     "payment_failed": ("payment", "customer_history", "risk"),
 }
 # a check that needs another check's finding waits for it (only among the minimum checks): risk reads the history
-# and the claimed value from the board (blueprint 3.3: t6 waits on t5)
+# and the claimed value from the board (t6 waits on t5)
 NEEDS = {"risk": ("customer_history", "order")}
 
 PARAMS = ("order_id", "code")  # the only params the case lead may write for a check
@@ -259,7 +259,7 @@ def _chain(task: Task | None, by_id: dict[str, Task]) -> list[str]:
 
 def admit(issue: Issue, plan: Plan, requester: Task, requests: list[InfoRequest], registry: dict[str, Capability],
           scopes: set[str]) -> Plan:
-    """the checks another check asked for (blueprint c6: info requests go through the validator). each is let in
+    """the checks another check asked for (info requests go through the validator). each is let in
     under the plan's rules, one level deeper than the check that asked; refusals are kept on the plan."""
     tasks, dropped = list(plan.tasks), list(plan.dropped)
     keys = {t.dedupe_key: t.task_id for t in tasks}
@@ -294,7 +294,7 @@ def admit(issue: Issue, plan: Plan, requester: Task, requests: list[InfoRequest]
 
 
 def replans_allowed(issues_in_message: int) -> int:
-    """a message with more than one issue is a complex case (blueprint 3.2): two revisions instead of one."""
+    """a message with more than one issue is a complex case: two revisions instead of one."""
     return REPLANS["complex" if issues_in_message > 1 else "standard"]
 
 
@@ -314,7 +314,7 @@ def replan(case_type: str, issue: Issue, plan: Plan, outcomes: dict[str, TaskOut
 def plan_for(case_type: str, issue: Issue, sanitised_text: str, registry: dict[str, Capability], scopes: set[str],
              llm: ModelRouter, use_case_lead: bool = True) -> Plan:
     """the plan for one case: the minimum checks first; the model is asked only when they can all run. without
-    the case lead (an evaluation run, blueprint b.6: "minimum plan only"), the minimum checks alone."""
+    the case lead (an evaluation run: "minimum plan only"), the minimum checks alone."""
     if case_type not in MINIMUM:
         return Plan(source="minimum", missing=[f"no minimum checks for {case_type}"])
     minimum = validate(case_type, issue, None, registry, scopes)

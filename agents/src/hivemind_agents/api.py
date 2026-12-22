@@ -25,6 +25,7 @@ import queue
 import secrets
 import threading
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from typing import Annotated, Iterator, Literal
 
 from fastapi import FastAPI, Header, HTTPException
@@ -81,6 +82,7 @@ def create_app(service: ChatService, panel: PanelReader | None = None, panel_key
             worker.join(timeout=10)
 
     app = FastAPI(title="HiveMind chat service", version="0.3.0", lifespan=lifespan)
+    started = datetime.now(timezone.utc).isoformat(timespec="seconds")  # what is kept in memory dates from here
 
     def session_token(authorization: str | None) -> str:
         if not authorization or not authorization.startswith("Bearer "):
@@ -187,6 +189,15 @@ def create_app(service: ChatService, panel: PanelReader | None = None, panel_key
         if found is None:
             raise HTTPException(status_code=404, detail="no such case")
         return found
+
+    @app.get("/v1/panel/running")
+    def panel_running(limit: int = 50, authorization: Annotated[str | None, Header()] = None) -> dict:
+        """how ordinary chats run: the last answers, the runs going now, the models that are out, and the day's model
+        calls against their limit (limits.py)"""
+        reader = panel_reader(authorization)
+        return {"answers": reader.answers(limit), "going": service.deps.tracer.notes.going(),
+                "out": service.deps.llm.out_now(), "models": service.deps.llm.in_turn(), "since": started,
+                "calls_today": [limits.calls_today, limits.calls_a_day]}
 
     @app.get("/v1/panel/live/{conversation_id}")
     def panel_live(conversation_id: str, authorization: Annotated[str | None, Header()] = None) -> dict:

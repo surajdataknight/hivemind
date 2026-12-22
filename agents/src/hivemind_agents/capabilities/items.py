@@ -1,16 +1,27 @@
-"""matching the items a customer named to the lines of their order (blueprint 3.3, step 1: deterministic). plain
+"""matching the items a customer named to the lines of their order (step 1: deterministic). plain
 code, no model: "paneer and the butter" -> the paneer line and the butter line, or no line when nothing fits.
 
 a word fits a line when it is the same as a word of the line's name, or close to it (a typo), or the start of it.
 a mention that is a line's whole name (a button's words) names that line; lines of one name are one item.
 otherwise it names the line whose product fits most of its words, a word that fits as written counting before one
 that fits as a typo ("rice" is the rice, not the ice cream); when lines of two names still fit equally well, it
-names them all and is marked unclear. pack sizes and filler words do not count.
+names them all and is marked unclear. pack sizes and filler words do not count; a word in brackets that is no pack
+size ("Bananas (Robusta)") is part of the name.
+
+a mention names a line for sure only when every word of it, the brand's aside, fits the line. one that fits only in
+part ("moong dal" and the toor dal, "amul butter" and the salted butter) is marked unclear, so the customer is asked
+which item, never paid for one they may not mean. and when another product the business sells, not on the order, fits
+the mention better than every line does ("potatoes" and the salted potato chips, "salt" and the salted butter), the
+mention names no line: the item is not on the order.
 
 the brand a line's name starts with says nothing of the product: "Green Valley Bananas" is not the Green Valley
 coriander. it only tells two lines apart whose product fits alike, or names the one line of that brand when the mention
 has no other word. a mention with the brand and too few of the product's words is marked unclear, not refused. so is
 one that fits in part, and by typos only ("green tea" and the Greek yogurt).
+
+an item named in hindi is its product: "pyaz" is the onions, "aloo" the potatoes (HINDI). a mention that no line and
+no product the business sells fits at all ("bhutta") is a word not known here, so the customer is asked which item;
+one that a product not on the order fits better stays "not on the order".
 
 the items a model read from a message are kept only if every word of them is one the customer wrote (in_words).
 """
@@ -18,18 +29,37 @@ the items a model read from a message are kept only if every word of them is one
 import re
 from difflib import SequenceMatcher
 
+from hivemind_agents.backend_client import BackendError
+
 FILLER = {"the", "a", "an", "of", "my", "and", "pack", "packet", "packets", "pcs", "pc", "g", "kg", "ml", "l", "x",
           "one", "two", "some", "item", "items", "from", "order", "bottle", "box", "bag", "something", "thing",
-          "things", "stuff", "product", "products"}
+          "things", "stuff", "product", "products", "ka", "ki", "ke", "wala", "wali", "wale", "aur"}
+# common hindi names of what the business sells, as a word of the product's english name. only words with one meaning:
+# "gobi" (cauliflower or cabbage) and "chai" (any tea) are left out, and so are asked about
+HINDI = {"pyaz": "onion", "pyaaz": "onion", "kanda": "onion", "aloo": "potato", "alu": "potato", "tamatar": "tomato",
+         "doodh": "milk", "dudh": "milk", "chawal": "rice", "chaawal": "rice", "cheeni": "sugar", "chini": "sugar",
+         "shakkar": "sugar", "dahi": "curd", "dhaniya": "coriander", "dhania": "coriander", "kela": "banana",
+         "kele": "banana", "anda": "egg", "ande": "egg", "namak": "salt", "seb": "apple", "gajar": "carrot",
+         "matar": "pea", "makhan": "butter", "makkhan": "butter", "tel": "oil", "aata": "atta", "arhar": "toor",
+         "tuvar": "toor", "nariyal": "coconut", "mirch": "chilli", "mirchi": "chilli", "sabun": "soap",
+         "biskut": "biscuit", "pani": "water", "paani": "water"}
 CLOSE = 0.8      # how alike two words must be to count as the same word with a typo
 ENOUGH = 0.5     # the share of a mention's product words that must fit a line
 MOST_BRAND_WORDS = 4
-NO_FIT = (0.0, 0, 0, False)
+NO_FIT = (0.0, 0, 0, False, 0, False)
+PACK = re.compile(r"\([^)]*\d[^)]*\)")  # a pack size in brackets: "(6 pcs)", "(4 x 100 g)"
 
 
 def words(text: str) -> list[str]:
     found = [w for w in re.findall(r"[a-z]+", text.lower()) if w not in FILLER and len(w) > 1]
-    return [w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in found]
+    return [HINDI.get(w) or _one(w) for w in found]
+
+
+def _one(word: str) -> str:
+    """a plural as its singular, roughly: potatoes -> potato, bananas -> banana; glass stays."""
+    if len(word) > 4 and word.endswith("oes"):
+        return word[:-2]
+    return word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word
 
 
 def _as_written(word: str, name_words: list[str]) -> bool:
@@ -44,7 +74,7 @@ def _fits(word: str, name_words: list[str]) -> bool:
 
 def _name_words(line: dict) -> tuple[list[str], list[str]]:
     """the words of the product, and of the brand its name starts with (none when the line's brand is not known)."""
-    name, brand = re.sub(r"\(.*?\)", " ", line["name"]), line.get("brand") or ""
+    name, brand = PACK.sub(" ", line["name"]), line.get("brand") or ""
     if brand and name.lower().startswith(brand.lower() + " "):
         return words(name[len(brand):]), words(brand)
     return words(name), []
@@ -72,10 +102,12 @@ def _brands_in(mine: list[str], brands: list[list[str]]) -> tuple[set[int], list
     return places, found
 
 
-def _fit(mine: list[str], line: dict, in_brand: set[int]) -> tuple[float, int, int, bool] | None:
+def _fit(mine: list[str], line: dict, in_brand: set[int]) -> tuple[float, int, int, bool, int, bool] | None:
     """how well a mention fits a line, the first number counting most: the share of its product words that fit the
     product; its words that fit the name, the brand included; those that fit as written, not as a typo; and whether
-    that is enough to go by: all its product words fit, or one does as written. None when it has brand words only."""
+    that is enough to go by: all its product words fit. then, to weigh it against a product not on the order: its
+    product words that are a word of the product exactly; whether it holds the product's whole name. None when it has
+    brand words only."""
     product, brand = _name_words(line)
     fits = [_fits(w, product) for w in mine]
     if all(fits[i] for i in in_brand):  # a brand's name that is also a word of this product
@@ -83,18 +115,45 @@ def _fit(mine: list[str], line: dict, in_brand: set[int]) -> tuple[float, int, i
     counted = [fit for i, (w, fit) in enumerate(zip(mine, fits)) if i not in in_brand and (fit or not _fits(w, brand))]
     if not counted:
         return None if mine else NO_FIT
-    name = product + brand
+    name, own = product + brand, [w for i, w in enumerate(mine) if i not in in_brand]
     return (sum(counted) / len(counted), sum(_fits(w, name) for w in mine), sum(_as_written(w, name) for w in mine),
-            all(counted) or any(_as_written(w, product) for i, w in enumerate(mine) if i not in in_brand))
+            all(counted), sum(w in product for w in own), bool(product) and all(_fits(w, own) for w in product))
+
+
+def _rank(fit: tuple) -> tuple:
+    """against a product not on the order: the share of words that fit, those that fit exactly, the whole name."""
+    return fit[0], fit[4], fit[5]
+
+
+def _order(fit: tuple) -> tuple:
+    """among the order's lines: the share of words that fit, those that fit the name, those as written; when that is
+    even, those that are a word of the line exactly ("salt" is the iodised salt, not the salted butter), then the line
+    whose whole name the mention holds ("potatoes" is the potatoes, not the salted potato chips)."""
+    return fit[0], fit[1], fit[2], fit[4], fit[5]
+
+
+def _sold_elsewhere(mine: list[str], lines: list[dict], fits: list, sold: list[str], in_brand: set[int]) -> bool:
+    """another product the business sells, not on the order, fits the mention better than every line: more of its
+    words, or as many but more of them exactly, or as many and it is that product's whole name."""
+    best = max(_rank(fit) for fit in fits if fit is not None)
+    here = {tuple(_name_words(line)[0]) for line in lines}
+    for name in sold:
+        if tuple(words(PACK.sub(" ", name))) in here:
+            continue
+        fit = _fit(mine, {"name": name}, in_brand)
+        if fit is not None and _rank(fit) > best:
+            return True
+    return False
 
 
 def _same_name(mention: str, name: str) -> bool:
     return " ".join(mention.lower().split()) == " ".join(name.lower().split())
 
 
-def match(mentions: list[str], lines: list[dict]) -> tuple[list[dict], list[str]]:
+def match(mentions: list[str], lines: list[dict], sold: list[str]) -> tuple[list[dict], list[str]]:
     """(one row per mention that names a line: the mention, the lines it names, whether it was unclear;
-    the mentions that name no line)."""
+    the mentions that name no line). sold: the names of the products the business sells (`sold_names`), or none when
+    only the order's own lines are to be told apart."""
     named, unmatched, by_brand = [], [], []
     brand_of = [_name_words(line)[1] for line in lines]
     brands = [list(b) for b in dict.fromkeys(map(tuple, brand_of)) if b]
@@ -106,9 +165,12 @@ def match(mentions: list[str], lines: list[dict]) -> tuple[list[dict], list[str]
         mine = words(mention)
         in_brand, whole = _brands_in(mine, brands)
         fits = [_fit(mine, line, in_brand) for line in lines]
-        best = max((fit for fit in fits if fit is not None), default=NO_FIT)
+        best = max((fit for fit in fits if fit is not None), key=_order, default=NO_FIT)
+        if best[0] >= ENOUGH and sold and _sold_elsewhere(mine, lines, fits, sold, in_brand):
+            unmatched.append(mention)
+            continue
         if best[0] >= ENOUGH:
-            hits = [line for line, fit in zip(lines, fits) if fit is not None and fit[:3] == best[:3]]
+            hits = [line for line, fit in zip(lines, fits) if fit is not None and _order(fit) == _order(best)]
             # lines of one name are one item to the customer: only lines of two names leave it unclear
             named.append({"mention": mention, "lines": hits,
                           "unclear": not best[3] or len({line["name"] for line in hits}) > 1})
@@ -130,6 +192,14 @@ def match(mentions: list[str], lines: list[dict]) -> tuple[list[dict], list[str]
         for row in by_brand:
             row["unclear"] = True
     return named, unmatched
+
+
+def unknown(mentions: list[str], lines: list[dict], sold: list[str]) -> list[str]:
+    """the mentions with no word that fits a word of a line's name (its brand too) or of a product sold: words not known
+    here ("bhutta", or a brand of none of the order's lines), which may still be an item on the order."""
+    known = [w for line in lines for part in _name_words(line) for w in part] + [
+        w for name in sold for w in words(PACK.sub(" ", name))]
+    return [m for m in mentions if words(m) and not any(_fits(w, known) for w in words(m))]
 
 
 def same_item(one: str, other: str) -> bool:
@@ -176,9 +246,9 @@ def named_exactly(text: str, names: list[str]) -> list[str] | None:
     return list(dict.fromkeys(found)) if found and all(found) else None
 
 
-def claimed_lines(mentions: list[str], lines: list[dict]) -> tuple[list[dict], list[str], bool]:
+def claimed_lines(mentions: list[str], lines: list[dict], sold: list[str]) -> tuple[list[dict], list[str], bool]:
     """the order lines the mentions name, each once, in order; the mentions that name none; whether any was unclear."""
-    named, unmatched = match(mentions, lines)
+    named, unmatched = match(mentions, lines, sold)
     seen, out = set(), []
     for row in named:
         for line in row["lines"]:
@@ -186,3 +256,12 @@ def claimed_lines(mentions: list[str], lines: list[dict]) -> tuple[list[dict], l
                 seen.add(line["line_no"])
                 out.append(line)
     return sorted(out, key=lambda line: line["line_no"]), unmatched, any(r["unclear"] for r in named)
+
+
+def sold_names(backend) -> list[str]:
+    """the names of the products the business sells, for `match`; none when the backend cannot say, and then an item is
+    told apart only from the order's own lines (an item the customer named in part is still asked about)."""
+    try:
+        return [product["name"] for product in backend.products()]
+    except BackendError:
+        return []

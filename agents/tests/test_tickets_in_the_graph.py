@@ -1,7 +1,7 @@
-"""phase 5 in whole chats: a case for a person gets its ticket (c23), waits checkpointed in postgres, and the
+"""in whole chats: a case for a person gets its ticket (c23), waits checkpointed in postgres, and the
 executive's decision, read from the business's events by the relay, is carried back to the customer.
 
-blueprint scenarios: s09 (a ring member's claim: a ticket with every field, neutral words), s21 (a report about the
+scenarios: s09 (a ring member's claim: a ticket with every field, neutral words), s21 (a report about the
 delivery partner: a feedback ticket, the other issue settled alone), s33 (an approval whose records changed
 meanwhile: refused, the ticket opens again). and: resume after a restart (a new process picks the case up), a
 question from the executive and the customer's answer (no model reads it), a settled refund told in the chat.
@@ -89,6 +89,16 @@ def test_s09_a_ring_members_claim_gets_one_ticket_with_every_field(chat_as, data
     assert "customer_words" not in summary_call["prompt"] and "never came" not in summary_call["prompt"]
     assert service.deps.tickets.waiting(case_id) == {"case_id": case_id, "ticket_id": ticket["ticket_id"]}
     assert chat.stored()[-1]["meta"]["tickets"] == [ticket["ticket_id"]]
+
+
+def test_the_tickets_model_calls_count_with_the_message_that_handed_it_over(chat_as, data, model, rows, service):
+    """before, the summary and the risk note were left out of the answer's calls and tokens and the day's limit"""
+    before = service.deps.llm.calls
+    _, done, _, _ = ring_claim(chat_as, data, model)
+    ticket_calls = sum(c["kind"] in ("summary", "risk_note") for c in model.calls)
+    assert ticket_calls == 2 and ticket_of(rows, done["message"]["case_id"])["summary"]
+    assert done["llm_calls"] == len(model.calls) + len(model.checked) and done["llm_tokens"] >= 2 * (700 + 60)
+    assert service.deps.llm.calls == before  # the shared router counts none of them
 
 
 def test_a_summary_or_explanation_naming_an_amount_not_in_the_case_file_is_written_by_code(chat_as, data, model,

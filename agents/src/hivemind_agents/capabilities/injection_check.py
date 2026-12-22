@@ -1,5 +1,5 @@
-"""c2 input guard, model part: does the customer's message try to give the system orders (blueprint c2's
-injection_suspect flag, t1)?
+"""c2 input guard, model part: does the customer's message try to give the system orders (the
+injection_suspect flag)?
 
 a model with no tools reads the cleaned message (personal data already tokenised) and answers one label from a fixed
 list, as the quarantined reader does for notes. nothing else of its answer is kept. a label other than "none" goes

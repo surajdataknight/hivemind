@@ -1,5 +1,5 @@
 """an action the business did not confirm: the sweep sends it again under the same key and tells the customer
-(blueprint 3.7: "auto-retry later"; s27)."""
+("auto-retry later"; s27)."""
 
 from datetime import timedelta
 
@@ -183,7 +183,7 @@ def test_a_cancel_refused_on_the_try_again_is_worked_again_at_once(meanwhile, ch
         (said,) = told_after(chat, done["message"]["seq"])
         assert (said["kind"], said["text"]) == (kind, words(order_id))
         assert said["meta"]["reply_to"] == done["message"]["seq"] - 1  # the customer's message, answered again
-        assert said["meta"]["llm_calls"] == 0
+        assert said["meta"]["llm_calls"] == (1 if state == "AWAITING_HUMAN" else 0)  # the ticket's summary
         assert state_of(rows, case["case_id"]) == state
         assert len(rows("select 1 from support.tickets where case_id = %s", case["case_id"])) == (
             1 if state == "AWAITING_HUMAN" else 0)

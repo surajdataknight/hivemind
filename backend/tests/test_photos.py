@@ -128,3 +128,24 @@ def test_a_photo_sent_again_by_its_own_customer_counts_as_theirs(client, test_db
     earlier = test_db["support.attachments"][0]
     f = {"customer_id": earlier["customer_id"]}
     assert seen(client, f, earlier["data"]) == {"same_customer": 1, "other_customers": 0}
+
+
+def test_the_customers_own_photo_on_a_case_about_the_same_order_is_not_another_claim(client, test_db):
+    """before, a photo kept on the customer's refund case, sent again for the damaged item on the same order, counted
+    as sent with another claim, and a person had to decide"""
+    f, data = fault_photo(test_db, "store_damage")
+    me, headers = f["customer_id"], bearer(f["customer_id"])
+    other_order = next(o["order_id"] for o in test_db["orders.orders"]
+                       if o["customer_id"] == me and o["order_id"] != f["order_id"])
+
+    def on_a_case(issue_type: str, order_id: str) -> dict:
+        case = client.post("/v1/cases", headers=headers, json={"issue_type": issue_type, "order_id": order_id}).json()
+        photo = sent(client, me, data)
+        client.post(f"/v1/cases/{case['case_id']}/attachments", headers=headers,
+                    json={"attachment_ids": [photo["attachment_id"]]}).raise_for_status()
+        return check_body("/v1/attachments/{attachment_id}",
+                          read(client, me, photo["attachment_id"]))["seen_on_other_claims"]
+
+    assert on_a_case("refund", f["order_id"]) == {"same_customer": 0, "other_customers": 0}
+    assert on_a_case("quality", f["order_id"]) == {"same_customer": 0, "other_customers": 0}  # the same order
+    assert on_a_case("quality", other_order) == {"same_customer": 2, "other_customers": 0}  # another order's claim

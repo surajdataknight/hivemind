@@ -4,7 +4,7 @@
     waits:      AWAITING_CUSTOMER, AWAITING_HUMAN, ESCALATED, PENDING_SYSTEM (a system was down; tried again later)
     after:      RESOLVED ─► REOPENED (the customer disputes the outcome)
 
-the states are the blueprint's (deliverable 5, section 5.5); each move follows a step of the case graph (3.1):
+each move follows a step of the case graph (3.1):
 investigating covers plan, run and reconcile; deciding covers eligibility, resolve, review and route; awaiting
 human is a case a person decides on its ticket, escalated a message outside the case list (safety, legal) handed to
 a person with a ticket. a person's answer to either leads to acting, resolving, asking the customer (whose answer
@@ -35,7 +35,7 @@ TRANSITIONS: dict[str, set[str]] = {
     "ACTIONING": {"RESOLVED", "PENDING_SYSTEM", "AWAITING_HUMAN", "ESCALATED"},
     "RESOLVED": {"CLOSED", "REOPENED"},
     "CLOSED": set(),
-    # blueprint 4.5: a second dispute always goes to a person
+    # a second dispute always goes to a person
     "REOPENED": {"INVESTIGATING", "DECIDING", "AWAITING_HUMAN", "ESCALATED"},
 }
 

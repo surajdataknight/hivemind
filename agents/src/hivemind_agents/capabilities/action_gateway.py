@@ -4,7 +4,7 @@ every action carries a key (`<case>:remedy:<n>`, `<case>:cancel`, `<case>:outcom
 for what an executive approved; a remedy's n is 1, plus one for each time the customer reopened the case, so a
 disputed case can be paid what its new decision allows).
 when the business cannot be reached or does not answer in time, the same request goes again under the same key: if
-the first one went through, the business hands back its first answer and nothing is done twice (blueprint s27). after
+the first one went through, the business hands back its first answer and nothing is done twice. after
 its tries the case waits on the system, and the request is kept for the sweep to send again (sweep.py); so is one
 the business answered when the case cannot be moved after it (the business down), with its answer. a
 refusal (the business's own re-check says no) is not tried again; a person decides. a part already paid is never
@@ -41,7 +41,7 @@ def outcome_key(case_id: str, rng: random.Random) -> str:
 
 
 def record(case: CaseRef, issue: Issue, sheet: FactSheet | None, decision: Decision) -> dict:
-    """what was decided and on what (blueprint 11.7); the business adds the actions, the rules version and the
+    """what was decided and on what; the business adds the actions, the rules version and the
     hash chain."""
     body: dict = {
         "issue": {"type": case.case_type, "order_id": case.order_id, "items_mentioned": issue.items_mentioned,

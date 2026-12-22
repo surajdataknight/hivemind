@@ -1,6 +1,6 @@
 """the real investigators inside the case graph, on the test database: a customer's message opens a case, the
 minimum checks run side by side (risk after the history and the order), and every finding posted to the board is
-proven by a read made in this case. then the business's rules decide (phase 3): here the scripted reconciler
+proven by a read made in this case. then the business's rules decide: here the scripted reconciler
 settles nothing, so a small claim of a customer of low risk gets the benefit of the doubt."""
 
 import pytest
@@ -78,7 +78,7 @@ def test_a_ring_members_claim_is_high_risk_on_the_board(chat_as, data, model, ca
 
 def test_the_items_named_before_a_question_survive_the_answer():
     """a missing item with no order said: the question keeps the items and the amount, and the answer, typed or
-    pressed, brings them back (they were lost before phase 2.4)."""
+    pressed, brings them back."""
     from hivemind_agents import graph
     from hivemind_agents.capabilities import intake
     from hivemind_agents.contracts import Issue, IntentHint

@@ -1,7 +1,7 @@
 """c13 media analyst: looks at the photos a customer sent with a claim (an item that came damaged, or a different
-item than ordered) and answers from a fixed list only (blueprint c13, s18).
+item than ordered) and answers from a fixed list only.
 
-- a model (record 013: its own job) sees one photo with the order's line names as labels L1, L2 ... and answers four
+- a model (its own job) sees one photo with the order's line names as labels L1, L2 ... and answers four
   choices: is a product visible, which line it shows (or another product, or can't tell), is damage visible (or can't
   tell), and does text in the photo ask for something. nothing else of its answer is kept, so writing in a photo can
   steer nothing: at most it is marked as giving instructions, and a person decides (approval router).
@@ -121,7 +121,8 @@ def run(task: Task, check: CheckInput) -> CheckResult:
     order = backend.order(task.params["order_id"])
     lines = order["lines"]
     kind = claim_of(issue) if issue is not None else "damaged"
-    claimed = items.claimed_lines(issue.items_mentioned, lines)[0] if issue is not None else []
+    claimed = (items.claimed_lines(issue.items_mentioned, lines, items.sold_names(backend))[0]
+               if issue is not None else [])
     prompt = build_prompt(kind, lines, claimed)
     photos = [backend.photo(a) for a in task.params["photos"].split(",")[:MAX_PHOTOS]]
     if check.stop.is_set():

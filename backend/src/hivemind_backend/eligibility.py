@@ -1,4 +1,4 @@
-"""the business's rules for what support may do on a case (blueprint c18): given what hivemind found, which parts
+"""the business's rules for what support may do on a case: given what hivemind found, which parts
 of the claim may be refunded or cancelled, up to how much, and whether support may do it alone or a person decides.
 
 plain code, no model. amounts never come from the caller: a line's value, a capture, a failed debit and what was
@@ -6,7 +6,7 @@ paid for an order are read here from the business's own records. what the caller
 investigation concluded: the status of each claimed part, the customer's risk band, and whether the records conflict.
 the action gateway runs this same engine again before it moves any money (defence in depth).
 
-the rules are one versioned table; each names the policy sections that explain it (blueprint a.5), and a test fails
+the rules are one versioned table; each names the policy sections that explain it, and a test fails
 when a rule names no active section or an active section has no rule.
 """
 
@@ -37,7 +37,7 @@ LIMITS = {
 # each rule: the case types it decides, and the policy sections that explain it
 RULES = {
     # money proven owed goes back where it came from, or to the wallet if asked; benefit of doubt to the
-    # wallet only (blueprint c18 rule). the ways are in the table, so they change its version
+    # wallet only. the ways are in the table, so they change its version
     "item.corroborated": {"for": ["item_missing_or_wrong"], "policy": ["refund_policy", "missing_item_sop"],
                           "ways": ["refund_to_source", "wallet_credit"]},
     "item.benefit_of_doubt": {"for": ["item_missing_or_wrong"], "policy": ["bod_policy", "refund_policy"],
@@ -45,7 +45,7 @@ RULES = {
     "item.to_person": {"for": ["item_missing_or_wrong"], "policy": ["refund_policy", "bod_policy"]},
     "item.records_unclear": {"for": ["item_missing_or_wrong", "quality", "payment_failed", "refund"],
                              "policy": ["refund_policy"]},
-    # a damaged item (phase 4.3): the item rules, with the damage sop (a photo is checked against the order line;
+    # a damaged item: the item rules, with the damage sop (a photo is checked against the order line;
     # one that does not clearly show the problem does not count against the customer)
     "quality.corroborated": {"for": ["quality"], "policy": ["refund_policy", "damage_sop"],
                              "ways": ["refund_to_source", "wallet_credit"]},

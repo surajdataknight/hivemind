@@ -2,7 +2,8 @@
 
 import os
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 from importlib import resources
 
 BUSINESS_NAME = "HiveMart"
@@ -21,7 +22,7 @@ class Job:
     # ends the call
     retry_timeouts: bool = True
     total_s: float | None = None  # all tries of one call together, waits included; none: no shared limit
-    fallback: str | None = None   # the model asked at once when this job's model says it is busy (record 013)
+    fallback: str | None = None   # the model asked at once when this job's model says it is busy
     fallback_provider: str | None = None  # the fallback's provider; none: the job's own
     # seconds before each retry after a busy answer (a model whose per-minute limit is reached is waited for the time
     # it states); their number caps the tries. none: the router's
@@ -39,15 +40,56 @@ class Job:
         return list(dict.fromkeys(order))
 
 
+# the kinds of provider a client exists for; "openai": any service that speaks openai-style chat completions
+KINDS = ("google", "groq", "nvidia", "openai")
+# how an openai-style service takes an answer in a shape: a strict json schema, json only (the shape goes in the
+# instructions), or plain text (the shape goes in the instructions and the json is taken out of the answer)
+ANSWERS = ("json_schema", "json_object", "plain")
+
+
+@dataclass(frozen=True)
+class Provider:
+    name: str
+    key_env: str  # the environment variable that holds its key
+    kind: str
+    base_url: str | None = None  # an openai-style service's address, up to /v1
+    answers: str = "json_schema"
+    max_tokens: int | None = None  # reasoning and answer together; none: the service's own default
+
+
 @dataclass(frozen=True)
 class ModelSettings:
     jobs: dict[str, Job]
     key_envs: dict[str, str]  # provider -> environment variable that holds its key
+    providers: dict[str, Provider] = field(default_factory=dict)
 
     def job(self, name: str) -> Job:
         if name not in self.jobs:
             raise KeyError(f"no model is set for the job {name!r} in models.toml")
         return self.jobs[name]
+
+
+def _provider(name: str, row: dict) -> Provider:
+    kind = row.get("kind", name if name in KINDS[:3] else None)
+    if kind not in KINDS:
+        raise ValueError(f"the provider {name!r} needs a kind, one of {', '.join(KINDS)}")
+    if "key_env" not in row:
+        raise ValueError(f"the provider {name!r} needs key_env, the environment variable that holds its key")
+    base_url, answers, max_tokens = row.get("base_url"), row.get("answers", "json_schema"), row.get("max_tokens")
+    if kind == "openai":
+        where = urlsplit(base_url or "")
+        local = where.hostname in ("127.0.0.1", "localhost")
+        if where.scheme != "https" and not (where.scheme == "http" and local):
+            raise ValueError(f"the provider {name!r} needs base_url, an https address (plain http only on this "
+                             "machine), so its key never travels unencrypted")
+    elif base_url is not None:
+        raise ValueError(f"the provider {name!r} is {kind!r}: its address is fixed, so it takes no base_url")
+    if answers not in ANSWERS:
+        raise ValueError(f"the provider {name!r} has answers = {answers!r}: one of {', '.join(ANSWERS)}")
+    if max_tokens is not None and (not isinstance(max_tokens, int) or max_tokens <= 0):
+        raise ValueError(f"the provider {name!r} has max_tokens = {max_tokens!r}: a whole number above 0")
+    return Provider(name=name, key_env=row["key_env"], kind=kind, base_url=base_url, answers=answers,
+                    max_tokens=max_tokens)
 
 
 def load_models(text: str | None = None) -> ModelSettings:
@@ -81,7 +123,8 @@ def load_models(text: str | None = None) -> ModelSettings:
                          fallback=row.get("fallback"), fallback_provider=row.get("fallback_provider"),
                          busy_waits=tuple(float(w) for w in row["busy_waits"]) if "busy_waits" in row else None,
                          chain=chains.get(row.get("chain"), ()))
-    return ModelSettings(jobs=jobs, key_envs={name: row["key_env"] for name, row in providers.items()})
+    listed = {name: _provider(name, row) for name, row in providers.items()}
+    return ModelSettings(jobs=jobs, key_envs={name: p.key_env for name, p in listed.items()}, providers=listed)
 
 
 def env(name: str, default: str | None = None) -> str:

@@ -1,13 +1,14 @@
-"""the scenario panel's read-only api (phase 2.6): what hivemind did on each case, kept from customers by its own key.
+"""the scenario panel's read-only api: what hivemind did on each case, kept from customers by its own key.
 it reads only hivemind's agent schema, never the business's tables or the hidden truth."""
 
 import inspect
+import json
 import re
 
 import pytest
 from fastapi.testclient import TestClient
 
-from hivemind_agents import panel, settings
+from hivemind_agents import limits, panel, settings
 from hivemind_agents.api import create_app
 from hivemind_agents.panel import PanelReader
 from scripted import NO_EXTRA_CHECKS, draft, issue
@@ -77,3 +78,22 @@ def test_the_panel_reads_only_hiveminds_own_schema():
     source = re.sub(r"^from .* import .*$", "", inspect.getsource(panel), flags=re.M)  # python's imports
     tables = set(re.findall(r"\b(?:from|join)\s+([a-z_]+)\.", source))
     assert tables == {"agent"}
+
+
+def test_how_ordinary_chats_run_needs_the_key_and_holds_no_words(api, chat_as, data, model):
+    assert api.get("/v1/panel/running").status_code == 401
+    fault, chat = run_a_case(chat_as, data, model)
+    running = api.get("/v1/panel/running", headers=as_panel()).json()
+    (answer,) = [a for a in running["answers"] if a["at"] >= chat.stored()[-1]["created_at"].isoformat()]
+    meta = chat.stored()[-1]["meta"]
+    assert (answer["calls"], answer["tokens"], answer["failed"]) == (meta["llm_calls"], meta["llm_tokens"], 0)
+    assert answer["kind"] == chat.stored()[-1]["kind"] and 0 < answer["s"] < 60
+    assert {"input_guard", "intake_triage"} <= {name for name, _, _ in answer["parts"]}
+    assert [c[0] for c in answer["ai"]] == [c["job"] for c in meta["ran"]["calls"]]
+    assert len(answer["ai"]) == meta["llm_calls"]
+    assert running["models"]["intake"][0] == settings.load_models().job("intake").model
+    assert running["going"] == [] and running["out"] == [] and running["since"]
+    calls, cap = running["calls_today"]  # the web api's day of model calls; this chat came in another way
+    assert cap == limits.MODEL_CALLS_A_DAY and 0 <= calls <= cap
+    said = json.dumps(running)
+    assert "Paneer" not in said and fault["order_id"] not in said and fault["customer_id"] not in said

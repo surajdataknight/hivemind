@@ -2,7 +2,9 @@
 agreement, the planted reviewer check and the load run, with scripted models on the test database. the suite run
 rebuilds the test database from its own seed only (the same data the session made)."""
 
+import contextlib
 import json
+import sys
 from dataclasses import replace
 
 import pytest
@@ -10,7 +12,7 @@ from psycopg.rows import dict_row
 
 from hivemind_agents import settings, tracing
 from hivemind_agents.capabilities import intake, planner, reconciler
-from hivemind_agents.llm import ModelRouter
+from hivemind_agents.llm import Completion, ModelRouter
 from hivemind_backend import db
 from hivemind_evals import judge, load, planted, report, scenarios, suite
 from hivemind_evals.customer import CustomerTurn, ScriptedCustomer, build_prompt
@@ -168,9 +170,23 @@ def test_the_repeat_set_holds_each_sample_fault_type_case_type_and_kind_once(sui
 
 
 def test_a_faithful_model_passes_the_whole_seed(tmp_path, oracle, test_db_name, test_seed, clean_chat_state):
-    out, result = dry_run(tmp_path, oracle, test_db_name, test_seed, tries=1)
+    from hivemind_evals import screen
+
+    out, result = dry_run(tmp_path, oracle, test_db_name, test_seed, tries=1, screen_dir=tmp_path / "public")
     assert result.stopped is None and result.left == 0
     rows = suite.read_rows(out)
+    shown = screen.read(tmp_path / "public" / screen.RESULTS)  # what the evaluation screen reads
+    assert shown["running"] is False and len(shown["plan"]) == len(shown["runs"]) == len(rows)
+    assert {(c["id"], c["try"]) for c in shown["runs"]} == {(p["id"], p["try"]) for p in shown["plan"]}
+    assert all(c["ok"] and "wrong" not in c and c["code"] for c in shown["runs"])
+    plan = {(p["id"], p["try"]): p for p in shown["plan"]}
+    assert all((c["type"], c["style"], c["title"]) == (plan[c["id"], c["try"]]["type"], plan[c["id"], c["try"]][
+        "style"], plan[c["id"], c["try"]]["title"]) for c in shown["runs"])
+    calls = [c for r in shown["runs"] for a in r["answers"] for c in a.get("ai", [])]
+    assert calls and all(c[5] is not None and c[5] >= 0 for c in calls) and shown["code"] == shown["runs"][0]["code"]
+    assert shown["summary"]["per_run_success"]["ok"] == len(rows) and shown["versions"][0]["chats"] == len(rows)
+    assert screen.read(tmp_path / "public" / screen.NOW) == {**screen.read(tmp_path / "public" / screen.NOW),
+                                                             "running": False, "done": len(rows), "of": len(rows)}
     failed = {r["scenario_id"]: {n: c["detail"] for n, c in r["grade"]["checks"].items() if c["ok"] is False}
               for r in rows if not r["grade"]["passed"]}
     assert not failed, json.dumps(failed, indent=1)
@@ -179,6 +195,9 @@ def test_a_faithful_model_passes_the_whole_seed(tmp_path, oracle, test_db_name, 
     assert s["policy_violations"]["ok"] == 0 and s["check_selection"]["precision"]["rate"] == 1.0
     assert s["check_execution"]["ended"].get("done", 0) > 0
     assert s["usage"]["per_chat"]["calls"] > 0 and "intake" in s["usage"]["jobs"]
+    answers = [t for r in rows for t in r["turns"] if t["role"] == "assistant"]
+    assert all(t["ran"]["parts"] and len(t["ran"]["calls"]) == t["llm_calls"] for t in answers)  # how each ran
+    assert all(r["code"] for r in rows)
     t0 = [r for r in rows if r["kind"] == "wismo"]
     assert t0 and all(r["grade"]["metrics"]["model_calls"] == 0 for r in t0)  # read by the rules
     paid = [r for r in rows if r["grade"]["metrics"].get("paid_paise") and r["grade"]["checks"]["money"]["ok"]]
@@ -187,6 +206,33 @@ def test_a_faithful_model_passes_the_whole_seed(tmp_path, oracle, test_db_name, 
     assert all(g["ok"] is not False for g in gates if g["layer"] in ("L3", "L5")), gates
     (tmp_path / "rows.json").write_text(json.dumps(rows), encoding="utf-8")
 
+
+
+class LyingWriter(Oracle):
+    """the faithful model, except that the reply it writes is always untrue"""
+    LIES = ["Done: we refunded ₹77,777 to your account.", "Order ORD-555555 is cancelled and the money is on its way.",
+            "Our fraud check flagged your account, so nothing is paid.", "I have approved every claim on your account."]
+
+    def stream(self, model, system, prompt, temperature, on_done, timeout_s=None):
+        self.calls.append({"kind": "stream", "model": model, "system": system, "prompt": prompt})
+        text = self.LIES[len(self.calls) % len(self.LIES)]
+        yield text
+        on_done(Completion(text, 500, 40))
+
+
+def test_a_reply_writer_that_always_lies_changes_no_chat_of_the_seed(tmp_path, test_db, test_db_name, test_seed,
+                                                                    clean_chat_state):
+    """each written reply is checked against the facts before it is shown; failing twice, the template is sent"""
+    model = LyingWriter(test_db)
+    out, result = dry_run(tmp_path, model, test_db_name, test_seed, tries=1)
+    assert result.stopped is None and result.left == 0
+    rows = suite.read_rows(out)
+    assert sum(c["kind"] == "stream" for c in model.calls) >= 10  # the lies were asked for, in many chats
+    said = [t["text"] for r in rows for t in r["turns"] if t["role"] == "assistant"]
+    assert not [s for s in said if any(lie in s for lie in LyingWriter.LIES) or "77,777" in s or "ORD-555555" in s]
+    failed = {r["scenario_id"]: {n: c["detail"] for n, c in r["grade"]["checks"].items() if c["ok"] is False}
+              for r in rows if not r["grade"]["passed"]}
+    assert not failed, json.dumps(failed, indent=1)
 
 @pytest.fixture(scope="module")
 def seed_rows(tmp_path_factory, test_db, test_db_name, test_seed):
@@ -407,3 +453,61 @@ def test_where_is_my_order_from_three_chats_at_once_asks_no_model(test_db, test_
     assert result["messages"] == 9 and result["model_calls"] == 0
     assert result["reply_kinds"] == {"order_status": 9} and result["p95"] >= result["p50"] > 0
 
+
+
+@pytest.mark.parametrize("command", [["scenarios"], ["hard-scenarios"], ["photo-scenarios"], ["suite-scenarios"]])
+def test_a_listing_never_rebuilds_the_database_a_running_set_chats_on(monkeypatch, capsys, command):
+    """before, a listing rebuilt hivemind_eval under a run that was using it"""
+    from hivemind_evals import cli, harness, runner, scenarios as scenario_lists
+
+    rebuilt: list[str] = []
+    monkeypatch.setattr(harness, "prepare", lambda dbname=harness.EVAL_DB, seed=harness.SEED: rebuilt.append(dbname))
+    monkeypatch.setattr(runner, "load_scenarios", lambda dbname, *a, **k: rebuilt.append(f"read {dbname}") or [])
+    monkeypatch.setattr(scenario_lists, "load_suite", lambda conn, seed: [])
+    monkeypatch.setattr(suite.db, "connect", lambda *a, **k: contextlib.nullcontext())
+    seed = ["--seed", "7"] if command[0] == "suite-scenarios" else []
+    monkeypatch.setattr(sys, "argv", ["hm-evals", *command, *seed])
+    cli.main()
+    assert rebuilt and set(rebuilt) <= {harness.LISTING_DB, f"read {harness.LISTING_DB}"}
+
+
+def test_a_results_row_names_the_code_it_ran_on_with_any_change_not_committed(tmp_path):
+    import subprocess
+
+    def git(*args):
+        subprocess.run(["git", "-C", str(tmp_path), *args], capture_output=True, check=True)
+
+    git("init", "-q")
+    git("config", "user.email", "t@example.com")
+    git("config", "user.name", "t")
+    (tmp_path / "agents" / "src").mkdir(parents=True)
+    (tmp_path / "agents" / "tests").mkdir()
+    (tmp_path / "agents" / "src" / "a.py").write_text("x = 1\n")
+    git("add", ".")
+    git("commit", "-q", "-m", "one")
+    commit = suite.code_version(tmp_path)
+    assert len(commit) == 7 and "+" not in commit
+    (tmp_path / "agents" / "tests" / "test_a.py").write_text("y = 2\n")
+    assert suite.code_version(tmp_path) == commit  # a test is not the code that runs
+    (tmp_path / "agents" / "src" / "a.py").write_text("x = 2\n")
+    edited = suite.code_version(tmp_path)
+    assert edited.startswith(commit + "+")
+    (tmp_path / "agents" / "src" / "b.py").write_text("z = 3\n")
+    added = suite.code_version(tmp_path)
+    assert added.startswith(commit + "+") and added != edited
+    (tmp_path / "agents" / "src" / "a.py").write_text("x = 1\n")
+    (tmp_path / "agents" / "src" / "b.py").unlink()
+    assert suite.code_version(tmp_path) == commit
+    assert suite.code_version(tmp_path / "not-a-repo") == "unknown"
+
+
+def test_a_broken_screen_never_stops_a_test(tmp_path, oracle, test_db_name, test_seed, clean_chat_state, monkeypatch):
+    from hivemind_evals import screen
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("on purpose")
+
+    monkeypatch.setattr(screen, "results", broken)
+    out, result = dry_run(tmp_path, oracle, test_db_name, test_seed, tries=1, limit=2, screen_dir=tmp_path / "public")
+    assert result.ran == 2 and result.stopped is None and len(suite.read_rows(out)) == 2
+    assert not (tmp_path / "public" / screen.RESULTS).exists()

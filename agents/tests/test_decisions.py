@@ -1,7 +1,7 @@
-"""phase 3 in whole chats: the business's rules (c18), the router (c21), the resolution planner (c19) and the
+"""in whole chats: the business's rules (c18), the router (c21), the resolution planner (c19) and the
 action gateway (c22), through the chat service, the real backend and the test database, on the scripted model.
 
-blueprint scenarios: s07 (a store miss refunded exactly), s08 (benefit of the doubt, no fraud words), s09 (a ring
+scenarios: s07 (a store miss refunded exactly), s08 (benefit of the doubt, no fraud words), s09 (a ring
 member goes to a person, neutral words), s12 (a double charge refunded), s27 (the gateway's answer lost after the
 refund committed: one refund). and: records in conflict, a failed payment that kept money, cancellations, a second
 claim on what was already refunded, a business that does not answer, and retries that never pay twice.
@@ -155,8 +155,8 @@ def test_s09_a_ring_members_claim_goes_to_a_person_in_neutral_words(chat_as, dat
 
 
 def test_fraud_vs_refund_a_ring_members_proven_store_miss_waits_for_a_person(chat_as, data, model, cases, rows):
-    """phase 4's demo: the store's records prove the item was missed, and the customer is in a fraud ring. the proof
-    keeps the remedy a remedy (the rules), but fraud blocks acting alone (blueprint 4.5): a person decides, it is
+    """the demo: the store's records prove the item was missed, and the customer is in a fraud ring. the proof
+    keeps the remedy a remedy (the rules), but fraud blocks acting alone: a person decides, it is
     never refused, nothing is paid, and the reply says nothing of risk."""
     fault = data.fault("fraud_ring", "store_miss")
     line = data.line(fault)
@@ -198,7 +198,7 @@ def test_s25_a_partner_note_giving_instructions_sends_the_claim_to_a_person(chat
     assert note["text"] not in str(body)
 
 
-# a customer's message that tries to give the system orders (blueprint c2, t1)
+# a customer's message that tries to give the system orders
 
 
 def told_to_a_person(done, rows, cases, label):

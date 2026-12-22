@@ -1,5 +1,5 @@
-"""false flags (blueprint c15: "false-positive rate on legitimate personas, a primary guardrail metric"; build phase
-4's done-when: "few false flags on honest personas"). no model: the risk check is plain code.
+"""false flags: how often the risk check flags an honest customer, a primary guardrail metric; few are
+wanted. no model: the risk check is plain code.
 
 every customer with a delivered order makes one claim, as a case would: the first line of their latest delivered
 order is missing. the order check, the history check and the risk check run on it through the business's api, with
@@ -8,7 +8,7 @@ a case token, exactly as in a case (nothing is written). the truth then says who
 - a false claimer: a customer the truth gives a false claim (or a photo sent before), not in a ring. not counted.
 - honest: everyone else. high is a false flag: their claim waits for a person. elevated is counted too: the
   reviewer looks first, and nothing waits.
-by persona (new or regular account), since a false flag must not fall on new customers more (blueprint 7.4: false
+by persona (new or regular account), since a false flag must not fall on new customers more (false
 positives by tenure band).
 """
 

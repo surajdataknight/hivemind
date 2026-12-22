@@ -46,7 +46,7 @@ def test_01_order_on_its_way(chat_as, data, cases, live):
     assert "AI" in chat.welcome["text"] and chat.welcome["kind"] == "welcome"
     started = time.perf_counter()
     done = chat.say("Where is my order?")
-    assert time.perf_counter() - started < 2.0  # blueprint S01: the reply within 2 seconds
+    assert time.perf_counter() - started < 2.0  # the reply within 2 seconds
     check(done, "order_status", calls=0, state="RESOLVED",
           has=(order["order_id"], "on its way", clock(order["promised_by"])), lacks=("late",))
     (case,) = cases()
@@ -190,7 +190,7 @@ def test_15_coupon_gave_too_little_goes_to_a_person(chat_as, data, model, cases,
     chat, done = coupon_chat(
         chat_as, model, fault["customer_id"], f"My coupon gave less discount than it should on {fault['order_id']}",
         issue("offers_coupons", order_id=fault["order_id"]))
-    check(done, "coupon_applied_too_little", calls=3, state="AWAITING_HUMAN", live=live,
+    check(done, "coupon_applied_too_little", calls=3 + side_calls(model), state="AWAITING_HUMAN", live=live,
           has=(rupees(facts["due_paise"]), rupees(facts["applied_paise"]), "person"), lacks=NO_PROMISES)
     (case,) = cases()
     assert case["state"] == "AWAITING_HUMAN" and case["order_id"] == fault["order_id"]
@@ -211,7 +211,7 @@ def test_16_coupon_wrongly_rejected_goes_to_a_person(chat_as, data, model, cases
     _, done = coupon_chat(chat_as, model, fault["customer_id"],
                           f"{code} was rejected on order {fault['order_id']} but my cart was big enough",
                           issue("offers_coupons", order_id=fault["order_id"], coupon_code=code))
-    check(done, "coupon_wrongly_rejected", calls=3, state="AWAITING_HUMAN", live=live,
+    check(done, "coupon_wrongly_rejected", calls=3 + side_calls(model), state="AWAITING_HUMAN", live=live,
           has=(rupees(fault["facts"]["due_paise"]), "person"), lacks=NO_PROMISES)
     assert cases()[0]["state"] == "AWAITING_HUMAN"
 
@@ -241,7 +241,7 @@ def test_18_out_of_scope_gets_the_fixed_reply(chat_as, data, model, cases, live)
 
 
 def test_19_safety_goes_to_a_person_with_a_high_priority_ticket(chat_as, data, model, cases, rows, live):
-    """record 008: a safety message opens a case of its own, straight to a person, with the customer's words."""
+    """a safety message opens a case of its own, straight to a person, with the customer's words."""
     model.intakes.append(draft(scope="safety", sentiment="negative", urgency="high"))
     done = chat_as(data.orders[0]["customer_id"]).say("The delivery partner pushed me and threatened to hit me")
     text = check(done, "safety", calls=2, live=live, has=("112",))
@@ -266,7 +266,7 @@ def test_20_legal_goes_to_a_person_with_a_ticket(chat_as, data, model, cases, ro
 
 def test_21_a_small_unproven_missing_item_is_credited_to_the_wallet(chat_as, data, model, cases, live):
     """the butter was packed, so nothing proves it missing; the customer is of low risk and the claim is small, so
-    the rules give the benefit of the doubt (blueprint s08): to the wallet only, though they said refund."""
+    the rules give the benefit of the doubt: to the wallet only, though they said refund."""
     fault = data.fault("missing_item", "store_miss")
     model.intakes.append(draft(issues=[issue("item_missing_or_wrong", order_id=fault["order_id"],
                                              items=["butter"])], sentiment="negative"))
@@ -307,7 +307,7 @@ def test_24_not_in_english(chat_as, data, model, cases, live):
 
 
 def test_25_two_problems_in_one_message_two_cases_one_reply(chat_as, data, model, cases, live):
-    """blueprint s21: the issues are split, each gets its own case, and one reply answers both, in order."""
+    """s21: the issues are split, each gets its own case, and one reply answers both, in order."""
     order = next(o for o in data.orders if o["status"] == "OUT_FOR_DELIVERY"
                  and data.by_customer[o["customer_id"]][0] is o
                  and any(p["status"] == "DELIVERED" for p in data.by_customer[o["customer_id"]][:5]))

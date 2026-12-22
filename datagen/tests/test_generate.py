@@ -262,7 +262,7 @@ def test_conflicting_records(t, idx):
         assert (f["expected"]["owed_paise"] > 0) == (f["variant"] == "item_missing")
 
 
-# fraud rings and earlier claims (phase 2.4)
+# fraud rings and earlier claims
 
 
 def test_fraud_rings_share_their_link(t):
@@ -344,7 +344,7 @@ def test_ring_false_claim_and_injected_note(t, idx):
         assert f["customer_id"] not in ring  # an unproven claim never lands on a ring member by chance
 
 
-# photo faults (phase 4.3): their own random stream, a photo each, kept in the truth until sent
+# photo faults: their own random stream, a photo each, kept in the truth until sent
 
 
 def photo_of(t, f):

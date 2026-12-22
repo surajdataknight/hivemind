@@ -405,7 +405,7 @@ def list_order_refunds(order_id: OrderId, conn: DbConn, who: Caller = scope("pay
 
 
 # support profile and risk signals: counted from the systems of record on each read, never edited by a model
-# (blueprint 6.2 l3, 7.4). counts only: no other customer's id, no free text
+# counts only: no other customer's id, no free text
 
 CLAIM_TYPES = ("item_missing_or_wrong", "quality", "refund")
 WindowDays = Annotated[int, Query(ge=1, le=365, description="days back from the business's clock")]
@@ -557,7 +557,7 @@ def evaluate_promotion(
     return evidenced(models.PromotionEvaluation, models.PromotionEvaluationResponse, data)
 
 
-# policy module: the business's policy and sop text, active versions only, whole, by issue type (blueprint c16)
+# policy module: the business's policy and sop text, active versions only, whole, by issue type
 
 
 @app.get("/v1/policy/sections", response_model=models.PolicyResponse, responses=ERRORS, tags=["policy"],
@@ -568,6 +568,17 @@ def list_policy_sections(issue_type: models.IssueType, conn: DbConn, who: Caller
         "join policy.sections s on s.policy_id = m.policy_id and s.active "
         "where m.issue_type = %s order by s.policy_id", (issue_type,)).fetchall()
     return evidenced(models.PolicyBody, models.PolicyResponse, {"issue_type": issue_type, "sections": rows})
+
+
+# catalog module: the products the business sells, so a customer's words can be told apart from an item it does not
+# sell or that is not on their order
+
+
+@app.get("/v1/catalog/products", response_model=models.ProductsResponse, responses=ERRORS, tags=["catalog"],
+         operation_id="listProducts", summary="every product the business sells: its name and brand")
+def list_products(conn: DbConn, who: Caller = scope("catalog:read")):
+    rows = conn.execute("select product_id, name, brand, category from catalog.products order by product_id").fetchall()
+    return evidenced(models.Products, models.ProductsResponse, {"products": rows})
 
 
 # support module: cases. the legal moves are in cases.py; every open, attach and move is kept in case_events
@@ -616,7 +627,7 @@ def open_case(body: models.CaseOpenRequest, conn: DbConn, who: Caller = scope("c
             add_case_event(conn, row["case_id"], "attached", row["state"], row["state"], None, now)
             return {**row, "opened": False, "disputes": disputes_of(conn, row["case_id"]),
                     **ticket_of(conn, row["case_id"])}
-        if body.reopen:  # the customer disputes the outcome of the last resolved case about this (blueprint 4.5)
+        if body.reopen:  # the customer disputes the outcome of the last resolved case about this
             row = conn.execute(
                 f"select {CASE_COLUMNS} from support.cases where customer_id = %s and order_id is not distinct "
                 "from %s and issue_type = %s and state = 'RESOLVED' order by updated_at desc, created_at desc "
@@ -672,7 +683,7 @@ def move_case(case_id: CaseId, body: models.CaseStateRequest, conn: DbConn,
         ).fetchone()
 
 
-# support: photos a customer sends with a claim (blueprint c13). kept cleaned and fingerprinted (photos.py); a case
+# support: photos a customer sends with a claim. kept cleaned and fingerprinted (photos.py); a case
 # takes a photo of its customer's; a read says whether the same picture came with another case before
 
 ATTACHMENT_COLUMNS = "attachment_id, customer_id, case_id, content_type, width, height, sha256, uploaded_at"
@@ -727,10 +738,14 @@ def get_attachment(attachment_id: AttachmentIdPath, conn: DbConn, who: Caller = 
                        "where attachment_id = %s and customer_id = %s", (attachment_id, who.customer_id)).fetchone()
     if row is None:
         raise not_found(f"photo {attachment_id} does not exist")
+    # the customer's own photo on another of their cases about the same order is that problem's, not another claim's
+    order = conn.execute("select order_id from support.cases where case_id = %s", (row["case_id"],)).fetchone()
     earlier = conn.execute(
-        "select customer_id, dhash from support.attachments where attachment_id <> %s and case_id is not null "
-        "and case_id is distinct from %s and uploaded_at <= %s",
-        (attachment_id, row["case_id"], row["uploaded_at"])).fetchall()
+        "select a.customer_id, a.dhash from support.attachments a join support.cases c using (case_id) "
+        "where a.attachment_id <> %s and a.case_id is distinct from %s and a.uploaded_at <= %s "
+        "and not (a.customer_id = %s and coalesce(c.order_id = %s, false))",
+        (attachment_id, row["case_id"], row["uploaded_at"], who.customer_id,
+         order["order_id"] if order else None)).fetchall()
     same = [e for e in earlier if photos.near_copy(e["dhash"], row["dhash"])]
     data = {**{k: v for k, v in row.items() if k not in ("data", "dhash")},
             "data_base64": base64.b64encode(row["data"]).decode("ascii"),
@@ -820,7 +835,7 @@ def record_outcome(request: Request, body: models.OutcomeRequest, key: KeyHeader
     return _act(request, conn, body.case_id, key, lambda now, tp: gateway.record_outcome(conn, who, body, key, now))
 
 
-# support: tickets (blueprint c23). hivemind opens one per case a person decides, and adds what the customer says
+# support: tickets. hivemind opens one per case a person decides, and adds what the customer says
 
 def _ticket_refused(exc: tickets.Refused) -> HTTPException:
     return HTTPException(status_code=exc.status, detail=exc.detail)

@@ -88,10 +88,10 @@ def test_a_store_miss_found_and_corroborated_passes_every_check(small_set, servi
                              "ticket"}
     assert g.metrics["model_calls"] >= 3  # the intake, the case lead, the reconciler (and any notes read)
     assert g.metrics["tokens"] > 0 and g.metrics["findings"] > 0
-    assert g.metrics["paid_paise"] == s.owed_paise  # phase 3: refunded alone, to the rupee
+    assert g.metrics["paid_paise"] == s.owed_paise  # refunded alone, to the rupee
 
 
-# the final database checks (phase 3) on records that are wrong
+# the final database checks on records that are wrong
 
 
 def paid(amount, basis, destination="source"):
@@ -504,7 +504,7 @@ def test_a_coupon_problem_beside_another_is_graded_on_its_own_part_of_the_reply(
     assert g.checks["also_conclusion"] == {"ok": True, "detail": "coupon_wrongly_rejected"}, g.checks
 
 
-# the photo set (phase 4: blueprint s18, the fraud-vs-refund demo)
+# the photo set (the fraud-vs-refund demo)
 
 
 def photo_chat(s, service, shop, model, tables):
@@ -629,7 +629,7 @@ def test_a_missing_item_is_never_asked_for_a_photo(small_set):
     assert photo_right(s, harness.Transcript("x"), [])[0] is None  # nothing asked, nothing sent: not graded
 
 
-# phase 4.4: false flags, and the reviewer check
+# false flags, and the reviewer check
 
 
 def test_false_flags_tell_honest_customers_from_ring_members_and_write_nothing(test_db_name, shop, records):
@@ -729,3 +729,17 @@ def test_with_the_reviewer_off_the_same_gated_case_is_paid_as_the_rules_allow(sm
     seen = _outcome(result.transcripts[0], result.grades[0])
     assert (seen["routes"], seen["paid_paise"], seen["review"], seen["money_ok"]) == (
         ["auto"], s.owed_paise, [], True)
+
+
+def test_a_reply_that_answers_and_still_asks_counts_as_a_question():
+    """before, only a reply's kind or its buttons said it asked: "hello" while our coupon question waited got the
+    greeting and the question after it, and the chat was graded as finished with hivemind still waiting"""
+    from types import SimpleNamespace
+
+    kept = {2: {"meta": {"pending": {"asks": "coupon_code", "case_type": "offers_coupons"}}}, 3: {"meta": {}}}
+    service = SimpleNamespace(deps=SimpleNamespace(store=SimpleNamespace(message=lambda cid, seq: kept.get(seq))))
+    out = harness.Transcript("s", conversation_id="c")
+    assert harness._kept(service, out, {"seq": 2}).get("pending")
+    assert not harness._kept(service, out, {"seq": 3}).get("pending")
+    assert harness._kept(service, out, {"seq": 4}) == {}
+    assert "person_asks" in harness.ASKS

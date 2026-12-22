@@ -1,6 +1,6 @@
-"""the single-agent baseline of blueprint part b.6 (record 003's reopen test): one model with every read hivemind's
+"""the single-agent baseline of the b.6 comparison: one model with every read hivemind's
 investigators have, used one step at a time, then its own conclusion. no case lead, no validator, no quarantined
-reader, no reconciler: the shape record 003 rejected, kept only to compare against.
+reader, no reconciler: a shape hivemind does not use, kept only to compare against.
 
 it gets the same first message as hivemind and the same access (a case token with the same scopes), and must end
 with the same kind of conclusion (each claimed item's status, citing the reads it rests on, and a verdict), so the

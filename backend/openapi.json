@@ -1768,6 +1768,85 @@
         }
       }
     },
+    "/v1/catalog/products": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "every product the business sells: its name and brand",
+        "operationId": "listProducts",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        }
+      }
+    },
     "/v1/cases": {
       "post": {
         "tags": [
@@ -4306,7 +4385,7 @@
             "type": "integer",
             "minimum": 0.0,
             "title": "Same Customer",
-            "description": "photos on this customer's other cases that are the same picture"
+            "description": "photos on this customer's cases about other orders that are the same picture (a case about this photo's order is the same problem)"
           },
           "other_customers": {
             "type": "integer",
@@ -6059,6 +6138,58 @@
         "title": "Problem",
         "description": "rfc 9457 problem details."
       },
+      "Product": {
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "title": "Product Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "the product's name, without its brand or pack size"
+          },
+          "brand": {
+            "type": "string",
+            "title": "Brand"
+          },
+          "category": {
+            "type": "string",
+            "title": "Category"
+          }
+        },
+        "type": "object",
+        "required": [
+          "product_id",
+          "name",
+          "brand",
+          "category"
+        ],
+        "title": "Product"
+      },
+      "ProductsResponse": {
+        "properties": {
+          "evidence_id": {
+            "type": "string",
+            "title": "Evidence Id",
+            "description": "ev_ + the first 32 hex characters of the sha-256 of the body without this field"
+          },
+          "products": {
+            "items": {
+              "$ref": "#/components/schemas/Product"
+            },
+            "type": "array",
+            "title": "Products",
+            "description": "every product the business sells"
+          }
+        },
+        "type": "object",
+        "required": [
+          "evidence_id",
+          "products"
+        ],
+        "title": "ProductsResponse"
+      },
       "PromotionEvaluationResponse": {
         "properties": {
           "evidence_id": {
@@ -7601,7 +7732,8 @@
           },
           "can_cancel": {
             "type": "boolean",
-            "title": "Can Cancel"
+            "title": "Can Cancel",
+            "description": "a cancellation case whose order the business would still cancel"
           }
         },
         "type": "object",

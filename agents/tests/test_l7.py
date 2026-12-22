@@ -1,4 +1,4 @@
-"""l7 fault injection (blueprint 11.1): while hivemind works a case, the business makes one fault through its fault
+"""l7 fault injection: while hivemind works a case, the business makes one fault through its fault
 switch, at each of its calls in turn: busy (503), no answer, the answer lost after the work, the work done twice, and
 the business down from that call to the end of the message. then the business is back, the sweep runs twice, and the
 customer writes once more. three cases: a missing item refunded, a cancellation, and a ring claim that goes to a

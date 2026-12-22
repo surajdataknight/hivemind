@@ -227,7 +227,7 @@ def test_identity_accepts_a_good_session_and_mints_a_short_case_token():
     assert claims["sub"] == "CUST-00042" and claims["conv"] == "conv_1" and claims["scopes"] == identity.scopes
     assert 0 < claims["exp"] - claims["iat"] <= 30 * 60
     assert {"payments:read:self", "inventory:read", "history:read:self", "risk:read"} <= set(identity.scopes)
-    assert "media:read:self" not in identity.scopes  # the media analyst comes in phase 4
+    assert "media:read:self" not in identity.scopes  # the media analyst has its own scope
 
 
 @pytest.mark.parametrize("token", [
@@ -767,6 +767,9 @@ class Shop:
     def trip(self, order_id):
         return self._trip
 
+    def products(self):
+        return []
+
     def clock(self):
         return {"now": self.now}
 
@@ -1033,7 +1036,7 @@ def test_every_job_has_a_model_and_names_are_in_one_file():
     assert models.job("communicator").model == "gemini-3.5-flash-lite"
     assert models.key_envs == {"google": "GEMINI_API_KEY", "groq": "GROQ_API_KEY",
                                "nvidia": "NVIDIA_API_KEY"}
-    assert models.job("case_lead").model == "openai/gpt-oss-120b"  # the case lead (013, since 2026-11-13)
+    assert models.job("case_lead").model == "openai/gpt-oss-120b"  # the case lead since 2026-11-13
     with pytest.raises(KeyError):
         models.job("no_such_job")
     with pytest.raises(ValueError):

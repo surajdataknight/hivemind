@@ -1,7 +1,7 @@
 """hivemind's own records of a case, in postgres (agent schema): the run lease, the evidence ledger and the
 findings on the case board. one store per run, on one connection, opened at the first use.
 
-- lease: one run per case (blueprint c4). it runs out by itself, so a run that died does not hold a case for ever;
+- lease: one run per case. it runs out by itself, so a run that died does not hold a case for ever;
   the fencing number grows with every new holder, and a finding written with an old number is refused.
 - evidence ledger: every read made for a case, under that case, with a hash of what came back.
 - findings: the board's findings as they were posted, for anyone reading the case after the run.
@@ -23,7 +23,7 @@ from psycopg.types.json import Jsonb
 from hivemind_agents import evidence
 from hivemind_agents.contracts import FactSheet, Finding, Lease
 
-LEASE_TTL = timedelta(minutes=2)  # a run takes seconds; the blueprint's case budget is 60 s
+LEASE_TTL = timedelta(minutes=2)  # a run takes seconds; a case's budget is 60 s
 SOURCE = "simulated-business"
 
 

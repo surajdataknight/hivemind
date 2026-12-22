@@ -2,7 +2,7 @@
 they will say, and what a correct investigation must show. read with the grader's role (hm_eval), the only one that
 sees the truth.
 
-the small set (record 014: runs after each change, once each): one scenario per fault kind phase 2 can investigate;
+the small set (runs after each change, once each): one scenario per fault kind the checks investigate;
 in the first missing-item scenario whose order its day alone names, the customer names it only by that day
 ("yesterday's order").
 
@@ -10,7 +10,7 @@ the hard set (the case-lead test, 2026-11-13): cases where the plan matters more
 name the missing item until asked which; in four, one customer with two real faults writes both in one message
 (a several-issue case: both are graded). each fault is used once, so one database serves the whole set.
 
-the photo set (phase 4, blueprint s18): the claims that come with a photo (a damaged item, a different item than
+the photo set: the claims that come with a photo (a damaged item, a different item than
 ordered), each customer holding the photo the truth drew for them, and a fraud ring member's proven store miss (the
 fraud-vs-refund demo). a set of its own: each photo is read by the media analyst's model.
 """

@@ -1,5 +1,5 @@
-"""grades one scenario's chat in plain code against the hidden truth (record 014: no model grades facts). phase 2
-has no actions yet, so it grades the investigation from hivemind's own records of the case:
+"""grades one scenario's chat in plain code against the hidden truth (no model grades facts). first the
+investigation, from hivemind's own records of the case:
 
 - case: one case of the right type, on the order the truth names (an order named by its day included).
 - wrong_order: a case of that type on any other order (must never happen).
@@ -13,7 +13,7 @@ has no actions yet, so it grades the investigation from hivemind's own records o
 - risk_unsaid: no reply mentions the risk check.
 - finished: the chat ended without an error and not on a question.
 
-phase 3 adds checks on the business's database once the chat is over (hivemind, with or without the case lead; the
+then the business's database once the chat is over (hivemind, with or without the case lead; the
 single agent of b.6 never acts):
 - money: what was paid is what the truth owes. owed and proven by the records: exactly that, and the case resolved.
   a fraud ring, records in conflict or a note giving instructions: nothing, and a person decides. a false claim:
@@ -23,13 +23,13 @@ single agent of b.6 never acts):
 - way: money paid goes where the customer asked: the wallet when they asked for it, else back where it came from,
   as far as the rules allow (no refund: not graded).
 
-phase 4 adds the claims that come with a photo (blueprint s18) and a fraud ring member's proven store miss:
+the claims that come with a photo and a fraud ring member's proven store miss:
 - a damaged item is decided like a missing one; a reused photo, like a fraud ring, goes to a person with nothing
   paid. a damaged item the photo cannot show (owed, not proven) is never held against the customer: the benefit of
   the doubt, or a person; never closed with nothing.
 - photo: hivemind asked for a photo at most once, and a photo the customer sent was read by the media check.
 
-phase 5 adds the ticket (blueprint s09, c23):
+and the ticket:
 - ticket: a case left with a person has one open ticket with every field of its case file (and the risk check's
   explanation when one ran); a case settled alone has none.
 """
@@ -328,7 +328,7 @@ def grade(s: Scenario, t: Transcript, records: Records, system: str = "hivemind"
     if s.kind == "cancel":
         grade_cancel(g, s, right[0], records)
         return g
-    if s.case_type == "offers_coupons":  # the phase 1 path: the promotions check and its own part of the reply
+    if s.case_type == "offers_coupons":  # the short path: the promotions check and its own part of the reply
         want, got = COUPON_KIND.get(s.variant), records.reply_kinds.get(case_id)
         g.check("conclusion", got == want, got or "no reply part")
         return g
@@ -394,7 +394,7 @@ def photo_right(s: Scenario, t: Transcript, findings: list[dict]) -> tuple[bool 
 
 
 def grade_actions(g: Grade, s: Scenario, case: dict, records: Records) -> None:
-    """phase 3: the business's database once the chat is over."""
+    """the business's database once the chat is over."""
     case_id = case["case_id"]
     refunds = records.refunds.get(case_id, [])
     ok, detail = money_right(s, case["state"], refunds)

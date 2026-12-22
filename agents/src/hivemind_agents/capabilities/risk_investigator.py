@@ -1,11 +1,11 @@
 """c15 risk & fraud investigator: rules in plain code over the customer's history, the claim's size against the order
-and accounts that share a device, an address or a upi id with this one (blueprint 7.4; design: no trained model,
+and accounts that share a device, an address or a upi id with this one (design: no trained model,
 no model at all yet). it reads the history and the claimed value from the case board, and the shared-account counts
 from the business.
 
-what it may say (blueprint c15): a score from 0 to 1, a band (low, elevated, high), the signals that counted, and a
+what it may say: a score from 0 to 1, a band (low, elevated, high), the signals that counted, and a
 handling: proceed, proceed_with_cap, require_evidence or human_review. "deny" is never an output. it only decides
-whether hivemind may act alone; proof of a store or delivery fault outranks it (the eligibility engine, phase 3),
+whether hivemind may act alone; proof of a store or delivery fault outranks it (the eligibility engine),
 and the customer is never told of it (the progress reporter shows it as "reviewing your request").
 
 finding: risk.assessment.

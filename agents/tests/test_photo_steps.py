@@ -1,4 +1,4 @@
-"""the photo steps on their own, with no database: what the media analyst (blueprint c13) keeps of a model's reading
+"""the photo steps on their own, with no database: what the media analyst keeps of a model's reading
 and what it asks, a photo sent to google and never to groq, the cross-checks a photo makes, the router's photo
 reasons, the media check in the plan, intake and triage on a photo, and the words of a damaged item paid. the model is
 scripted, so these tests check what hivemind keeps of an answer, not how well a model sees."""
@@ -101,6 +101,9 @@ class Backend:
 
     def order(self, order_id):
         return {"order_id": order_id, "lines": LINES, "evidence_id": "ev_order"}
+
+    def products(self):
+        return []
 
     def photo(self, attachment_id):
         self.read.append(attachment_id)
@@ -429,7 +432,7 @@ def test_photos_sent_with_a_message_go_with_its_first_problem_a_photo_is_for():
 @pytest.mark.parametrize("issue, wanted", [
     (Issue(case_type="quality", order_id=ORDER), True),
     (Issue(case_type="item_missing_or_wrong", order_id=ORDER, wrong_item=True), True),
-    (Issue(case_type="item_missing_or_wrong", order_id=ORDER), False),  # a missing item: phase 5's open point
+    (Issue(case_type="item_missing_or_wrong", order_id=ORDER), False),  # a missing item: no photo
     (Issue(case_type="quality", order_id=ORDER, photo_ids=["ATT-A"]), False),
     (Issue(case_type="quality", order_id=ORDER, photo_asked=True), False),
     (Issue(case_type="where_is_my_order", order_id=ORDER), False),

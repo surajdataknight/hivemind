@@ -1,4 +1,4 @@
-"""tickets (blueprint c23, the business's side) and the customer care executive's console.
+"""tickets (the business's side) and the customer care executive's console.
 
 - one ticket per case (a unique index): hivemind opens it with the case file it hands over; opening it again updates
   it, and a case reopened after its ticket was decided opens the same ticket again.
@@ -6,7 +6,7 @@
   "taken up" when nothing is owed), rejects with a reason the customer can be told, or asks the customer a question.
   an approval is a row the business keeps (actions.approvals): bound to the case, the remedy, the parts and their
   amounts, single use, with an expiry on the business's clock. the action gateway acts on a person's case only
-  with it (blueprint 5.9).
+  with it.
 - each decision, and each refund the payment gateway settles, writes an outbox event in the same database step;
   hivemind reads them in order (`events`) and resumes the case.
 - every change is kept as a ticket event, in order.
@@ -32,7 +32,7 @@ APPROVAL_TTL = timedelta(hours=72)
 # what the executive may give as the reason for turning a claim down; hivemind tells the customer in its own fixed
 # words, never the executive's
 REJECT_REASONS = ("records_show_it_arrived", "records_show_no_fault", "already_put_right", "cannot_be_confirmed")
-# a question to the customer goes into the chat: it must not accuse (blueprint 7.4)
+# a question to the customer goes into the chat: it must not accuse
 ACCUSING = re.compile(r"(?i)\b(risk\w*|fraud\w*|suspicio\w*|scor(e|es|ed|ing)|flagged|abus\w*|blacklist\w*|"
                       r"lie|lying|liar|fake)\b")
 TICKET_COLUMNS = ("ticket_id, case_id, status, priority, summary, reason, handoff, risk_explanation, decision, "
@@ -281,7 +281,16 @@ def ticket_view(conn: psycopg.Connection, ticket_id: str) -> dict | None:
                            "where case_id = %s order by seq", (row["case_id"],)).fetchall()
     return {**row, "case": case, "events": history, "decision_records": records,
             "claimable": claimable(conn, case, row["handoff"]) if row["status"] == "OPEN" else [],
-            "can_cancel": case["issue_type"] == "cancellation"}
+            "can_cancel": can_cancel(conn, case)}
+
+
+def can_cancel(conn: psycopg.Connection, case: dict) -> bool:
+    """the console offers to cancel only an order the business would still cancel with a person's approval: once it
+    has left the store the cancel would be refused."""
+    if case["issue_type"] != "cancellation" or case["order_id"] is None:
+        return False
+    order = conn.execute("select status from orders.orders where order_id = %s", (case["order_id"],)).fetchone()
+    return order is not None and order["status"] in CANCELLABLE
 
 
 def ticket_list(conn: psycopg.Connection, which: str, limit: int) -> list[dict]:

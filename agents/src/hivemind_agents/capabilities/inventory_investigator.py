@@ -31,7 +31,8 @@ def run(task: Task, check: CheckInput) -> CheckResult:
     placed = at(order["placed_at"])
     packed_at = when.get("PACKED") or when.get("PACKING") or placed
 
-    named = items.claimed_lines(check.issue.items_mentioned, order["lines"])[0] if check.issue else []
+    named = (items.claimed_lines(check.issue.items_mentioned, order["lines"], items.sold_names(check.backend))[0]
+             if check.issue else [])
     found = []
     missing = {m["sku"]: m for m in scans["missing_scans"]}
     for sku, gap in missing.items():

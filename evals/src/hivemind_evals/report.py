@@ -201,6 +201,9 @@ def samples(rows: list[dict]) -> dict:
     return out
 
 
+JUDGE_AGREES = 0.8  # the share of the user's own marks the tone judge must agree with before its marks count
+
+
 def gates(summary: dict, judge: dict | None = None, load: dict | None = None) -> list[dict]:
     """the gates the runs can show; l1, l4, l6 and l7 are their own pytest runs."""
     out = []
@@ -238,5 +241,6 @@ def gates(summary: dict, judge: dict | None = None, load: dict | None = None) ->
     gate("L8", "cost per chat ₹0 (free tiers only)", True, "₹0")
     if judge is not None:
         a = judge.get("agreement")
-        gate("L9", "judge agrees with the user's marks ≥ 0.8", None if a is None else a >= 0.8, a)
+        gate("L9", f"judge agrees with the user's marks ≥ {JUDGE_AGREES}", None if a is None else a >= JUDGE_AGREES,
+             a)
     return out

@@ -14,6 +14,8 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter
 from opentelemetry.trace import Span, Status, StatusCode
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 
+from hivemind_agents.run_notes import RunNotes
+
 PROJECT = "hivemind"
 _propagator = TraceContextTextMapPropagator()
 
@@ -40,6 +42,8 @@ class Tracer:
     def __init__(self, provider: TracerProvider):
         self.provider = provider
         self._tracer = provider.get_tracer("hivemind_agents")
+        self.notes = RunNotes()  # how each message ran, saved with its answer
+        provider.add_span_processor(self.notes)
 
     @contextmanager
     def span(self, name: str, kind: str, attributes: dict[str, Any] | None = None) -> Iterator[Span]:

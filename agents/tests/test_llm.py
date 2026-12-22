@@ -8,7 +8,7 @@ from hivemind_agents.llm import (BUSY_WAITS, DAY_REST_S, FAILS_TO_REST, FULL, FU
                                  AllUsedUp, Completion, GoogleClient, LLMUnavailable, MinuteFull, ModelRouter,
                                  ProviderBusy, ProviderTimeout, QuotaUsedUp)
 
-# the case lead's model and its fallback when busy, as models.toml names them (record 013)
+# the case lead's model and its fallback when busy, as models.toml names them
 LEAD = settings.load_models().job("case_lead").model
 FALLBACK = settings.load_models().job("case_lead").fallback
 

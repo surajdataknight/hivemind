@@ -135,8 +135,9 @@ def label_calls(model: "ScriptedModel") -> int:
 
 def side_calls(model: "ScriptedModel") -> int:
     """the model calls a case makes besides the intake, the case lead and the reply: the notes read, the
-    reconciler's sheets and the resolution planner's choices."""
-    return sum(1 for c in model.calls if c["kind"] in ("label", "reconcile"))
+    reconciler's sheets, and a person's ticket (its summary and risk note), which count with the message that
+    handed the case over."""
+    return sum(1 for c in model.calls if c["kind"] in ("label", "reconcile", "summary", "risk_note"))
 
 
 def calls_of(model: "ScriptedModel", kind: str) -> list[dict]:
