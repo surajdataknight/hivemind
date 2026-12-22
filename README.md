@@ -170,7 +170,7 @@ retry rules and a fallback chain.
 | case lead; reconciler and resolution planner on complex cases | Groq `openai/gpt-oss-120b` (when busy: NVIDIA `minimaxai/minimax-m3.1-flash`, then the Google chain) |
 | independent reviewer | Groq `openai/gpt-oss-120b` (when busy: Google `gemma-4-31b-it`) |
 | media analyst | Google `gemini-3.6-flash` |
-| simulated customer (evaluation only) | Groq `openai/gpt-oss-20b` |
+| simulated customer (evaluation only) | NVIDIA `nvidia/nemotron-3-ultra-550b-a55b` (when busy or slow: Groq `openai/gpt-oss-20b`) |
 | tone judge (evaluation only) | Groq `openai/gpt-oss-120b` |
 
 A busy model sends the call at once to the next model in the job's chain. A model that fails 5 tries in a row is passed
@@ -317,7 +317,7 @@ uv run --env-file .env hm-evals reviewer-planted   # the reviewer on real propos
 The report covers routing, each part's own checks, check selection precision, check execution, policy violations
 (with rupees over and under), error propagation, handoffs, repeated checks, tokens per job and latency per tier.
 
-Runs spend free daily quota and send made-up chats to Google and Groq, and to NVIDIA when Groq is busy. Reports go
+Runs spend free daily quota and send made-up chats to Google, Groq and NVIDIA. Reports go
 to `evals-*` files (git-ignored). `flags`, `load`, `spot-check`, `suite-scenarios` and `suite-report` use no model.
 
 ## Layout

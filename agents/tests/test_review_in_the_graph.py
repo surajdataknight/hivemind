@@ -158,8 +158,9 @@ def test_a_disputed_claim_is_worked_again_and_a_second_dispute_goes_to_a_person(
     third = chat.say(f"I still say the coriander was missing from {fault['order_id']}!")
     assert (third["message"]["kind"], third["case_state"]) == ("waiting_for_person", "AWAITING_HUMAN")
     assert third["message"]["text"] == replies.with_a_person("item_missing_or_wrong")
-    # intake, then the ticket's handoff summary: no plan, no check, no review
-    assert [c["kind"] for c in model.calls[calls_before:]] == ["generate", "summary"]
+    # intake, then the ticket's handoff summary and the note on the risk its first look found: no plan, no check,
+    # no review
+    assert [c["kind"] for c in model.calls[calls_before:]] == ["generate", "summary", "risk_note"]
     assert events_of(rows, case["case_id"])[-1] == ("moved", "AWAITING_HUMAN", "second_dispute")
     assert len(refunds_of(rows, case["case_id"])) == 1
 

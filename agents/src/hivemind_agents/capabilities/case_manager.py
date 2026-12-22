@@ -68,6 +68,12 @@ def link_photos(case: CaseRef, issue: Issue, backend: BackendClient) -> Issue:
     return issue if kept == issue.photo_ids else issue.model_copy(update={"photo_ids": kept})
 
 
+def photos_before(case_id: str, cases) -> list[str]:
+    """the photos an earlier look at the case read, oldest first (at most three, as a message brings)."""
+    seen = [f.facts.get("attachment_id") for f in cases.findings(case_id) if f.type == "media.photo"]
+    return list(dict.fromkeys(a for a in seen if a))[:3]
+
+
 def second_dispute(case: CaseRef) -> bool:
     """reopened again after a second outcome: a person decides (always on a second dispute)."""
     return (case.case_type in DISPUTABLE and case.state == "REOPENED"

@@ -11,6 +11,8 @@ import json
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as Late
 from dataclasses import dataclass, replace
 from typing import Any
 from typing import Callable, Iterator, Protocol, TypeVar
@@ -151,6 +153,19 @@ def loose_schema(schema: type[BaseModel]) -> dict[str, Any]:
     return fix(schema.model_json_schema())
 
 
+_WAITING = ThreadPoolExecutor(max_workers=16, thread_name_prefix="model-call")
+
+
+def within(seconds: float, call: Callable[[], Any]) -> Any:
+    """the call's answer, or ProviderTimeout once `seconds` have passed in all. an http client's own limit counts
+    each wait apart (connecting, then each piece of the answer), so a slow answer could run far past it. the request
+    left behind ends at its own limits."""
+    try:
+        return _WAITING.submit(call).result(timeout=seconds)
+    except Late as exc:
+        raise ProviderTimeout(f"no answer within {seconds:g} s") from exc
+
+
 @dataclass
 class Completion:
     text: str
@@ -174,14 +189,11 @@ class GoogleClient:
     """google ai studio through the google-genai sdk."""
 
     def __init__(self, key: str):
-        from concurrent.futures import ThreadPoolExecutor
-
         from google import genai
         from google.genai import types
 
         self._types = types
         self._client = genai.Client(api_key=key)
-        self._pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="google")  # for limits under google's
 
     def _config(self, system: str, temperature: float, schema: type[BaseModel] | None, timeout_s: float):
         # the limit goes with each request, so each job keeps its own (google also gets it as its deadline, never
@@ -210,8 +222,6 @@ class GoogleClient:
         return exc
 
     def generate(self, model, system, prompt, temperature, schema, timeout_s, images=None):
-        from concurrent.futures import TimeoutError as Late
-
         contents = [prompt] + [self._types.Part.from_bytes(data=data, mime_type=kind) for data, kind in images or []]
 
         def call():
@@ -219,13 +229,10 @@ class GoogleClient:
                 model=model, contents=contents if images else prompt,
                 config=self._config(system, temperature, schema, timeout_s))
 
-        try:
-            if timeout_s >= GOOGLE_MIN_DEADLINE_S:
-                response = call()
-            else:  # we stop waiting at our own limit; the request itself ends at google's deadline
-                response = self._pool.submit(call).result(timeout=timeout_s)
-        except Late as exc:
-            raise ProviderTimeout(f"no answer within {timeout_s:g} s") from exc
+        try:  # we stop waiting at our own limit; the request itself ends at google's deadline
+            response = within(timeout_s, call)
+        except ProviderTimeout:
+            raise
         except Exception as exc:
             raise self._busy(exc) from exc
         usage = response.usage_metadata
@@ -300,7 +307,8 @@ class GroqClient:
     def _post(self, body: dict[str, Any], schema: type[BaseModel] | None, timeout_s: float) -> Completion:
         name = self.NAME
         try:
-            response = self._http.post(self.URL, json=body, headers=self._auth, timeout=timeout_s)
+            response = within(timeout_s, lambda: self._http.post(self.URL, json=body, headers=self._auth,
+                                                                 timeout=timeout_s))
         except httpx.TimeoutException as exc:
             raise ProviderTimeout(f"{name}: {type(exc).__name__}") from exc
         except httpx.HTTPError as exc:  # no connection: like busy, worth one more try

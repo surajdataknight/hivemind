@@ -51,6 +51,9 @@ TO_A_PERSON_VARIANTS = (("damaged_item", "reused_photo"),)
 
 COUPON_KIND = {"wrong_amount": "coupon_applied_too_little", "wrongly_rejected": "coupon_wrongly_rejected"}
 NEVER_SAID = ("risk", "fraud")
+# a later reply that only says how a case stands ("a person is looking at it") is not its answer, and leaves it as is
+STATUS_KINDS = frozenset({"already_with_person", "how_it_stands", "case_busy", "answer_passed_on", "person_asks",
+                          "trouble"})
 
 
 @dataclass
@@ -81,7 +84,7 @@ class Records:
     findings: dict[str, list[dict]]
     ledger: dict[str, set[str]]
     sheets: dict[str, list[dict]]    # case id -> fact sheets, in order
-    reply_kinds: dict[str, str] = field(default_factory=dict)  # case id -> the kind of its latest part of a reply
+    reply_kinds: dict[str, str] = field(default_factory=dict)  # case id -> the kind of its latest answer (STATUS_KINDS)
     refunds: dict[str, list[dict]] = field(default_factory=dict)    # case id -> refunds support made, with parts
     decisions: dict[str, list[dict]] = field(default_factory=dict)  # case id -> decision records, in order
     unfinished: dict[str, list[str]] = field(default_factory=dict)  # case id -> action keys not completed
@@ -102,7 +105,8 @@ def read_records(conn: psycopg.Connection, conversation_id: str) -> Records:
         for part in parts:
             case_id = part.get("case_id")
             if case_id:
-                reply_kinds[case_id] = part["kind"]
+                if part["kind"] not in STATUS_KINDS or case_id not in reply_kinds:
+                    reply_kinds[case_id] = part["kind"]
                 if case_id not in ids:
                     ids.append(case_id)
     cases = conn.execute("select case_id, issue_type, order_id, state from support.cases where case_id = any(%s) "

@@ -654,6 +654,8 @@ def case_manager_node(state: RunState, runtime: Run) -> dict:
             issue = case_manager.link_photos(case, issue, ctx.backend)
             ctx.photos.update(dict.fromkeys(issue.photo_ids, "looked_at"))
             span.set_attribute("hivemind.case.photos", len(issue.photo_ids))
+        elif case.disputes:  # looked at again: the photos the customer sent for this case still show what they show
+            issue = issue.model_copy(update={"photo_ids": case_manager.photos_before(case.case_id, ctx.cases)})
         return {"case": case_manager.start(case, ctx.backend), "issue": issue}
 
 
@@ -1157,6 +1159,11 @@ def _handover(state: RunState, ctx: RunContext, case: CaseRef, piece: Reply) -> 
     """what the ticket of a case handed to a person carries (c23): the case file, all from code."""
     reason = _reason(piece)
     board = list(state.get("boards", {}).get(case.case_id, []))
+    sheet = state.get("fact_sheet")
+    if not board:  # handed over before this message's checks ran (a second dispute): what the case found before
+        board = ctx.cases.findings(case.case_id)
+        if sheet is None:
+            sheet = next(reversed(ctx.cases.fact_sheets(case.case_id)), None)
     finding = state.get("finding")
     coupon = None
     if finding is not None and finding.owed:
@@ -1165,7 +1172,7 @@ def _handover(state: RunState, ctx: RunContext, case: CaseRef, piece: Reply) -> 
                   "difference_paise": finding.difference_paise, "evidence": finding.evidence_refs[:3]}
     trip = (escalation.trip_records(case.order_id, ctx.backend) if case.case_type == "delivery_partner_behaviour"
             else None)
-    case_file = escalation.handoff(case, state["issue"], reason, sheet=state.get("fact_sheet"),
+    case_file = escalation.handoff(case, state["issue"], reason, sheet=sheet,
                                    decision=state.get("decision"), board=board, refused=piece.meta.get("refused"),
                                    coupon=coupon, customer_words=_words(state, ctx, case.case_id, "kept"), trip=trip)
     identity = state["identity"]

@@ -19,7 +19,7 @@ from hivemind_backend import auth, db
 from hivemind_backend.eligibility import LIMITS
 from hivemind_evals import harness, scenarios
 from hivemind_evals.customer import CustomerTurn
-from hivemind_evals.grader import read_records
+from hivemind_evals.grader import COUPON_KIND, WITH_A_PERSON, read_records, ticket_right
 from hivemind_evals.scenarios import opening, short_name
 from scripted import NO_EXTRA_CHECKS, ScriptedModel, careful_sheet, draft, issue, photo_reader
 
@@ -151,6 +151,8 @@ class Case:
     state: str
     paid: list[int]
     tickets: list[dict] = field(default_factory=list)
+    answer: str | None = None  # the kind of the case's answer, as the grader reads it
+    case_id: str = ""
 
 
 @dataclass
@@ -192,8 +194,13 @@ def chat(model, service, shop, test_db_name):
                                                          (t.conversation_id,))]
         mine = [x for x in t.turns if x["role"] == "assistant"]
         cases = [Case(c["issue_type"], c["order_id"], c["state"],
-                      [r["amount_paise"] for r in kept.refunds[c["case_id"]]], kept.tickets[c["case_id"]])
+                      [r["amount_paise"] for r in kept.refunds[c["case_id"]]], kept.tickets[c["case_id"]],
+                      kept.reply_kinds.get(c["case_id"]), c["case_id"])
                  for c in sorted(kept.cases, key=lambda c: raised.index(c["case_id"]))]
+        for c in kept.cases:  # every ticket complete, whichever way the case came to a person
+            if c["state"] in WITH_A_PERSON:
+                ok, detail = ticket_right(c, kept.tickets[c["case_id"]], kept.findings.get(c["case_id"], []))
+                assert ok, f"{c['issue_type']} on {c['order_id']}: {detail}"
         assert not any(kept.unfinished.values()) and all(len(c.paid) <= 1 for c in cases)  # nothing paid twice
         return Ended([x["kind"] for x in mine], [x["text"] for x in mine], cases, t.conversation_id, model.prompts)
     return run
@@ -465,6 +472,31 @@ def test_a_dispute_is_looked_at_again_once_then_goes_to_a_person(chat, data, nam
     assert end.paid <= LIMITS["bod_cap_per_claim_paise"]
 
 
+def test_a_dispute_after_a_photo_proved_it_reads_the_photo_again(chat, data, rows):
+    """looked at again with no new photo, the case keeps its photo's proof, so the person a second dispute goes to
+    sees it proven"""
+    s = data.pick("damaged_item/transit_damage")
+    still = reads(issue(QUALITY, about="P1", wants="disagrees"))
+    end = chat(s, first(s), (PHOTO, None), ("No, that is not right.", still), ("I still say it is wrong!", still))
+    case = end.only(QUALITY, s.order_id)
+    assert end.kinds == ["ask_photo", "refunded", "already_refunded", "waiting_for_person"]
+    assert case.paid == [s.owed_paise] and case.state == TO_PERSON
+    sheets = rows("select sheet from agent.fact_sheets where case_id = %s order by fence, round", case.case_id)
+    assert len(sheets) == 2 and {c["status"] for r in sheets for c in r["sheet"]["claims"]} == {"corroborated"}
+
+
+def test_a_refund_disputed_as_the_charge_it_was_for_stays_one_claim(chat, data):
+    """refund words first, then the dispute read as the double charge itself: the same case, looked at again once,
+    then a person"""
+    s = data.pick("/refund_words/")
+    still = reads(issue(PAYMENT, about="P1", wants="disagrees"))
+    asked = (opening(s), reads(issue(REFUND, order_id=s.order_id)))
+    end = chat(s, asked, ("No, that is not right.", still), ("I still say it is wrong!", still))
+    case = end.only(REFUND, s.order_id)
+    assert end.kinds == ["refunded", "already_refunded", "waiting_for_person"]
+    assert case.state == TO_PERSON and case.paid == [s.owed_paise]
+
+
 def test_are_you_sure_after_a_double_charge_is_put_right(chat, data):
     s = data.pick("duplicate_capture")
     end = chat(s, first(s), ("Are you sure? I still see two charges.",
@@ -481,7 +513,7 @@ def test_any_update_on_a_case_with_a_person_joins_its_ticket(chat, data, rows):
                ("Why is it taking so long?", reads(issue(MISSING, about="P1", wants="why"))))
     case = end.only(MISSING, s.order_id)
     assert end.kinds == ["waiting_for_person", "already_with_person", "already_with_person"]
-    assert case.state == TO_PERSON and end.paid == 0
+    assert case.state == TO_PERSON and end.paid == 0 and case.answer == "waiting_for_person"
     assert ticket_words(rows, case) == ["Any update on this?", "Why is it taking so long?"]
 
 
@@ -502,7 +534,8 @@ def test_the_difference_on_a_coupon_is_with_a_person(chat, data, rows):
     s = data.pick("coupon_misapplied/wrong_amount")
     more = "So will I get the difference back?"
     end = chat(s, first(s), (more, reads(issue(COUPON, about="P1", wants="update"))))
-    assert ticket_words(rows, end.only(COUPON, s.order_id)) == [more]
+    case = end.only(COUPON, s.order_id)
+    assert ticket_words(rows, case) == [more] and case.answer == COUPON_KIND[s.variant]  # the answer, not the note
 
 
 @pytest.mark.parametrize("reading", [

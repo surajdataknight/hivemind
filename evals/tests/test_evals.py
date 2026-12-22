@@ -291,6 +291,21 @@ def test_a_chat_that_ends_on_a_question_is_not_finished(small_set, service, shop
     assert g.checks["finished"]["ok"] is False and t.questions == 1
 
 
+def test_a_first_message_marked_done_is_still_sent(small_set, service, shop, model):
+    """nothing is answered before the first message, so a customer's model that marks it its last is not believed"""
+    s = small_set["missing_item/store_miss"]
+    model.intakes.append(draft(issues=[issue(s.case_type, order_id=s.order_id, items=written(s))],
+                               sentiment="negative"))
+    model.intakes.append(NO_EXTRA_CHECKS)
+
+    class Hasty(ScriptedCustomer):  # says the problem and marks it done at once
+        def next(self, transcript):
+            return CustomerTurn(message=opening(self.s), done=True) if not transcript else CustomerTurn(done=True)
+
+    t = harness.run_chat(s, Hasty(s), service, shop)
+    assert t.customer_error is None and [x["role"] for x in t.turns] == ["customer", "assistant"]
+
+
 def test_a_customer_whose_model_fails_mid_question_leaves_the_scenario_not_run(small_set, service, shop, model,
                                                                                records):
     from hivemind_evals.runner import Result

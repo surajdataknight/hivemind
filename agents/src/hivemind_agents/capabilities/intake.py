@@ -572,8 +572,10 @@ def with_photos(result: IntakeV1, photos: list[str] | None) -> IntakeV1:
 
 
 def _one_claim(said: str, problem: str) -> bool:
-    """a reading of kind `said` is about a problem of kind `problem`: the same kind, or money back for it."""
-    return said == problem or (said == "refund" and problem in MONEY_TYPES and problem != "cancellation")
+    """a reading of kind `said` is about a problem of kind `problem`: the same kind, or money back for it, either
+    way round (a refund asked for a charge, or the charge named when the refund was asked for)."""
+    kinds = {said, problem}
+    return said == problem or ("refund" in kinds and kinds - {"refund"} <= set(MONEY_TYPES) - {"cancellation"})
 
 
 def _follow(p: Problem, wants: str) -> Issue:

@@ -109,7 +109,7 @@ def run_chat(scenario: Scenario, customer: Customer, service: ChatService, shop,
                 # a customer who ends before saying anything: no chat to grade, so it runs again
                 out.customer_error = "NothingSaid: the simulated customer ended before its first message"
                 break
-            if turn.done and not turn.press:
+            if turn.done and not turn.press and out.turns:  # nothing is answered before the first message
                 break
             chip = next((c for c in chips if turn.press and turn.press in (c["text"], c["label"])), None)
             text = chip["text"] if chip else (turn.message or turn.press or "").strip()

@@ -178,13 +178,18 @@ chain = "lite"
 # evaluation only: never used by hivemind itself
 
 [jobs.simulated_customer]
-# plays a customer with a persona and a secret goal (groq, after google answered gemma 4
-# busy so often that one small-set run took over an hour)
-provider = "groq"
-model = "openai/gpt-oss-20b"
+# plays a customer with a persona and a secret goal. nemotron 3 ultra on nvidia's free trial, which states no daily
+# limit: on 33 real customer turns it answered all 33 in shape, 2.7 s at the median and 16.7 s at most, kept the
+# persona, and stayed inside the goal where gpt-oss-20b asked for more (a replacement, a discount) or went on after
+# being told a person will review. another family than the case lead's gpt-oss-120b
+provider = "nvidia"
+model = "nvidia/nemotron-3-ultra-550b-a55b"
 temperature = 0.7
 # no customer is kept waiting, so the evaluation waits longer when the provider is busy
 busy_waits = [5, 15, 30, 60]
+# busy, slow or resting: groq gpt-oss-20b (100 requests a day, about 40 chats)
+fallback_provider = "groq"
+fallback = "openai/gpt-oss-20b"
 
 [jobs.baseline_agent]
 # the single-agent baseline of the b.6 comparison: the case lead's model, so the comparison is about the shape

@@ -177,7 +177,7 @@ def test_a_wrong_answer_groq_refused_gets_the_routers_one_repair_try():
     models = settings.load_models()
     r = ModelRouter(models, tracing.Tracer(tracing.make_provider(None)), {"google": lambda: groq, "groq": lambda: groq},
                     sleep=lambda s: None)
-    assert r.structured("simulated_customer", "s", "p", Turn).done is True
+    assert r.structured("baseline_agent", "s", "p", Turn).done is True
     assert r.calls == 2  # the answer, then the repair try
 
 

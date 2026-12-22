@@ -11,7 +11,8 @@ from hivemind_agents.llm import (BUSY_WAITS, DAY_REST_S, FAILS_TO_REST, FULL, FU
 # the case lead's model and its fallback when busy, as models.toml names them
 LEAD = settings.load_models().job("case_lead").model
 FALLBACK = settings.load_models().job("case_lead").fallback
-
+CUSTOMER = "nvidia/nemotron-3-ultra-550b-a55b"
+CUSTOMER_BACKUP = "openai/gpt-oss-20b"
 
 
 class Answer(BaseModel):
@@ -85,10 +86,17 @@ def test_still_busy_after_three_tries_means_no_answer():
 
 
 def test_a_job_with_its_own_waits_waits_those():
+    provider = Flaky(busy(), busy(), busy())
+    r, waits = router(provider)
+    assert r.structured("baseline_agent", "s", "p", Answer).ok
+    assert waits == [10, 30, 60]
+
+
+def test_a_busy_customer_goes_to_its_backup_at_once_then_waits_its_own_waits():
     provider = Flaky(busy(), busy(), busy(), busy())
     r, waits = router(provider)
     assert r.structured("simulated_customer", "s", "p", Answer).ok
-    assert waits == [5, 15, 30, 60]
+    assert (provider.models, waits) == ([CUSTOMER] + [CUSTOMER_BACKUP] * 4, [15, 30, 60])
 
 
 def test_other_errors_are_not_retried():
@@ -239,7 +247,7 @@ def test_the_repair_try_stays_on_the_fallback():
     assert provider.models == [LEAD, FALLBACK, FALLBACK]
 
 
-def test_only_the_jobs_on_groq_have_a_fallback():
+def test_these_jobs_have_a_fallback():
     jobs = settings.load_models().jobs
     minimax = "minimaxai/minimax-m3.1-flash"
     assert {name: job.fallback for name, job in jobs.items()} == {"intake": None, "injection_check": None,
@@ -253,8 +261,8 @@ def test_only_the_jobs_on_groq_have_a_fallback():
                                                                   "independent_reviewer": "gemma-4-31b-it",
                                                                   "media_analyst": None, "ticket_summary": None,
                                                                   "risk_explanation": None,
-                                                                  "simulated_customer": None, "baseline_agent": None,
-                                                                  "tone_judge": None}
+                                                                  "simulated_customer": CUSTOMER_BACKUP,
+                                                                  "baseline_agent": None, "tone_judge": None}
 
 
 @pytest.mark.parametrize("job", ["intake", "communicator"])
@@ -454,6 +462,26 @@ def test_a_limit_under_googles_minimum_is_kept_on_our_side(monkeypatch):
     release.set()
 
 
+def test_a_slow_answer_is_cut_at_the_limit_in_all():
+    """an http client's own limit counts each wait apart, so an answer that comes slowly is never cut by it; ours
+    counts the whole request."""
+    import time
+
+    import httpx
+
+    from hivemind_agents.llm import GroqClient
+
+    def slow(request):
+        time.sleep(1.5)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]})
+
+    client = GroqClient("offline-test-key", httpx.Client(transport=httpx.MockTransport(slow)))
+    started = time.monotonic()
+    with pytest.raises(ProviderTimeout, match="0.2 s"):
+        client.generate("m", "s", "p", 0.0, None, 0.2)
+    assert time.monotonic() - started < 1.0
+
+
 def test_google_gets_the_answer_shape_without_its_limits():
     """google refused the reconciler's full shape with its length limits (400 invalid argument, 2026-11-13); the
     router checks every answer against the full shape itself."""
@@ -509,7 +537,8 @@ def test_each_job_asks_its_models_in_this_order():
         "case_lead": [BIG, FALLBACK] + LITE, "reconciler_complex": [BIG, FALLBACK] + LITE,
         "resolution_planner_complex": [BIG, FALLBACK] + LITE,
         "independent_reviewer": [BIG, "gemma-4-31b-it"], "media_analyst": ["gemini-3.6-flash"],
-        "simulated_customer": ["openai/gpt-oss-20b"], "baseline_agent": [BIG], "tone_judge": [BIG]}
+        "simulated_customer": [CUSTOMER, CUSTOMER_BACKUP], "baseline_agent": [BIG],
+        "tone_judge": [BIG]}
 
 
 def test_a_used_up_model_sends_the_call_to_the_next_one_at_once():
@@ -518,6 +547,14 @@ def test_a_used_up_model_sends_the_call_to_the_next_one_at_once():
     assert r.structured("intake", "s", "p", Answer).ok
     assert (provider.models, waits, r.fallbacks, r.calls) == (LITE[:2], [], 1, 1)
     assert r.answered_by() == ("google", LITE[1], "used up for today")
+
+
+def test_the_simulated_customer_goes_on_with_its_backup_once_its_model_is_used_up():
+    provider = Flaky(used_up())
+    r, waits = chain_router(provider)
+    assert r.structured("simulated_customer", "s", "p", Answer).ok
+    assert (provider.models, waits) == ([CUSTOMER, CUSTOMER_BACKUP], [])
+    assert r.answered_by() == ("groq", CUSTOMER_BACKUP, "used up for today")
 
 
 def test_later_calls_of_every_job_skip_a_used_up_model_without_asking_it():
