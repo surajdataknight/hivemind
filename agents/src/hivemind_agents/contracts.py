@@ -156,6 +156,8 @@ class CaseRef(BaseModel):
                                                  "resolved (the second goes to a person)")
     ticket_id: str | None = Field(default=None, description="the case's ticket, once a person was asked to decide")
     ticket_status: str | None = Field(default=None, description="APPROVED while the approved action is being made")
+    at: str | None = Field(default=None, description="the business's time when this case was last opened or moved: "
+                                                     "today, for whoever judges its dates")
     was_acting: bool = Field(default=False, description="an earlier run was acting on it (cut off, or the business "
                                                         "did not answer): its action may already be done")
 

@@ -318,6 +318,21 @@ def test_history_counts_the_customers_claims(run_check, data):
     assert "customer_id" not in profile.facts
 
 
+def test_a_young_accounts_history_starts_when_the_account_opened(run_check, data):
+    """the window's start, months before the account, was read as a contradiction: a 2-day-old account "since" april"""
+    as_of = data.t["truth.generation_runs"][0]["generated_at"]
+    age = {c["customer_id"]: (as_of - c["signup_at"]).days for c in data.t["customer.customers"]}
+    young = next(c for c in sorted(age) if age[c] < 7)
+    old = next(c for c in sorted(age) if age[c] >= history_analyst.WINDOW_DAYS)
+    for customer, since, starts in ((young, "the account opened", "Since the account opened: "),
+                                    (old, "180 days ago", "In 180 days: ")):
+        found, _ = run_check("customer_history", customer)
+        (profile,) = of_type(found, "history.profile")
+        assert profile.facts["counted_since"] == since and profile.claim.startswith(starts)
+        assert profile.claim.endswith(f"the account is {age[customer]} days old.")
+        assert not {"since", "window_days"} & set(profile.facts)
+
+
 def risk_for(run_check, customer_id, order_id, mentioned):
     history, _ = run_check("customer_history", customer_id)
     order, _ = run_check("order", customer_id, order_id, mentioned=mentioned)

@@ -41,7 +41,7 @@ def open_case(issue: Issue, backend: BackendClient, again: bool = False) -> Case
     backend.case_id = row["case_id"]
     return CaseRef(case_id=row["case_id"], case_type=row["issue_type"], order_id=row["order_id"],
                    state=row["state"], opened=row["opened"], disputes=row.get("disputes", 0),
-                   ticket_id=row.get("ticket_id"), ticket_status=row.get("ticket_status"))
+                   ticket_id=row.get("ticket_id"), ticket_status=row.get("ticket_status"), at=row.get("updated_at"))
 
 
 def in_hand(case: CaseRef) -> bool:
@@ -82,7 +82,7 @@ def second_dispute(case: CaseRef) -> bool:
 
 def move(case: CaseRef, state: str, backend: BackendClient, reason: str | None = None) -> CaseRef:
     row = backend.move_case(case.case_id, state, reason)
-    return case.model_copy(update={"state": row["state"]})
+    return case.model_copy(update={"state": row["state"], "at": row.get("updated_at") or case.at})
 
 
 def start(case: CaseRef, backend: BackendClient) -> CaseRef:

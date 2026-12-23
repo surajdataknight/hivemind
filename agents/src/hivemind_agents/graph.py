@@ -900,7 +900,8 @@ def reconcile_node(state: RunState, runtime: Run) -> dict:
             scopes = set(state["identity"].scopes)
             addable = [c for c in ctx.checks.values() if c.name not in planned and c.scopes <= scopes]
             sheet = reconciler.reconcile(case.case_id, state["issue"], found, plan, decided, ctx.llm,
-                                         complex_case=issues > 1, may_follow_up=may_follow_up, addable=addable)
+                                         complex_case=issues > 1, may_follow_up=may_follow_up, addable=addable,
+                                         now=case.at)
         else:
             sheet = reconciler.from_code(found, plan, decided, reconciler.cross_checks(found), plan.replans + 1,
                                          case.case_id, f"no model asked: the case is {over}")
@@ -988,7 +989,7 @@ def review_node(state: RunState, runtime: Run) -> dict:
     with ctx.tracer.capability("independent_reviewer", uses_llm=True) as span:
         policy = policy_provider.sections_for(case.case_type, ctx.backend)
         result, proposal = reviewer.review(case.case_type, state.get("fact_sheet"), board_now, decision, policy,
-                                           ctx.llm, decision.why)
+                                           ctx.llm, decision.why, now=case.at)
         span.set_attribute("hivemind.review.outcome", result.outcome)
         span.set_attribute("hivemind.review.rounds", len(result.rounds))
         set_output(span, result.model_dump(mode="json"))

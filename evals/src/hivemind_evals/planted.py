@@ -57,7 +57,7 @@ def captured_prompt(conn, shop, spans, case: dict, customer_id: str) -> str | No
     backend = BackendClient(shop, token, tracing.Tracer(tracing.make_provider(None)))
     policy = policy_provider.sections_for(case["issue_type"], backend)
     return reviewer.build_prompt(case["issue_type"], sheet, board, answers[0], Proposal.model_validate(proposals[0]),
-                                 policy)
+                                 policy, backend.clock()["now"])
 
 
 def right_prompts(rows: list[dict], at_most: int) -> list[dict]:

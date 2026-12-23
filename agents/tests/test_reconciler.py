@@ -424,3 +424,75 @@ def test_a_six_line_order_and_a_full_history_reach_the_model_whole():
     prompt = calls_of(model, "reconcile")[0]["prompt"]
     for finding in board[1:]:
         assert json.dumps(finding.facts, ensure_ascii=False, sort_keys=True) in prompt
+
+
+# an order marked delivered with a bag short
+
+
+def delivered(**handover) -> list[Finding]:
+    """short_bag's board with the order and the trip marked delivered, as the records show them: F6 and F7."""
+    return short_bag(**handover) + [f("order", "order.status", status="DELIVERED"),
+                                    f("delivery", "delivery.trip", status="DELIVERED")]
+
+
+BOTH_TRUE = "an order or a trip marked DELIVERED and a bag not handed over are both true, no contradiction"
+
+
+@pytest.mark.parametrize("says_delivered", ["F6", "F7"])
+@pytest.mark.parametrize("turned", [False, True])
+def test_marked_delivered_with_a_bag_short_is_no_conflict(says_delivered, turned):
+    """found on a live run: the item was proven to be in the bag not handed over, and the case still went to a person"""
+    pair = ["F5", says_delivered] if turned else [says_delivered, "F5"]
+    said = answer(claims=[{"about": "L1", "status": "corroborated", "cites": ["F2", "F5"]}],
+                  contradictions=[{"first": pair[0], "second": pair[1], "why": "delivered, yet bag 2 was not handed"}])
+    board = delivered(handed_bags=[1])
+    sheet, _ = run(board, said)
+    assert (sheet.verdict, sheet.contradictions, sheet.follow_ups) == ("sufficient", [], [])
+    assert [(s["rule"], s["kept"]) for s in sheet.settled] == [("delivered_with_a_bag_short", None)]
+    sent = eligibility.inputs_for(ISSUE, sheet, board)
+    assert sent["records_conflict"] is False and sent["claims"] == [{"part": "line:1", "status": "corroborated"}]
+
+
+@pytest.mark.parametrize("change", ["every bag handed over", "not delivered", "another record"])
+def test_only_that_pair_is_no_conflict(change):
+    board = delivered(handed_bags=[1])
+    if change == "every bag handed over":
+        board[4].facts.update(bags_handed=2, handed_bags=[1, 2])
+    if change == "not delivered":
+        board[5].facts["status"] = "OUT_FOR_DELIVERY"
+    if change == "another record":
+        board[1].facts["status"] = "DELIVERED"
+    first = "F2" if change == "another record" else "F6"
+    sheet, _ = run(board, answer(contradictions=[{"first": first, "second": "F5", "why": "x"}]), may_follow_up=False)
+    assert len(sheet.contradictions) == 1 and sheet.settled == []
+    assert sheet.verdict == "sufficient_with_uncertainty"
+
+
+def test_a_scan_against_an_out_of_stock_log_stays_a_conflict_with_a_bag_short():
+    board = delivered(handed_bags=[1]) + [f("inventory_store", "store.incident", sku=BUTTER, type="out_of_stock")]
+    said = answer(contradictions=[{"first": "F6", "second": "F5", "why": "x"}])
+    sheet, _ = run(board, said, may_follow_up=False)
+    assert [c["finding_ids"] for c in sheet.contradictions] == [[board[1].finding_id, board[7].finding_id]]
+    assert [s["rule"] for s in sheet.settled] == ["delivered_with_a_bag_short"]
+
+
+def test_the_model_is_told_so_only_when_a_bag_was_short():
+    _, model = run(delivered(handed_bags=[1]), answer())
+    assert BOTH_TRUE in calls_of(model, "reconcile")[0]["prompt"]
+    whole = delivered(handed_bags=[1, 2])
+    whole[4].facts["bags_handed"] = 2
+    _, model = run(whole, answer())
+    assert BOTH_TRUE not in calls_of(model, "reconcile")[0]["prompt"]
+
+
+# the case's time
+
+
+def test_the_model_is_told_the_cases_time_and_to_judge_by_no_other():
+    plan, outcomes = plan_of("order")
+    issue = ISSUE.model_copy()
+    prompt = rc.build_prompt(issue, [claimed(BUTTER)], plan, outcomes, [], False, [], "2026-10-05T14:30:00Z")
+    assert "the time now: 2026-10-05T14:30:00Z (8:00 PM on 5 October 2026 in india)." in prompt
+    assert "judge what is late, overdue, old or new by it, and by no other date." in prompt
+    assert prompt.index("the time now") < prompt.index("the findings")
+    assert "the time now" not in rc.build_prompt(issue, [claimed(BUTTER)], plan, outcomes, [], False, [])

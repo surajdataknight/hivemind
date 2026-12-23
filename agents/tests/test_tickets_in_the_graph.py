@@ -9,6 +9,7 @@ question from the executive and the customer's answer (no model reads it), a set
 
 import threading
 import time
+from datetime import UTC
 
 import pytest
 from fastapi.testclient import TestClient
@@ -87,6 +88,10 @@ def test_s09_a_ring_members_claim_gets_one_ticket_with_every_field(chat_as, data
     assert {c["kind"] for c in model.calls} >= {"summary", "risk_note"}
     summary_call = next(c for c in model.calls if c["kind"] == "summary")
     assert "customer_words" not in summary_call["prompt"] and "never came" not in summary_call["prompt"]
+    now = rows("select now from public.sim_clock")[0]["now"].astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert case_file["as_of"] == now and f'"as_of": "{now}"' in summary_call["prompt"]
+    (asked,) = [c for c in model.calls if c["kind"] == "reconcile"]
+    assert f"the time now: {now} (" in asked["prompt"]  # the business's time, never this computer's
     assert service.deps.tickets.waiting(case_id) == {"case_id": case_id, "ticket_id": ticket["ticket_id"]}
     assert chat.stored()[-1]["meta"]["tickets"] == [ticket["ticket_id"]]
 

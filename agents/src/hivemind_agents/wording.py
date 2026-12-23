@@ -1,4 +1,4 @@
-"""how money and times are written for the customer: rupees, and india time."""
+"""how money and times are written for the customer: rupees, and india time; and how a model is told the time."""
 
 from datetime import datetime, timedelta, timezone
 
@@ -33,6 +33,16 @@ def when(at: datetime, now: datetime) -> str:
     if at.astimezone(IST).date() == now.astimezone(IST).date():
         return clock(at)
     return f"{clock(at)} on {day(at)}"
+
+
+def time_now(at: str | None) -> str:
+    """the line that tells a model what today is for a case (the business's time, as the case carries it). a model
+    not told takes a date of its own, and calls a day-old order months old. empty when the case has no time."""
+    if not at:
+        return ""
+    now = datetime.fromisoformat(at.replace("Z", "+00:00"))
+    return (f"the time now: {at} ({clock(now)} on {day_with_year(now)} in india). the records were read at this time. "
+            "judge what is late, overdue, old or new by it, and by no other date.\n")
 
 
 def minutes_between(earlier: datetime, later: datetime) -> int:

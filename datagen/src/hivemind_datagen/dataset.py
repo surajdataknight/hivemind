@@ -15,6 +15,7 @@ def generate(seed: int, cfg: Config = Config()) -> dict[str, list[dict]]:
     gen.build_natural_stockouts()
     gen.build_restocks()
     gen.build_orders()
+    gen.build_account_ages()
     gen.build_fraud_rings()
     FaultInjector(gen).run()
     gen.build_past_claims({f["order_id"] for f in gen.t["truth.order_faults"]})

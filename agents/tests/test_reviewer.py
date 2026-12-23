@@ -150,3 +150,15 @@ def test_a_six_line_order_reaches_the_reviewer_whole():
     prompt = reviewer.build_prompt("item_missing_or_wrong", sheet(), BOARD + [order], decision().eligibility,
                                    decision().proposal, POLICY)
     assert json.dumps(order.facts, ensure_ascii=False, sort_keys=True) in prompt
+
+
+def test_the_reviewer_is_told_the_cases_time_in_every_round():
+    model = ScriptedModel()
+    model.reviews.extend([{"verdict": "revise", "reasons": [reason("false_explanation", "P2")]},
+                          {"verdict": "approve", "reasons": []}])
+    d = decision()
+    reviewer.review("item_missing_or_wrong", sheet(), board(), d, POLICY, router(model), d.why,
+                    now="2026-10-05T14:30:00Z")
+    prompts = [c["prompt"] for c in model.calls if c["kind"] == "review"]
+    assert len(prompts) == 2
+    assert all("the time now: 2026-10-05T14:30:00Z (8:00 PM on 5 October 2026 in india)." in p for p in prompts)

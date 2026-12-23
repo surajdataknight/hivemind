@@ -7,7 +7,7 @@ import pytest
 
 from hivemind_datagen.dataset import generate
 from hivemind_backend import photos as cleaning
-from hivemind_datagen.generate import FAULTS, SMALL, Generator, dataset_sha256
+from hivemind_datagen.generate import DAYS_PER_ORDER, FAULTS, SMALL, Generator, dataset_sha256
 from hivemind_datagen.photo_faults import PHOTO_FAULTS
 
 SEED = 42
@@ -498,3 +498,34 @@ def test_how_photos_are_drawn_moves_no_other_row(monkeypatch, t):
                 for row in other[name]] == [{k: v for k, v in row.items()
                                              if k not in ("data", "sha256", "dhash", "width", "height")}
                                             for row in t[name]]
+
+
+@pytest.mark.parametrize("seed", [42, 43, 44, 45])
+def test_a_new_account_is_old_enough_for_its_orders(seed):
+    """found on a live run: 16 orders on a 2-day-old account, read as a broken record"""
+    t = generate(seed, SMALL)
+    placed = defaultdict(list)
+    for order in t["orders.orders"]:
+        placed[order["customer_id"]].append(order["placed_at"])
+    auth = {a["customer_id"]: a["created_at"] for a in t["identity.customers_auth"]}
+    sessions = {s["customer_id"]: s for s in t["identity.sessions"]}
+    new = [c for c in t["customer.customers"] if c["persona"] == "new"]
+    for c in new:
+        mine, age = placed[c["customer_id"]], SMALL.as_of - c["signup_at"]
+        assert age >= timedelta(days=DAYS_PER_ORDER * len(mine))
+        assert not mine or c["signup_at"] < min(mine)
+        session = sessions[c["customer_id"]]
+        assert auth[c["customer_id"]] == c["signup_at"] <= session["created_at"] < SMALL.as_of < session["expires_at"]
+    assert any(SMALL.as_of - c["signup_at"] < timedelta(days=7) for c in new)  # young accounts are still there
+
+
+def test_account_ages_move_nothing_but_the_opening_dates(monkeypatch, t):
+    monkeypatch.setattr(Generator, "build_account_ages", lambda self: None)
+    other = generate(SEED, SMALL)
+    dates = {"customer.customers": {"signup_at"}, "identity.customers_auth": {"created_at"},
+             "identity.sessions": {"created_at", "expires_at"}, "truth.generation_runs": {"data_sha256"}}
+    for name in t:
+        out = dates.get(name, set())
+        assert [{k: v for k, v in row.items() if k not in out} for row in other[name]] == [
+            {k: v for k, v in row.items() if k not in out} for row in t[name]], name
+    assert other["customer.customers"] != t["customer.customers"]

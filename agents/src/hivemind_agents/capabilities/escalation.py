@@ -54,7 +54,8 @@ SUMMARY_SYSTEM = """You write the handoff summary a customer care executive read
 You get the case file as JSON. Write at most 120 words of plain sentences, in this order: the issue; what was \
 checked and what the records show; what support did or could not do; open questions; the suggested next step; why a \
 person decides. Use only facts in the case file. Write an amount only as the case file gives it. Do not guess why \
-the customer wrote, do not accuse anyone, and do not decide the case: the executive does.
+the customer wrote, do not accuse anyone, and do not decide the case: the executive does. as_of is the time the \
+case was looked at: judge what is late, overdue or old by it, and by no other date.
 
 Answer as JSON: {"summary": "..."}"""
 
@@ -130,7 +131,7 @@ def handoff(case: CaseRef, issue: Issue, reason: str, *, sheet: FactSheet | None
     claims = list(decision.inputs.get("claims", [])) if decision is not None else []
     owed = coupon.get("difference_paise") if coupon else None
     body: dict[str, Any] = {
-        "case_type": case.case_type, "order_id": case.order_id, "reason": reason,
+        "case_type": case.case_type, "order_id": case.order_id, "as_of": case.at, "reason": reason,
         "reason_words": REASONS.get(reason, reason), "disputes": case.disputes,
         "claimed": {"items": issue.items_mentioned, "amount_paise": issue.claimed_amount_paise,
                     "money_to": issue.money_to, "photos": len(issue.photo_ids)},

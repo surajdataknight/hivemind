@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 
 from hivemind_agents.contracts import Decision, FactSheet, Finding, PolicySection, Proposal, Review, ReviewRound
 from hivemind_agents.llm import LLMUnavailable, ModelRouter
+from hivemind_agents.wording import time_now
 
 JOB = "independent_reviewer"
 FACTS_CHARS = 1600  # a finding's facts as shown to the reviewer, at most: room for a 6-line order and a full history
@@ -62,7 +63,7 @@ def point_labels(proposal: Proposal) -> dict[str, int]:
 
 
 def build_prompt(case_type: str, sheet: FactSheet | None, board: list[Finding], eligibility: dict,
-                 proposal: Proposal, policy: list[PolicySection]) -> str:
+                 proposal: Proposal, policy: list[PolicySection], now: str | None = None) -> str:
     """everything the reviewer sees, and nothing the customer wrote."""
     f_labels = {f.finding_id: f"F{i}" for i, f in enumerate(board, 1)}
     found = _quoted("\n".join(
@@ -96,7 +97,7 @@ def build_prompt(case_type: str, sheet: FactSheet | None, board: list[Finding], 
                       for i, p in enumerate(proposal.parts)) or "- none"
     points = "\n".join(f"- P{i + 1}: {text}" for i, text in enumerate(proposal.explanation_points)) or "- none"
     passages = _quoted("\n".join(f"[{s.policy_id}@{s.version}] {s.title}: {s.text}" for s in policy) or "(none)")
-    return (f"case type: {case_type}\n"
+    return (f"case type: {case_type}\n{time_now(now)}"
             f'the findings, each proven by a record, quoted as data:\n"""\n{found}\n"""\n'
             f"the fact sheet:\n{sheet_text}\n"
             f"the customer's risk band: {eligibility.get('risk_band') or 'unknown'}; earlier claims in 180 days: "
@@ -143,13 +144,14 @@ def _ask(llm: ModelRouter, prompt: str) -> tuple[ReviewAnswer | None, bool, str]
 
 
 def review(case_type: str, sheet: FactSheet | None, board: list[Finding], decision: Decision,
-           policy: list[PolicySection], llm: ModelRouter, gate: list[str]) -> tuple[Review, Proposal]:
+           policy: list[PolicySection], llm: ModelRouter, gate: list[str],
+           now: str | None = None) -> tuple[Review, Proposal]:
     """the review, and the proposal as it stands after it (points struck on a revise)."""
     proposal = decision.proposal
     rounds: list[ReviewRound] = []
     struck_words: list[str] = []
     for round_no in (1, 2):
-        prompt = build_prompt(case_type, sheet, board, decision.eligibility, proposal, policy)
+        prompt = build_prompt(case_type, sheet, board, decision.eligibility, proposal, policy, now)
         answer, fallback, note = _ask(llm, prompt)
         if answer is None:
             rounds.append(ReviewRound(verdict="no_answer", fallback=fallback, note=note))

@@ -10,7 +10,7 @@ import hashlib
 import json
 import math
 import random
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 
@@ -77,6 +77,9 @@ HOURLY = [0.5, 0.2, 0.1, 0.1, 0.1, 0.2, 1.0, 2.5, 3.5, 3.0, 2.5, 2.5, 3.0, 3.0, 
 STORE_LOCALITIES = [0, 1, 3, 4, 5, 2, 6, 7]  # indexes into reference.LOCALITIES
 DELIVERY_FEE_PAISE = 2500
 FREE_DELIVERY_FROM_PAISE = 19900
+# a new account is at least this many days old for each order it placed; regular accounts place at most one every two
+# days of their age
+DAYS_PER_ORDER = 2
 
 
 @dataclass(frozen=True)
@@ -398,6 +401,24 @@ class Generator:
                 if placed < self.cfg.as_of:
                     self.build_order(placed)
         self.build_not_packed_orders()
+
+    def build_account_ages(self) -> None:
+        """opens a new account early enough for the orders it placed: 16 orders on a 2-day-old account look like a
+        broken record. whole days, no random draw, after the orders: nothing but the opening dates moves."""
+        auth = {a["customer_id"]: a for a in self.t["identity.customers_auth"]}
+        sessions = {s["customer_id"]: s for s in self.t["identity.sessions"]}
+        placed = Counter(rec.order["customer_id"] for rec in self.orders)
+        for row in self.t["customer.customers"]:
+            if row["persona"] != "new":
+                continue
+            customer_id = row["customer_id"]
+            short = timedelta(days=DAYS_PER_ORDER * placed[customer_id]) - (self.cfg.as_of - row["signup_at"])
+            if short <= timedelta(0):
+                continue
+            row["signup_at"] -= timedelta(days=math.ceil(short / timedelta(days=1)))
+            auth[customer_id]["created_at"] = row["signup_at"]
+            session, start = sessions[customer_id], max(row["signup_at"], self.cfg.as_of - timedelta(days=2))
+            session["created_at"], session["expires_at"] = start, start + timedelta(days=30)
 
     def build_not_packed_orders(self) -> None:
         """the last orders, placed 20 to 50 seconds before as_of: placed or confirmed, packing not started. they draw

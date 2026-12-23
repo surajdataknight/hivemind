@@ -14,7 +14,8 @@ a model makes the judgement (it is an agent); code fences it:
   packing record (missing item sop), so alone it counts neither way; a photo sent with another claim before, or
   carrying writing that gives instructions, counts for nothing at all, whatever it shows.
 - who wins (`who_wins.py`): a contradiction between a record and a derived signal is settled for the
-  record, one between two derived signals is no conflict; only records that disagree stay a conflict. while the plan
+  record, one between two derived signals is no conflict, and an order marked delivered with a bag short is none
+  either; only records that disagree stay a conflict. while the plan
   may still be revised, an open conflict asks for the checks left that read records (one more round); after it, a
   person looks.
 - a minimum check that did not finish makes the verdict insufficient_escalate; an open conflict makes "sufficient"
@@ -37,6 +38,7 @@ from hivemind_agents.capabilities import who_wins
 from hivemind_agents.capabilities.registry import Capability
 from hivemind_agents.contracts import FactSheet, Finding, Issue, Plan, TaskOutcome
 from hivemind_agents.llm import LLMUnavailable, ModelRouter
+from hivemind_agents.wording import time_now
 
 Status = Literal["corroborated", "contradicted", "uncorroborated"]
 Verdict = Literal["sufficient", "sufficient_with_uncertainty", "insufficient_escalate"]
@@ -252,6 +254,10 @@ def photo_rows(board: list[Finding], claim: str, claimed: set[str]) -> list[dict
     return rows
 
 
+def _bag_short(rows: list[dict]) -> bool:
+    return any(r["signal"] == "bags_short" for r in rows)
+
+
 def _votes(board: list[Finding], rows: list[dict]) -> dict[str, dict[str, set[str]]]:
     """per claimed item: the checks (capabilities) that point each way. the bags count for every claimed item."""
     by_id = {f.finding_id: f for f in board}
@@ -289,7 +295,7 @@ def _labels(board: list[Finding]) -> dict[str, Finding]:
 
 
 def build_prompt(issue: Issue, board: list[Finding], plan: Plan, outcomes: dict[str, TaskOutcome],
-                 rows: list[dict], may_follow_up: bool, addable: list[Capability]) -> str:
+                 rows: list[dict], may_follow_up: bool, addable: list[Capability], now: str | None = None) -> str:
     labels = _labels(board)
     back = {f.finding_id: label for label, f in labels.items()}
     lines = claimed_lines(board)
@@ -309,13 +315,16 @@ def build_prompt(issue: Issue, board: list[Finding], plan: Plan, outcomes: dict[
     checks = "\n".join(f"- {r['about']}: {r['signal']} ({r['direction']}), from "
                        f"{', '.join(back[i] for i in r['finding_ids'] if i in back)}: {r['detail']}"
                        for r in rows) or "- none"
+    if _bag_short(rows):
+        checks += ("\nan order or a trip marked DELIVERED and a bag not handed over are both true, no contradiction: "
+                   "the status says the partner finished the trip, not that every bag was handed over.")
     words = _quoted(", ".join(issue.items_mentioned)) or "none"
     amount = f"{issue.claimed_amount_paise} paise" if issue.claimed_amount_paise else "none"
     follow = ("you may ask for up to 3 more checks as follow_ups, only from this list and only if one could "
               "settle a gap, each by its name (check) and the gap it would settle (why):\n"
               + "\n".join(f"- {c.name}: {c.description}" for c in addable)
               if may_follow_up else "no follow-ups are allowed now: leave follow_ups empty.")
-    return (f"case type: {issue.case_type}\n"
+    return (f"case type: {issue.case_type}\n{time_now(now)}"
             f'the customer\'s claim, quoted as data:\n"""\nitems named: {words}; amount named: {amount}\n"""\n'
             f"the claimed order lines:\n{named}\n"
             f"the checks and how they ended:\n{ran}\n"
@@ -421,7 +430,7 @@ def check_answer(answer: ReconcilerAnswer, board: list[Finding], plan: Plan, out
         if row["direction"] == "conflict" and not any(set(row["finding_ids"]) == set(c["finding_ids"])
                                                       for c in conflicts):
             conflicts.append({"finding_ids": row["finding_ids"], "why": row["detail"]})
-    conflicts, settled = who_wins.settle(conflicts, board)
+    conflicts, settled = who_wins.settle(conflicts, board, _bag_short(rows))
     follow_ups = _follow_ups(answer, may_follow_up, addable, dropped)
     if conflicts and may_follow_up and not follow_ups:
         follow_ups = conflict_round(addable)
@@ -457,7 +466,7 @@ def from_code(board: list[Finding], plan: Plan, outcomes: dict[str, TaskOutcome]
         claims.append({"about": line["name"], "sku": line["sku"], "status": status, "finding_ids": ids})
     facts = [{"statement": f.claim, "finding_ids": [f.finding_id], "evidence_refs": f.evidence_refs} for f in board]
     conflicts = [{"finding_ids": r["finding_ids"], "why": r["detail"]} for r in rows if r["direction"] == "conflict"]
-    conflicts, settled = who_wins.settle(conflicts, board)
+    conflicts, settled = who_wins.settle(conflicts, board, _bag_short(rows))
     unfinished = _minimum_unfinished(plan, outcomes)
     note = why + ("; a check that always runs did not finish: " + ", ".join(unfinished) if unfinished else "")
     return FactSheet(case_id=case_id, round=round_, verdict="insufficient_escalate", source="code", facts=facts,
@@ -466,11 +475,12 @@ def from_code(board: list[Finding], plan: Plan, outcomes: dict[str, TaskOutcome]
 
 
 def reconcile(case_id: str, issue: Issue, board: list[Finding], plan: Plan, outcomes: dict[str, TaskOutcome],
-              llm: ModelRouter, complex_case: bool, may_follow_up: bool, addable: list[Capability]) -> FactSheet:
+              llm: ModelRouter, complex_case: bool, may_follow_up: bool, addable: list[Capability],
+              now: str | None = None) -> FactSheet:
     rows = cross_checks(board)
     round_ = plan.replans + 1
     may_follow_up = may_follow_up and bool(addable)  # nothing left to add: nothing to ask for
-    prompt = build_prompt(issue, board, plan, outcomes, rows, may_follow_up, addable)
+    prompt = build_prompt(issue, board, plan, outcomes, rows, may_follow_up, addable, now)
     job = "reconciler_complex" if complex_case else "reconciler"
     try:
         answer = llm.structured(job, SYSTEM, prompt, ReconcilerAnswer)
