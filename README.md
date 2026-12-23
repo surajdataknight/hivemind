@@ -1,5 +1,7 @@
 # HiveMind
 
+[![tests](https://github.com/surajdataknight/hivemind/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/surajdataknight/hivemind/actions/workflows/tests.yml)
+
 A multi-agent customer-support system for a simulated quick-commerce grocery business, built on LangGraph, FastAPI,
 Postgres and free-tier hosted models. LLMs plan, read, judge and write; deterministic code decides what is allowed and
 performs every money or order change, once, under an idempotency key.
@@ -261,7 +263,7 @@ For working on it. You need [uv](https://docs.astral.sh/uv/) (it installs Python
 `uv.lock`) and Node.js 22.12 or newer, beside Docker for Postgres and Phoenix. The input guard's two local models are on
 here: about 4 GB of disk and 5 GB of free memory (up to 6 GB seen), on the CPU; `HM_PII_MODELS=off` leaves them out.
 
-Built and tested on Windows 11. Other systems are untried.
+Built on Windows 11. The tests also run on Linux (Ubuntu); other systems are untried.
 
 ```
 cp example.env .env                           # then change the passwords in .env
@@ -317,6 +319,9 @@ change the database: `hm-seed` replaces the data and clears every case and ticke
 uv run --env-file .env pytest      # datagen, backend, agents, evals; needs the compose Postgres
 cd web && npm test                 # vitest
 ```
+
+GitHub runs these on every push to main and every pull request, with `--l6`, `--l7` and a build of the screens
+(`.github/workflows/tests.yml`). It holds no API keys: the [evaluation](#evaluation) on real models is run by hand.
 
 - Database tests use their own database, `hivemind_test`, rebuilt from seed 42. Models are scripted by default, so
   nothing is sent to a provider.
@@ -441,6 +446,7 @@ Runs spend free daily quota and send made-up chats to Google, Groq and NVIDIA. R
 | `agents/` | `graph.py` (case graph), `ticket_graph.py` (paused cases), `capabilities/` (one module per part; `input_guard.py` with `pii_finder.py`), `chat.py`, `api.py`, `live_map.py` (the live map's steps, from the traces), `sweep.py`, `retention.py`, `relay.py`, `limits.py`, `llm.py` (provider chains), `models.toml` |
 | `evals/` | scenarios, simulated customer, grader, baselines; the full suite (`suite.py`, `report.py`), tone judge, reviewer check, load run |
 | `web/` | React 19, Vite 8, TypeScript: `Chat`, `Hive` (the chat beside the live map; `map/`, three.js), `Console`, `Panel`, `Evals` (the evaluation screen; `evals/`) |
+| `.github/workflows/` | the tests GitHub runs on every push |
 | `docs/` | the recorded demo and the evaluation screen's two recordings |
 | `Dockerfile`, `docker-compose.yml` | the two images and the whole stack |
 | `pyproject.toml`, `uv.lock` | one uv workspace and one lock file; pytest markers `db`, `live_capable`, `l6`, `l7`, `pii_models` |

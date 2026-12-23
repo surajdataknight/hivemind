@@ -1,0 +1,77 @@
+# every test that needs no real model. the models are scripted, so there are no keys here and nothing is sent out;
+# the evaluation on real models (`hm-evals`) is run by hand
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: agents, business, evaluation
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:17.11
+        env:
+          POSTGRES_USER: hivemind_admin
+          POSTGRES_PASSWORD: test-only-admin
+          POSTGRES_DB: hivemind
+          TZ: UTC
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U hivemind_admin -d hivemind"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_PORT: 5433
+      POSTGRES_USER: hivemind_admin
+      POSTGRES_PASSWORD: test-only-admin
+      POSTGRES_DB: hivemind
+      HM_BACKEND_PASSWORD: test-only-backend
+      HM_AGENT_PASSWORD: test-only-agent
+      HM_EVAL_PASSWORD: test-only-eval
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.12.19
+      - run: uv sync --locked
+      - name: everyday tests
+        run: uv run --no-sync pytest -q -rf
+      - name: red team
+        if: ${{ !cancelled() }}
+        run: uv run --no-sync pytest -q -rf --l6 -m l6
+      - name: fault injection
+        if: ${{ !cancelled() }}
+        run: uv run --no-sync pytest -q -rf --l7 -m l7
+
+  web:
+    name: screens
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.16.0
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
