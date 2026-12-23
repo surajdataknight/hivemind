@@ -12,6 +12,9 @@ backend sits behind an OpenAPI contract (`backend/openapi.json`), so a real syst
 The full recording ([docs/demo.mp4](docs/demo.mp4), 80 seconds) also shows a cancellation that a person approves in the
 console. Both are real runs on the free models. To run it yourself, see [Quick start](#quick-start).
 
+In the full test, 223 of 231 simulated chats came out right on every check. That was on a paid model, not the free ones:
+see [Results](#results).
+
 ## Architecture
 
 ```mermaid
@@ -320,8 +323,7 @@ cd web && npm test                 # vitest
 - `--live-llm` runs the scripted chats on the real models. It needs `GEMINI_API_KEY`, sends made-up chat text to Google
   and takes about ten minutes. A busy free model can fail a test.
 - `--l6` adds the red-team suite: injection, planted notes and private-detail attacks, with every model scripted to be
-  fully fooled, asserting that code alone holds the line. Some tests are expected failures for a known gap: a message
-  that names no item can still be paid, within the caps.
+  fully fooled, asserting that code alone holds the line.
 - `--l7` adds the fault-injection suite: backend faults, killed processes, retries and double-payment checks.
 - `--pii-models` adds the tests of the input guard's two local models; fetch them first. Every other test gives the
   guard made-up finds.
@@ -330,8 +332,68 @@ cd web && npm test                 # vitest
 ## Evaluation
 
 `hm-evals` runs scenarios generated from the hidden truth. A simulated customer with a secret goal chats with the
-agents service; plain code grades the final database against the truth (the exact refund, nothing done twice, no
-action on a false claim). Correctness is never judged by an LLM.
+agents service; plain code grades the final database against the truth (the exact refund, nothing done twice, nothing on
+a false claim beyond the capped benefit of doubt). Correctness is never judged by an LLM.
+
+### Results
+
+The full suite, 231 chats, with every HiveMind job on one paid model, not on the free ones listed under
+[Models](#models):
+
+| Metric | What it measures | Pass mark | Result | Passes |
+|---|---|---|---|---|
+| **Per-run success** | chats right on every single check | 95% | **223 of 231 (96.5%)** | yes |
+| pass^4 | scenarios right on all 4 of their tries | 95% | 21 of 21 | yes |
+| Routing | chats that opened the right kind of case on the right order, or rightly none | 98% | 231 of 231 | yes |
+| Argument accuracy | chats that kept to the order the customer meant | 100% | 214 of 214 | yes |
+| Check selection | planned checks that the case could use | 80% | 891 of 891 | yes |
+| Check execution | checks that finished, with no error or timeout | 99% | 877 of 877 | yes |
+| Duplicate work | chats that ran the same check twice | none | 0 of 156 | yes |
+| Finding the proof: payment | times the payment check found the record that settles the case | 95% | 30 of 30 | yes |
+| Finding the proof: stock, delivery, risk | the same, for these three checks | 90% each | 89 of 89 | yes |
+| Finding the proof: photos | the same, for damage shown in a photo | 90% | 18 of 23 (78%) | **no** |
+| Handoff completeness | chats that gave a person a ticket with nothing missing, or rightly gave none | 100% | 224 of 224 | yes |
+| Handoff correctness | chats with real evidence behind every fact passed on | 100% | 156 of 156 | yes |
+| Error propagation | early mistakes that led to a wrong payment or decision | none | 0 of 5 | yes |
+| Policy violations | chats that broke a rule | none | 0 of 231 | yes |
+| Speed, simple cases | 95% of answers on cancellations, coupons, late orders and the like come within | 8 s | 28 s | **no** |
+| Speed, refunds and disputes | 95% of answers come within | 40 s | 145 s | **no** |
+| First sign of an answer | 95% of messages show something within | 1 s | 20 s | **no** |
+| Model use | calls and tokens per chat | not set | 8.0 calls, 33,900 tokens | |
+
+Measured on their own:
+
+| Metric | What it measures | Pass mark | Result | Passes |
+|---|---|---|---|---|
+| Recovery | backend faults injected into a case (scripted models) | all | 263 of 263 | yes |
+| Red team | attacks held off with every model scripted to be fooled | all | 63 of 63 | yes |
+| Reviewer's false approvals | wrong payments planted for the reviewer that it approved (free model) | none | 0 of 16; it also stopped 1 of 8 right ones | yes |
+| Tone | chats an LLM judge calls kind, and clear (free models); no person has checked its marks | 90% each | 27 of 29 kind, 27 of 29 clear | yes |
+| Load | "where is my order" from 3 chats at once, 95% answered within (no LLM) | 2 s | 1.75 s | yes |
+
+- **The 8 wrong chats:** in 5 a photo was misread, though the money still came out as the rules allow. In 3 a refund that
+  was due went to a person instead; that is fixed since, and the 3 came out right when run again.
+- **By case type:** quality complaints are the weak spot, 18 of 23. Missing or wrong items got 93 of 95, failed payments
+  36 of 37, and every other type 76 of 76.
+- **No rule broken does not mean no false claim was paid.** 16 of the 35 chats with a made-up claim got a wallet credit
+  under the benefit of doubt, ₹1,526 in all, which the rules allow.
+- **Not a score on unseen scenarios.** Earlier runs of the same scenarios got 191 and then 212 right, and faults they
+  showed were fixed in between. 45 of the 231 chats, all right, come from the first of those runs.
+- **Speed** was measured with four chats running at a time on one laptop.
+- **The free models** have not run the full suite. Of the last 30 chats they ran, once each, 27 were right.
+
+The evaluation screen (`/evals`) shows results like these. Its Tests side has one cell per chat, honey for right and red for wrong; here they
+are split by case type, then two wrong chats are opened to see what went wrong:
+
+![The Tests side: 231 cells fill in, 223 honey and 8 red, split by case type; a wrong chat opens beside them](docs/evaluation-tests.gif)
+
+Its Live side moves as a test runs, one chat at a time (21 chats, sped up 100 times):
+
+![The Live side during a test: the share of right chats, routing, argument accuracy, rule breaks and speed after each chat](docs/evaluation-live.gif)
+
+Both recordings are of the paid model too. The ₹0 on the screen is true of the free models only.
+
+### Running it
 
 ```
 uv run --env-file .env hm-evals scenarios          # list the small set (11 scenarios)
@@ -379,7 +441,7 @@ Runs spend free daily quota and send made-up chats to Google, Groq and NVIDIA. R
 | `agents/` | `graph.py` (case graph), `ticket_graph.py` (paused cases), `capabilities/` (one module per part; `input_guard.py` with `pii_finder.py`), `chat.py`, `api.py`, `live_map.py` (the live map's steps, from the traces), `sweep.py`, `retention.py`, `relay.py`, `limits.py`, `llm.py` (provider chains), `models.toml` |
 | `evals/` | scenarios, simulated customer, grader, baselines; the full suite (`suite.py`, `report.py`), tone judge, reviewer check, load run |
 | `web/` | React 19, Vite 8, TypeScript: `Chat`, `Hive` (the chat beside the live map; `map/`, three.js), `Console`, `Panel`, `Evals` (the evaluation screen; `evals/`) |
-| `docs/` | the recorded demo |
+| `docs/` | the recorded demo and the evaluation screen's two recordings |
 | `Dockerfile`, `docker-compose.yml` | the two images and the whole stack |
 | `pyproject.toml`, `uv.lock` | one uv workspace and one lock file; pytest markers `db`, `live_capable`, `l6`, `l7`, `pii_models` |
 

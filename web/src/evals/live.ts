@@ -1024,17 +1024,18 @@ export function makeLive(sh: Shared): LiveSide {
       });
       cx.stroke();
       ball(x1, p[p.length - 1][1], sel ? 5 : 4, "#ffd874");
-      if (g.id === "success" && W >= 820) falls(g, Y);
       const v = p[p.length - 1][2], s = `${percent(v, g.need)}%`, nearl = p.filter(q => q[0] > x1 - 40).map(q => q[1]),
-        up = Math.min(...nearl) - 14, under1 = Math.max(...nearl) + 16;
-      // clear of the line's last stretch, and of the pass mark
-      txt(s, x1 + 4, up < y0 - 8 || (g.need && (Math.abs(up - ym) < 9 || (named && Math.abs(up - yl) < 15))) ? under1
-        : up, "right", MILK);
+        up = Math.min(...nearl) - 14, under1 = Math.max(...nearl) + 16,
+        // clear of the line's last stretch, and of the pass mark
+        at = up < y0 - 8 || (g.need && (Math.abs(up - ym) < 9 || (named && Math.abs(up - yl) < 15))) ? under1 : up;
+      txt(s, x1 + 4, at, "right", MILK);
+      if (g.id === "success" && W >= 820) falls(g, Y, x1 + 4 - cx.measureText(s).width, at);
     }
     strip(g);
   }
-  // at each fall of the first result: what went wrong there, in short. falls close together share one place
-  function falls(g: Graph, Y: (v: number) => number) {
+  // at each fall of the first result: what went wrong there, in short. falls close together share one place, and stay
+  // under the line's last percent, which starts at `px` and stands at `py`
+  function falls(g: Graph, Y: (v: number) => number, px: number, py: number) {
     type Set1 = { xs: number[]; x: number; y: number; n: Map<string, number> };
     const sets: Set1[] = [];
     let ok = 0, last: Set1 | null = null;
@@ -1060,6 +1061,7 @@ export function makeLive(sh: Shared): LiveSide {
         c = Math.max(g.p.x0 + w / 2 + 4, Math.min(g.p.x1 - w / 2, (k.xs[0] + k.x) / 2));
       let y = k.y + 17;
       if (c - w / 2 < right + 10) y = Math.max(y, low + 17);
+      if (c + w / 2 > px - 6 && y < py + 16 && y + (l.length - 1) * 16 > py - 16) y = py + 17;
       l.forEach((s, i) => txt(s, c, y + i * 16, "center", "#ff9d88"));
       right = c + w / 2;
       low = y + (l.length - 1) * 16;
