@@ -277,7 +277,7 @@ cd web && npm install
 service loads them with no network (about 25 s at start, then about 0.45 s per message) and will not start without
 them unless `HM_PII_MODELS=off`. NVIDIA's `gliner-PII` is under the
 [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/),
-not Apache 2.0; Chitragupta is Apache 2.0. Neither is part of this repository.
+Chitragupta under Apache 2.0. Neither is part of this repository.
 
 Use `127.0.0.1` rather than `localhost`: on Windows `localhost` tries IPv6 first and each connection waits about 20 s.
 Every variable is documented in `example.env`.
@@ -453,4 +453,4 @@ Everything is pinned to exact versions (LangGraph 1.2.20, Pydantic 2.14.3, FastA
 
 ## License
 
-Apache License 2.0. See [LICENSE](LICENSE).
+MIT License. See [LICENSE](LICENSE).
