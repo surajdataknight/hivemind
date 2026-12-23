@@ -26,7 +26,7 @@ from hivemind_agents.contracts import Decision, FactSheet, Finding, PolicySectio
 from hivemind_agents.llm import LLMUnavailable, ModelRouter
 
 JOB = "independent_reviewer"
-FACTS_CHARS = 300  # a finding's facts as shown to the reviewer, at most
+FACTS_CHARS = 1600  # a finding's facts as shown to the reviewer, at most: room for a 6-line order and a full history
 ReasonKind = Literal["unsupported_remedy", "amount_exceeds_fact", "false_explanation", "policy_mismatch",
                      "missing_evidence", "other"]
 

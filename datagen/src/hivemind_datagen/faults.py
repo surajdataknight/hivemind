@@ -143,6 +143,7 @@ class FaultInjector:
     def missing_item__rider_handover(self) -> None:
         rec = self.take("missing_item/rider_handover", lambda r: r.bags >= 2 and r.pod is not None)
         rec.pod["bags_handed"] = rec.bags - 1
+        rec.pod["handed_bags"] = list(range(1, rec.bags))  # the last bag stays with the partner
         lost = [line for line in rec.lines if rec.line_bag[line["line_no"]] == rec.bags]
         self.truth(rec, "missing_item", "rider_handover",
                    {"cause": "rider_handover", "missing": [self.missing_line(rec, line) for line in lost],

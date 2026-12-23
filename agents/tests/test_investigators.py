@@ -103,6 +103,8 @@ def test_order_names_the_claimed_lines_and_their_value(run_check, data):
     found, _ = run_check("order", fault["customer_id"], fault["order_id"], mentioned=[words_for(line)])
     (status,) = of_type(found, "order.status")
     assert status.facts["status"] == "DELIVERED" and len(status.facts["lines"]) >= 2
+    money = status.facts  # every part of the total is there, the delivery fee too
+    assert money["total_paise"] == money["item_total_paise"] + money["delivery_fee_paise"] - money["discount_paise"]
     (claimed,) = of_type(found, "order.claimed_lines")
     assert [x["sku"] for x in claimed.facts["lines"]] == [sku]
     assert claimed.facts["claim_value_paise"] == line["qty"] * line["unit_paise"] == fault["expected"]["owed_paise"]
@@ -200,6 +202,8 @@ def test_rider_handover_shows_a_bag_short(run_check, data):
     (handover,) = of_type(found, "delivery.handover")
     (bags,) = of_type(store, "store.bags_packed")
     assert handover.facts["bags_handed"] == bags.facts["bags"] - 1
+    kept = bags.facts["bags"]  # the last bag stays with the partner
+    assert handover.facts["handed_bags"] == list(range(1, kept)) and f"bag {kept}" not in handover.claim
 
 
 def test_rider_delay_shows_late_and_standing_still(run_check, data):

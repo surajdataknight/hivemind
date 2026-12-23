@@ -193,6 +193,7 @@ class ProofOfDelivery(BaseModel):
     trip_id: str
     otp_verified: bool
     bags_handed: int
+    handed_bags: list[int] = Field(description="the bags handed over, by the numbers the packing scans gave them")
     handed_to: Literal["customer", "family_member", "security"]
     delivered_at: UtcDatetime
 

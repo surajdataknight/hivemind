@@ -6308,6 +6308,14 @@
             "type": "integer",
             "title": "Bags Handed"
           },
+          "handed_bags": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Handed Bags",
+            "description": "the bags handed over, by the numbers the packing scans gave them"
+          },
           "handed_to": {
             "type": "string",
             "enum": [
@@ -6330,6 +6338,7 @@
           "trip_id",
           "otp_verified",
           "bags_handed",
+          "handed_bags",
           "handed_to",
           "delivered_at"
         ],

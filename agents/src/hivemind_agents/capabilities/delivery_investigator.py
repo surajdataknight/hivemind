@@ -75,11 +75,13 @@ def run(task: Task, check: CheckInput) -> CheckResult:
                                  confidence="medium", basis="gps points within 60 m of each other",
                                  facts={"minutes": stop[0], "from_at": stop[1]["at"], "to_at": stop[2]["at"]}))
     if pod is not None:
+        bags = pod.get("handed_bags") or []
+        which = f" ({', '.join(f'bag {n}' for n in bags)})" if bags else ""
         found.append(finding(
             task, check, "delivery.handover",
-            f"Handed over to the {pod['handed_to'].replace('_', ' ')}: {pod['bags_handed']} bag(s), otp "
+            f"Handed over to the {pod['handed_to'].replace('_', ' ')}: {pod['bags_handed']} bag(s){which}, otp "
             f"{'verified' if pod['otp_verified'] else 'not verified'}.", [pod["evidence_id"]],
-            facts={"otp_verified": pod["otp_verified"], "bags_handed": pod["bags_handed"],
+            facts={"otp_verified": pod["otp_verified"], "bags_handed": pod["bags_handed"], "handed_bags": bags,
                    "handed_to": pod["handed_to"], "delivered_at": pod["delivered_at"]}))
     for note in notes["notes"]:
         label = quarantined_reader.read("partner", note["text"], check.llm)

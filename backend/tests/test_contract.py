@@ -473,6 +473,7 @@ def test_rider_handover_shows_in_pod(client, test_db):
     packed_bags = {s["bag"] for s in client.get(f"/v1/orders/{f['order_id']}/scans", headers=who).json()["scans"]
                    if s["event"] == "packed"}
     assert pod["bags_handed"] == len(packed_bags) - 1
+    assert pod["handed_bags"] == sorted(packed_bags)[:-1]
 
 
 @pytest.mark.db

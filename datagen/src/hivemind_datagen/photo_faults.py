@@ -83,7 +83,8 @@ class PhotoFaults(FaultInjector):
     # photos
 
     def draw(self, sku: str, kind: str) -> bytes:
-        return photos.draw(self.sku_names[sku], self.category[sku], kind, self.rng)
+        """one draw of this stream per photo, so a change to how photos are drawn moves no other row."""
+        return photos.draw(self.sku_names[sku], self.category[sku], kind, random.Random(self.rng.getrandbits(64)))
 
     def keep(self, customer_id: str, case_id: str | None, data: bytes, at) -> dict:
         """a photo the business keeps, as its upload would: cleaned, with its fingerprint."""

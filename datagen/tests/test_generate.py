@@ -132,6 +132,9 @@ def test_delivered_orders_have_scans_trip_and_pod(t, idx):
         ordered = {line["sku"] for line in rows["orders.order_lines"]}
         if order["order_id"] not in store_faults:
             assert packed == ordered
+        (pod,) = rows["delivery.pod"]
+        bags = {s["bag"] for s in rows["store_inventory.pick_pack_scans"] if s["event"] == "packed"}
+        assert len(pod["handed_bags"]) == pod["bags_handed"] and set(pod["handed_bags"]) <= bags
 
 
 def test_coupons_follow_the_terms_except_injected_faults(t, idx):
@@ -174,7 +177,11 @@ def test_rider_handover(t, idx):
         bags = {s["bag"] for s in rows["store_inventory.pick_pack_scans"] if s["event"] == "packed"}
         (pod,) = rows["delivery.pod"]
         assert pod["bags_handed"] == len(bags) - 1
+        assert pod["handed_bags"] == sorted(bags)[:-1]  # the last bag is the one not handed over
         lost = {m["sku"] for m in f["facts"]["missing"]}
+        kept = {s["sku"] for s in rows["store_inventory.pick_pack_scans"]
+                if s["event"] == "packed" and s["bag"] not in pod["handed_bags"]}
+        assert kept == lost and f["facts"]["bag_not_handed"] not in pod["handed_bags"]
         lines = [line for line in rows["orders.order_lines"] if line["sku"] in lost]
         assert f["expected"]["owed_paise"] == sum(line["qty"] * line["unit_paise"] for line in lines) > 0
 
@@ -184,6 +191,7 @@ def test_false_claim(t, idx):
         rows = idx["rows"][f["order_id"]]
         bags = {s["bag"] for s in rows["store_inventory.pick_pack_scans"] if s["event"] == "packed"}
         assert rows["delivery.pod"][0]["bags_handed"] == len(bags)
+        assert rows["delivery.pod"][0]["handed_bags"] == sorted(bags)
         assert f["expected"] == {"owed_paise": 0, "proven_by_records": False}
         assert set(f["claim"]["skus"]) <= {line["sku"] for line in rows["orders.order_lines"]}
 
@@ -465,3 +473,28 @@ def test_ring_member_store_miss_is_proven_by_the_records(t, idx):
     rows = idx["rows"][f["order_id"]]
     assert not [s for s in rows["store_inventory.pick_pack_scans"] if s["sku"] == missing["sku"]]
     assert f["expected"]["proven_by_records"] and f["expected"]["owed_paise"] > 0
+
+
+def test_how_photos_are_drawn_moves_no_other_row(monkeypatch, t):
+    """each photo takes one draw of the photo stream, so drawing them another way changes the pictures only."""
+    import random
+
+    from hivemind_datagen import photos
+
+    drawn = photos.draw
+
+    def another_way(name, category, kind, rng):  # takes more of its random numbers, and draws other pictures
+        rng.random()
+        return drawn(name, category, kind, random.Random(rng.getrandbits(32)))
+
+    monkeypatch.setattr(photos, "draw", another_way)
+    other = generate(SEED, SMALL)
+    pictures = ("truth.photos", "support.attachments", "truth.generation_runs")
+    for name in t:
+        if name not in pictures:
+            assert other[name] == t[name], name
+    for name in pictures[:2]:
+        assert [{k: v for k, v in row.items() if k not in ("data", "sha256", "dhash", "width", "height")}
+                for row in other[name]] == [{k: v for k, v in row.items()
+                                             if k not in ("data", "sha256", "dhash", "width", "height")}
+                                            for row in t[name]]

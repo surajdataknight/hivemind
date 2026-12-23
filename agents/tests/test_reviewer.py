@@ -138,3 +138,15 @@ def test_the_prompt_states_the_limits_the_answer_is_checked_against():
     why = next(m.max_length for m in reviewer.ReviewReason.model_fields["why"].metadata if hasattr(m, "max_length"))
     assert f"in one sentence under {why} characters; at most {reasons} reasons" in inspect.getsource(
         reviewer.build_prompt)
+
+
+def test_a_six_line_order_reaches_the_reviewer_whole():
+    lines = [{"line_no": i, "name": f"Green Valley Long Product Name Number {i} (500 g)", "qty": 2,
+              "sku": f"SKU-LNG-00{i}", "status": "ORDERED", "unit_paise": 12000} for i in range(1, 7)]
+    order = Finding(case_id=CASE, task_id="m3", capability="order", type="order.status",
+                    claim="The order was delivered.", evidence_refs=["ev_order"], confidence="high",
+                    facts={"order_id": "ORD-100217", "status": "DELIVERED", "lines": lines, "total_paise": 144000,
+                           "placed_at": "2026-10-04T13:50:08Z", "delivered_at": "2026-10-04T14:00:46Z"})
+    prompt = reviewer.build_prompt("item_missing_or_wrong", sheet(), BOARD + [order], decision().eligibility,
+                                   decision().proposal, POLICY)
+    assert json.dumps(order.facts, ensure_ascii=False, sort_keys=True) in prompt

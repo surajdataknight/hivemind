@@ -7,9 +7,10 @@ import json
 import pytest
 
 from hivemind_agents import settings, tracing
+from hivemind_agents.capabilities import eligibility
 from hivemind_agents.capabilities import reconciler as rc
 from hivemind_agents.capabilities.registry import Capability
-from hivemind_agents.contracts import Finding, Issue, Plan, Task, TaskOutcome
+from hivemind_agents.contracts import FactSheet, Finding, Issue, Plan, Task, TaskOutcome
 from hivemind_agents.llm import ModelRouter
 from scripted import ScriptedModel, calls_of
 
@@ -85,6 +86,44 @@ def test_a_packing_scan_counts_neither_way_when_a_bag_was_short_at_handover():
     assert signals == {"bags_short": "supports", "scanned_at_packing": "neutral"}
     plan, _ = plan_of("order", "inventory_store", "delivery")
     assert rc.stop_judge(plan, board) is True  # the bag count rests on the store and the delivery, none against
+
+
+def short_bag(**handover) -> list[Finding]:
+    """butter packed into bag 2, bread into bag 1; 2 bags packed, 1 handed over."""
+    return [claimed(BUTTER), f("inventory_store", "store.item_scanned", sku=BUTTER, bag=2),
+            f("inventory_store", "store.item_scanned", sku=BREAD, bag=1),
+            f("inventory_store", "store.bags_packed", bags=2),
+            f("delivery", "delivery.handover", bags_handed=1, otp_verified=True, **handover)]
+
+
+def test_an_item_packed_into_the_bag_not_handed_over_supports_the_claim():
+    rows = rc.cross_checks(short_bag(handed_bags=[1]))
+    assert [(r["about"], r["signal"], r["direction"]) for r in rows] == [
+        ("the bags", "bags_short", "supports"), (BUTTER, "packed_in_bag_not_handed_over", "supports")]
+    assert rows[0]["detail"] == "2 packed, 1 handed over (bag 1), otp verified"
+    assert "Bag 2 was not handed over." in rows[1]["detail"]
+    plan, _ = plan_of("order", "inventory_store", "delivery")
+    assert rc.stop_judge(plan, short_bag(handed_bags=[1])) is True
+
+
+def test_an_item_packed_into_a_bag_that_was_handed_over_counts_against_the_claim():
+    rows = rc.cross_checks(short_bag(handed_bags=[2]))
+    assert [(r["about"], r["signal"], r["direction"]) for r in rows] == [
+        ("the bags", "bags_short", "supports"), (BUTTER, "scanned_at_packing", "against")]
+    assert rows[1]["detail"].endswith("Bag 2 was handed over.")
+    sheet = FactSheet(case_id=CASE, round=1, verdict="sufficient", source="reconciler",
+                      claims=[{"about": "butter", "sku": BUTTER, "status": "corroborated", "finding_ids": []}])
+    assert eligibility.line_claims(sheet, short_bag(handed_bags=[2])) == [{"part": "line:1",
+                                                                          "status": "uncorroborated"}]
+    assert eligibility.line_claims(sheet, short_bag(handed_bags=[1])) == [{"part": "line:1",
+                                                                          "status": "corroborated"}]
+
+
+@pytest.mark.parametrize("handover", [{}, {"handed_bags": []}, {"handed_bags": [1, 2]}])
+def test_a_handover_that_names_no_bags_or_not_as_many_as_it_counts_leaves_the_scan_neutral(handover):
+    rows = rc.cross_checks(short_bag(**handover))
+    assert [(r["signal"], r["direction"]) for r in rows] == [("bags_short", "supports"),
+                                                            ("scanned_at_packing", "neutral")]
 
 
 def test_a_scan_with_an_out_of_stock_log_is_a_conflict():
@@ -327,3 +366,61 @@ def test_a_named_part_the_model_leaves_out_is_kept_as_unsettled_and_a_gap():
     sheet, _ = run(board, answer(claims=[{"about": "L1", "status": "corroborated", "cites": ["F2"]}]))
     assert [(c["sku"], c["status"]) for c in sheet.claims] == [(BUTTER, "corroborated"), (BREAD, "uncorroborated")]
     assert sheet.gaps == [f"item {BREAD}: the reconciler gave it no status"]
+
+
+def test_a_line_is_named_by_its_label_alone_and_words_after_it_name_nothing():
+    """an entry such as "L1 on the order" may speak of something other than what the customer says of the line, so
+    it is never read as the line's status."""
+    board = [claimed(BUTTER, BREAD), f("inventory_store", "store.item_not_scanned", sku=BUTTER)]
+    sheet, _ = run(board, answer(claims=[{"about": " l1: ", "status": "corroborated", "cites": ["F2"]},
+                                         {"about": "L2 on the order", "status": "corroborated", "cites": ["F1"]}]))
+    assert [(c["about"], c["sku"], c["status"]) for c in sheet.claims] == [
+        (f"item {BUTTER}", BUTTER, "corroborated"), (f"item {BREAD}", BREAD, "uncorroborated"),
+        ("L2 on the order", None, "corroborated")]
+    assert sheet.gaps == [f"item {BREAD}: the reconciler gave it no status"]
+
+
+def test_the_prompt_says_what_the_customer_says_of_the_lines_and_asks_for_one_entry_each():
+    board = [claimed(BUTTER)]
+    board[0].facts["claim"] = "missing"
+    _, model = run(board, answer())
+    prompt = calls_of(model, "reconcile")[0]["prompt"]
+    assert "the claimed order lines:\nwhat the customer says of each: it did not arrive\n- L1: item SKU-0001" in prompt
+    assert "exactly one entry for each claimed line or part, its about only the label" in prompt
+
+
+def test_several_entries_for_one_line_give_it_one_status_with_all_their_proof():
+    board = [claimed(BUTTER), f("inventory_store", "store.item_not_scanned", sku=BUTTER),
+             f("order", "order.line_not_delivered", sku=BUTTER)]
+    sheet, _ = run(board, answer(claims=[{"about": "L1", "status": "corroborated", "cites": ["F1"]},
+                                         {"about": "L1", "status": "corroborated", "cites": ["F2", "F1"]},
+                                         {"about": "L1", "status": "corroborated", "cites": ["F3"]}]))
+    assert [(c["sku"], c["status"]) for c in sheet.claims] == [(BUTTER, "corroborated")]
+    assert sheet.claims[0]["finding_ids"] == [board[0].finding_id, board[1].finding_id, board[2].finding_id]
+
+
+@pytest.mark.parametrize("second", ["uncorroborated", "contradicted"])
+def test_entries_for_one_line_that_disagree_leave_it_unsettled(second):
+    board = [claimed(BUTTER), f("inventory_store", "store.item_not_scanned", sku=BUTTER)]
+    sheet, _ = run(board, answer(claims=[{"about": "L1", "status": "corroborated", "cites": ["F1"]},
+                                         {"about": "L1", "status": second, "cites": ["F2"]}]))
+    assert [(c["sku"], c["status"]) for c in sheet.claims] == [(BUTTER, "uncorroborated")]
+    assert sheet.gaps == [f"item {BUTTER}: the reconciler gave it more than one status "
+                          f"({', '.join(sorted(['corroborated', second]))})"]
+
+
+def test_a_six_line_order_and_a_full_history_reach_the_model_whole():
+    lines = [{"line_no": i, "name": f"Green Valley Long Product Name Number {i} (500 g)", "qty": 2,
+              "sku": f"SKU-LNG-00{i}", "status": "ORDERED", "unit_paise": 12000} for i in range(1, 7)]
+    resolutions = [{"closed_at": "2026-10-05T08:20:19Z", "issue_type": "item_missing_or_wrong",
+                    "outcome": "decided_by_person", "refunded_paise": 26500}] * 3
+    board = [claimed(BUTTER),
+             f("order", "order.status", order_id="ORD-100217", status="DELIVERED", lines=lines,
+               placed_at="2026-10-04T13:50:08Z", packed_at="2026-10-04T13:56:15Z",
+               delivered_at="2026-10-04T14:00:46Z", item_total_paise=57200, total_paise=57200, discount_paise=0),
+             f("customer_history", "history.profile", account_age_days=177, claims=14, last_resolutions=resolutions,
+               claims_by_type={"item_missing_or_wrong": 14, "quality": 0, "refund": 0}, since="2026-04-08T14:30:00Z")]
+    _, model = run(board, answer())
+    prompt = calls_of(model, "reconcile")[0]["prompt"]
+    for finding in board[1:]:
+        assert json.dumps(finding.facts, ensure_ascii=False, sort_keys=True) in prompt

@@ -35,7 +35,8 @@ def run(task: Task, check: CheckInput) -> CheckResult:
                      facts={"order_id": order["order_id"], "status": order["status"], "store_id": order["store_id"],
                             "placed_at": order["placed_at"], "packed_at": when.get("PACKED"),
                             "delivered_at": order["delivered_at"], "item_total_paise": order["item_total_paise"],
-                            "total_paise": order["total_paise"], "discount_paise": order["discount_paise"],
+                            "delivery_fee_paise": order["delivery_fee_paise"],
+                            "discount_paise": order["discount_paise"], "total_paise": order["total_paise"],
                             "lines": [{k: line[k] for k in ("line_no", "sku", "name", "qty", "unit_paise", "status")}
                                       for line in lines]})]
     for line in lines:

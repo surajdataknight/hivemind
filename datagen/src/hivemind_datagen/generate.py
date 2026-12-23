@@ -589,7 +589,8 @@ class Generator:
             handed_to = rng.choices(["customer", "family_member", "security"], weights=[85, 10, 5])[0]
             rec.pod = self.add("delivery.pod", {"order_id": order_id, "trip_id": trip_id,
                                                 "otp_verified": handed_to != "security", "bags_handed": rec.bags,
-                                                "handed_to": handed_to, "delivered_at": delivered})
+                                                "handed_bags": list(range(1, rec.bags + 1)), "handed_to": handed_to,
+                                                "delivered_at": delivered})
             if (handed_to != "customer" or rng.random() < 0.03) and delivered + secs(0.3) <= as_of:
                 rec.notes.append(self.add("delivery.partner_notes", {
                     "note_id": self.next_id("PN-", 6), "trip_id": trip_id, "order_id": order_id,

@@ -346,7 +346,7 @@ def get_order_trip(order_id: OrderId, conn: DbConn, who: Caller = scope("deliver
 def get_proof_of_delivery(order_id: OrderId, conn: DbConn, who: Caller = scope("delivery:read:self")):
     require_order(conn, order_id, who)
     pod = conn.execute(
-        "select order_id, trip_id, otp_verified, bags_handed, handed_to, delivered_at from delivery.pod "
+        "select order_id, trip_id, otp_verified, bags_handed, handed_bags, handed_to, delivered_at from delivery.pod "
         "where order_id = %s",
         (order_id,),
     ).fetchone()

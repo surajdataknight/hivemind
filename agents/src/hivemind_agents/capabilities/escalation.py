@@ -172,7 +172,8 @@ def trip_records(order_id: str | None, backend: BackendClient) -> dict | None:
     out = {"assigned": True, **{k: trip.get(k) for k in keep}, "evidence_id": trip.get("evidence_id")}
     proof = backend.proof_of_delivery(order_id)
     if proof:
-        out["handover"] = {k: proof.get(k) for k in ("otp_verified", "bags_handed", "handed_to", "delivered_at")}
+        out["handover"] = {k: proof.get(k) for k in ("otp_verified", "bags_handed", "handed_bags", "handed_to",
+                                                     "delivered_at")}
     notes = backend.partner_notes(order_id).get("notes", [])
     out["partner_notes"] = len(notes)  # the partner's free text: counted, never quoted (c11 reads it, not c23)
     return out
