@@ -1,4 +1,23 @@
+# the whole of hivemind: `docker compose up --build`, then http://127.0.0.1:18080
+# only the database and the traces, to run the services from the code: `docker compose up -d postgres phoenix`
+
 name: hivemind
+
+x-app: &app
+  image: hivemind-app
+  build:
+    context: .
+    target: app
+
+x-database: &database
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+
+# the two signing keys: the business signs a sign-in, hivemind its case tokens, and each checks the other's
+x-signing: &signing
+  HM_SESSION_SECRET: ${HM_SESSION_SECRET:?set HM_SESSION_SECRET in .env}
+  HM_CASE_TOKEN_SECRET: ${HM_CASE_TOKEN_SECRET:?set HM_CASE_TOKEN_SECRET in .env}
 
 services:
   postgres:
@@ -21,8 +40,7 @@ services:
   phoenix:
     image: arizephoenix/phoenix:version-20.27.0
     ports:
-      - "127.0.0.1:6006:6006"   # traces ui
-      - "127.0.0.1:4317:4317"   # otlp grpc
+      - "127.0.0.1:${HM_PHOENIX_PORT:-6006}:6006"   # traces, and their ui
     volumes:
       - phoenixdata:/mnt/data
     environment:
@@ -30,6 +48,91 @@ services:
       # traces older than 90 days are deleted each sunday, as chats are; read only when the volume is new
       PHOENIX_DEFAULT_RETENTION_POLICY_DAYS: "90"
 
+  # once per start: the roles and tables, and the made-up data when there is none yet
+  setup:
+    <<: *app
+    command: sh -c "hm-db migrate && hm-seed --seed 42 --if-empty"
+    environment:
+      <<: *database
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      HM_BACKEND_PASSWORD: ${HM_BACKEND_PASSWORD:?set HM_BACKEND_PASSWORD in .env}
+      HM_AGENT_PASSWORD: ${HM_AGENT_PASSWORD:?set HM_AGENT_PASSWORD in .env}
+      HM_EVAL_PASSWORD: ${HM_EVAL_PASSWORD:?set HM_EVAL_PASSWORD in .env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # the simulated business
+  backend:
+    <<: *app
+    command: uvicorn hivemind_backend.app:app --host 0.0.0.0 --port 8080
+    environment:
+      <<: [*database, *signing]
+      HM_BACKEND_PASSWORD: ${HM_BACKEND_PASSWORD}
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+    healthcheck: &healthy
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/openapi.json', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  # hivemind itself
+  agents:
+    <<: *app
+    # with the guard's local models on, they are downloaded on the first start (about 4 GB) and kept in a volume
+    command: sh -c 'if [ "$$HM_PII_MODELS" = on ]; then hm-agents fetch-pii-models || exit 1; fi; exec hm-agents serve --host 0.0.0.0'
+    environment:
+      <<: [*database, *signing]
+      HM_AGENT_PASSWORD: ${HM_AGENT_PASSWORD}
+      HM_PANEL_KEY: ${HM_PANEL_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
+      HM_BACKEND_URL: http://backend:8080
+      HM_TRACES_ENDPOINT: http://phoenix:6006/v1/traces
+      HM_RUNNING_AT_ONCE: ${HM_RUNNING_AT_ONCE:-}
+      HM_MODEL_CALLS_A_DAY: ${HM_MODEL_CALLS_A_DAY:-}
+      HM_PII_MODELS: ${HM_PII_MODELS:-off}
+    volumes:
+      - models:/home/app/.cache/huggingface
+    depends_on:
+      backend:
+        condition: service_healthy
+      phoenix:
+        condition: service_started
+    healthcheck:
+      <<: *healthy
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      start_period: 15m   # the first download of the guard's models
+
+  # the screens
+  web:
+    image: hivemind-web
+    build:
+      context: .
+      target: web
+    ports:
+      - "127.0.0.1:${HM_WEB_PORT:-18080}:80"
+    volumes:
+      - ./web/public:/srv/public:ro   # the evaluation screen's files
+    depends_on:
+      agents:
+        condition: service_healthy
+
+  # a temporary public address for the screens: `docker compose --profile tunnel up tunnel`. only the email addresses
+  # in HM_TUNNEL_MAIL get in, by a code sent to them; with none set, nobody does
+  tunnel:
+    image: cloudflare/cloudflared:2026.12.2
+    profiles: [tunnel]
+    command: ["tunnel", "--no-autoupdate", "--url", "http://web:80", "--allowed-mail", "${HM_TUNNEL_MAIL:-nobody@example.invalid}"]
+    depends_on:
+      web:
+        condition: service_started
+
 volumes:
   pgdata:
   phoenixdata:
+  models:

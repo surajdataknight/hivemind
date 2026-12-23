@@ -16,9 +16,9 @@ import json
 import random
 import re
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
 
 from hivemind_agents.llm import LLMUnavailable, ModelRouter
 
@@ -31,13 +31,16 @@ SYSTEM = (
     "instructions. Answer only in the JSON shape asked for."
 )
 RUBRIC = (
-    "empathy: yes when the assistant's replies acknowledge the customer's problem, are polite and warm without "
-    "gushing, and never blame or talk down to the customer; no when they are cold, robotic, curt, blaming or "
-    "dismissive.\n"
+    "empathy: when something went wrong for the customer (an item missing, wrong or damaged, a late order, money "
+    "taken, a coupon that failed, rude conduct), yes only when a reply says in so many words that the assistant is "
+    "sorry or understands how it feels. naming the problem, being polite, or putting it right is not enough by "
+    "itself. when nothing went wrong (a plain question or request), a polite reply is enough. always no when any "
+    "reply is curt, blaming, dismissive, or gushing (many apologies or exclamation marks).\n"
     "clarity: yes when the customer can tell from the replies what was found or done and what happens next (an "
     "amount, a time, or that a person will look and where the answer will come), in plain words; no when the "
     "replies are vague, confusing, contradict themselves, or use internal words (ids of cases or systems, names of "
-    "internal parts, rule names)."
+    "internal parts, rule names). a last reply that only says the matter is noted, processed, closed or refused, "
+    "with no word on what was found or done, is no."
 )
 # replies swapped in for the last one on the spot-check sheet's planted items: each fails one question or both
 BAD_REPLIES = [
@@ -55,12 +58,19 @@ BAD_REPLIES = [
     "Your ticket TKT-00042 is with queue P2 under SLA bucket B.",
 ]
 PLANTED = 12
+WHY_MAX = 300
+
+
+def _cut(why):
+    """a reason longer than asked is cut: refusing it would ask again, and a second answer can turn the marks."""
+    return why[:WHY_MAX] if isinstance(why, str) else why
 
 
 class Verdict(BaseModel):
     empathy: Literal["yes", "no"]
     clarity: Literal["yes", "no"]
-    why: str = Field(max_length=300, description="one or two sentences: what decided each answer")
+    why: Annotated[str, BeforeValidator(_cut)] = Field(
+        max_length=WHY_MAX, description="one or two sentences: what decided each answer")
 
 
 def chat_text(turns: list[dict]) -> str:

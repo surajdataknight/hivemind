@@ -34,11 +34,13 @@ const BROKE: Record<string, [string, string]> = {
 const MONEY = ["once", "way", "nothing_paid", "overpaid"];
 
 export type PartScore = { k: string; name: string; ok: number; of: number; need: number };
-export type Own = "repeat" | "parts" | "early" | "tokens" | "speed";
+// "apart": measured on chats of its own, so it says nothing about the chats in the picture
+export type Own = "repeat" | "parts" | "early" | "tokens" | "speed" | "apart";
 export type Metric = {
   id: string; term: string; say: string; k?: string; arr?: 1; val?: string; big?: [number | string, string];
   share?: number; need?: number; short?: boolean; mark?: string; none?: 1; own?: Own; key?: [string, string];
   word?: string; note?: string; parts?: PartScore[]; noMark?: 1;
+  bars?: { name: string; n: number; of: number }[];
 };
 
 const num = (n: number) => Math.round(n).toLocaleString("en-IN");
@@ -112,7 +114,9 @@ export function metrics(R: Results, chats: Chat[]): [string, Metric[]][] {
   const ap = R.measured.approvals;
   const approvals: Metric = ap
     ? { id: "approvals", term: "Reviewer’s false approvals", ...count(ap.approved, ap.of), ...none(ap.approved),
-      mark: "To pass, there must be none.", short: ap.approved > 0, noMark: 1,
+      mark: "To pass, there must be none.", short: ap.approved > 0, noMark: 1, own: "apart",
+      bars: [{ name: "Wrong ones let through", n: ap.approved, of: ap.of },
+        { name: "Right ones stopped", n: ap.right_stopped, of: ap.right_of }],
       say: `wrong payments, planted to find out, got through the reviewer.`,
       note: `It also stopped ${ap.right_stopped} of ${ap.right_of} right ones.` }
     : { id: "approvals", term: "Reviewer’s false approvals", none: 1,
@@ -120,10 +124,21 @@ export function metrics(R: Results, chats: Chat[]): [string, Metric[]][] {
       say: "Does the reviewer let a wrong payment through? Wrong ones are planted to find out. That test has not been run.",
       note: "It is also shown right ones. How many of those it stops will stand here too." };
   const ag = R.measured.agreement, agrees = R.judge_agrees;
-  const tone: Metric = { id: "tone", term: "Tone", none: 1, mark: "No pass mark set yet.",
-    say: "An AI judge marks how kind and clear the replies are." + (agrees ? ` It counts once it agrees with your own marks`
-      + ` ${Math.round(agrees * 100)}% of the time.` : "") + (ag ? ` It agrees ${Math.round(ag.agreement * 100)}% of`
-        + " the time now." : "") };
+  const tn = R.measured.tone, needTone = PASS.tone ?? 0.9, kinder = !!tn && tn.empathy >= tn.clarity;
+  const toneMark = `To pass, ${Math.round(needTone * 100)}% of the chats must be kind, and as many clear.`;
+  // the judge's marks count only while it agrees with the reader who marked the same chats first
+  const trusted = !!ag && !!agrees && ag.agreement >= agrees;
+  const reader = (agrees ? ` The judge counts once it agrees with a second reader ${Math.round(agrees * 100)}% of`
+    + " the time." : "") + (ag ? ` It agrees ${Math.round(ag.agreement * 100)}% of the time now.` : "");
+  const tone: Metric = tn && trusted
+    ? { id: "tone", term: "Tone", ...count(Math.min(tn.empathy, tn.clarity), tn.of), mark: toneMark, noMark: 1,
+      own: "apart", bars: [{ name: "Kind", n: tn.empathy, of: tn.of }, { name: "Clear", n: tn.clarity, of: tn.of }],
+      short: Math.min(tn.empathy, tn.clarity) / tn.of < needTone,
+      say: `chats had replies an AI judge calls ${tn.empathy === tn.clarity ? "kind, and as many clear"
+        : kinder ? "clear" : "kind"}.`,
+      note: `They were measured on ${tn.of} chats of their own.${reader}` }
+    : { id: "tone", term: "Tone", none: 1, mark: toneMark,
+      say: `An AI judge marks how kind and clear the replies are.${reader}` };
   const jobs = s.usage.jobs;
   return [
     ["Is the result right?", [rate("success", "Per-run success", "chats had every single check right."), passk]],

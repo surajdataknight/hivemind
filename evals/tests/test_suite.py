@@ -80,7 +80,8 @@ def oracle(test_db):
 
 def router(model, tracer=None):
     return ModelRouter(settings.load_models(), tracer or tracing.Tracer(tracing.make_provider(None)),
-                       {"google": lambda: model, "groq": lambda: model}, busy_waits=(), sleep=lambda s: None)
+                       {"google": lambda: model, "groq": lambda: model, "nvidia": lambda: model},
+                       busy_waits=(), sleep=lambda s: None)
 
 
 def customer_of(model):
@@ -443,6 +444,13 @@ def test_the_judge_reads_the_chat_and_answers_two_questions(oracle):
     asked = oracle.calls[-1]
     assert asked["system"] == judge.SYSTEM and "my milk is missing" in asked["prompt"]
     assert "empathy:" in asked["prompt"] and "clarity:" in asked["prompt"]
+
+
+def test_a_reason_longer_than_asked_does_not_lose_the_judges_marks():
+    long = json.dumps({"empathy": "yes", "clarity": "no", "why": "word " * 200})
+    got = judge.Verdict.model_validate_json(long)
+    assert (got.empathy, got.clarity, len(got.why)) == ("yes", "no", judge.WHY_MAX)
+    assert judge.Verdict.model_json_schema()["properties"]["why"]["maxLength"] == judge.WHY_MAX  # still asked for
 
 
 # the load run

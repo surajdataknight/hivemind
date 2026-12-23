@@ -538,7 +538,7 @@ def test_each_job_asks_its_models_in_this_order():
         "resolution_planner_complex": [BIG, FALLBACK] + LITE,
         "independent_reviewer": [BIG, "gemma-4-31b-it"], "media_analyst": ["gemini-3.6-flash"],
         "simulated_customer": [CUSTOMER, CUSTOMER_BACKUP], "baseline_agent": [BIG],
-        "tone_judge": [BIG]}
+        "tone_judge": [CUSTOMER]}
 
 
 def test_a_used_up_model_sends_the_call_to_the_next_one_at_once():

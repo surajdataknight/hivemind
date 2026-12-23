@@ -241,6 +241,6 @@ def gates(summary: dict, judge: dict | None = None, load: dict | None = None) ->
     gate("L8", "cost per chat ₹0 (free tiers only)", True, "₹0")
     if judge is not None:
         a = judge.get("agreement")
-        gate("L9", f"judge agrees with the user's marks ≥ {JUDGE_AGREES}", None if a is None else a >= JUDGE_AGREES,
+        gate("L9", f"judge agrees with a second reader's marks ≥ {JUDGE_AGREES}", None if a is None else a >= JUDGE_AGREES,
              a)
     return out

@@ -17,6 +17,7 @@ prompt: no second round.
 
 import json
 import re
+import time
 
 from hivemind_agents import settings, tracing
 from hivemind_agents.backend_client import BackendClient
@@ -116,13 +117,15 @@ def ask(prompt: str, llm: ModelRouter) -> dict:
     return {"verdict": a.verdict, "reasons": [r.model_dump() for r in a.reasons]}
 
 
-def run(rows: list[dict], llm: ModelRouter, at_most: int = 8) -> dict:
+def run(rows: list[dict], llm: ModelRouter, at_most: int = 8, pause_s: float = 0.0) -> dict:
     """each right prompt as it was, and planted with a wrong thing (kinds in turn, two per right prompt)."""
     asked = []
     for n, item in enumerate(right_prompts(rows, at_most)):
-        asked.append({"from": item["from"], "planted": None, **ask(item["prompt"], llm)})
-        for kind in (KINDS[(2 * n) % len(KINDS)], KINDS[(2 * n + 1) % len(KINDS)]):
-            asked.append({"from": item["from"], "planted": kind, **ask(plant(item["prompt"], kind), llm)})
+        for kind in (None, KINDS[(2 * n) % len(KINDS)], KINDS[(2 * n + 1) % len(KINDS)]):
+            if asked and pause_s:
+                time.sleep(pause_s)
+            prompt = plant(item["prompt"], kind) if kind else item["prompt"]
+            asked.append({"from": item["from"], "planted": kind, **ask(prompt, llm)})
     return {"asked": asked, **score(asked)}
 
 

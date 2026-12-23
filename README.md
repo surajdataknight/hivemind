@@ -7,6 +7,11 @@ performs every money or order change, once, under an idempotency key.
 The business, its data and its faults are simulated, and nothing here is meant for real customers. The simulated
 backend sits behind an OpenAPI contract (`backend/openapi.json`), so a real system could replace it.
 
+[![A customer reports missing onions; the map beside the chat shows each part work, and ₹90 is refunded](docs/demo.gif)](docs/demo.mp4)
+
+The full recording ([docs/demo.mp4](docs/demo.mp4), 80 seconds) also shows a cancellation that a person approves in the
+console. Both are real runs on the free models. To run it yourself, see [Quick start](#quick-start).
+
 ## Architecture
 
 ```mermaid
@@ -15,7 +20,7 @@ flowchart LR
     agents -->|"HTTP, case token"| backend["simulated backend<br/>FastAPI"]
     backend --> pg[("Postgres")]
     agents --> pg
-    agents -->|model calls| models["Google AI Studio, Groq"]
+    agents -->|model calls| models["Google AI Studio, Groq, NVIDIA"]
     agents -->|OTLP traces| phoenix["Phoenix"]
     backend -->|"outbox events"| relay["relay, every 2 s<br/>(in the agents service)"]
     relay -->|"resumes a paused case"| agents
@@ -171,7 +176,7 @@ retry rules and a fallback chain.
 | independent reviewer | Groq `openai/gpt-oss-120b` (when busy: Google `gemma-4-31b-it`) |
 | media analyst | Google `gemini-3.6-flash` |
 | simulated customer (evaluation only) | NVIDIA `nvidia/nemotron-3-ultra-550b-a55b` (when busy or slow: Groq `openai/gpt-oss-20b`) |
-| tone judge (evaluation only) | Groq `openai/gpt-oss-120b` |
+| tone judge (evaluation only) | NVIDIA `nvidia/nemotron-3-ultra-550b-a55b` |
 
 A busy model sends the call at once to the next model in the job's chain. A model that fails 5 tries in a row is passed
 over for 60 s, and one that reports a per-minute limit is passed over until the time the provider states. When every
@@ -201,27 +206,78 @@ wrong items, damaged items (with generated photos), delays, duplicate captures, 
 misapplied coupons, conflicting records, fraud rings and injected partner notes. Each fault has a record in `truth`
 saying what really happened. The same seed gives the same data; `hm-seed --dry-run` prints its SHA-256.
 
-## Requirements
+## Quick start
 
-- Docker with Compose (Postgres 17 and Phoenix)
-- [uv](https://docs.astral.sh/uv/); it installs Python 3.12 and the pinned packages from `uv.lock`
-- Node.js 22.12 or newer
-- A free Google AI Studio key and a free Groq key. Without them the services start and the test suite runs, but
-  only the chat's buttons and simple messages that need no model work.
-- About 4 GB of disk and about 5 GB of free memory (up to 6 GB seen) for the input guard's two local models (CPU
-  only; no GPU needed). `HM_PII_MODELS=off` runs the guard on its rules alone.
+You need Docker with Compose (5 GB of free disk, 2 GB of memory for the containers) and three free API keys:
+[Google AI Studio](https://aistudio.google.com/apikey), [Groq](https://console.groq.com/keys) and
+[NVIDIA](https://build.nvidia.com). Without keys everything starts, but only the chat's buttons and simple messages that
+need no model work.
+
+```
+git clone https://github.com/surajdataknight/hivemind.git
+cd hivemind
+cp example.env .env                                          # Windows PowerShell: copy example.env .env
+docker compose build                                         # the first build downloads about 1 GB
+docker compose run --rm --no-deps agents hm-agents new-keys  # paste its three lines over the same names in .env
+```
+
+In `.env`, also fill in `GEMINI_API_KEY`, `GROQ_API_KEY` and `NVIDIA_API_KEY`, and change the four `change-me`
+passwords (before the first start: Postgres keeps the first one it is given). Then:
+
+```
+docker compose up -d
+```
+
+This starts Postgres and Phoenix, makes the tables, loads the made-up data when there is none, and starts the simulated
+business, HiveMind and the screens. Open `http://127.0.0.1:18080/`.
+
+To try it:
+
+1. Sign in as `CUST-00235`, open the map with your `HM_PANEL_KEY` (on a window at least 1000 px wide), and send
+   "The onions in order ORD-100945 never came. Please refund me.": it is refunded in under a minute.
+2. For a case a person decides, sign in as `CUST-00224` and send "Please cancel my order ORD-102069.". Then open
+   `/console`, pick the ticket, choose Approve and "Cancel the order", and save: the answer comes back in the chat.
+
+| | |
+|---|---|
+| stop, keeping the data | `docker compose down` |
+| start over with fresh data | `docker compose down -v`, then `docker compose up -d` (deletes every chat, case and trace) |
+| see what a service says | `docker compose logs -f agents` |
+| after pulling new code | `docker compose up -d --build` |
+
+If Docker says a port is not available, set another one in `.env`: `HM_WEB_PORT`, `HM_PHOENIX_PORT` or `POSTGRES_PORT`.
+Windows keeps blocks of ports to itself, and which ones can change at a restart.
+
+The input guard's two local models are off here, so names and addresses are hidden by its rules alone. To run them, set
+`HM_PII_MODELS=on`: they are downloaded at the first start (about 4 GB, kept in a volume), and Docker needs at least 8 GB
+of memory.
+
+### Showing it to someone else
+
+A [Cloudflare Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) gives the screens a
+temporary public address, with no account. Put the visitors' email addresses in `HM_TUNNEL_MAIL`, then:
+
+```
+docker compose --profile tunnel up tunnel     # prints an https://….trycloudflare.com address; Ctrl+C ends it
+```
+
+Only those addresses get in, with a code sent to them by email; with none set, nobody does. A visitor can use every
+screen, the console too, and their messages use your keys' daily quota. Quick Tunnels do not support server-sent events,
+so a reply may show all at once instead of as it is written. Make your own signing keys first: the ones in `example.env`
+are public.
+
+## Running from the code
+
+For working on it. You need [uv](https://docs.astral.sh/uv/) (it installs Python 3.12 and the pinned packages from
+`uv.lock`) and Node.js 22.12 or newer, beside Docker for Postgres and Phoenix. The input guard's two local models are on
+here: about 4 GB of disk and 5 GB of free memory (up to 6 GB seen), on the CPU; `HM_PII_MODELS=off` leaves them out.
 
 Built and tested on Windows 11. Other systems are untried.
 
-## Setup
-
-From the repo root:
-
 ```
 cp example.env .env                           # then change the passwords in .env
-uv run hm-agents new-keys                     # paste its three lines into .env: two signing keys and the panel key
-                                              # put GEMINI_API_KEY, GROQ_API_KEY and NVIDIA_API_KEY in .env too
-docker compose up -d                          # Postgres on 127.0.0.1:5433, Phoenix on 6006
+uv run hm-agents new-keys                     # paste its three lines into .env, and put the three API keys in too
+docker compose up -d postgres phoenix         # Postgres on 127.0.0.1:5433, Phoenix on 6006
 uv run --env-file .env hm-db migrate          # roles, schemas, migrations
 uv run --env-file .env hm-seed --seed 42      # made-up data and the hidden truth (replaces data, clears cases)
 uv run hm-agents fetch-pii-models             # the input guard's two local models, about 4 GB from Hugging Face
@@ -237,9 +293,7 @@ not Apache 2.0; Chitragupta is Apache 2.0. Neither is part of this repository.
 Use `127.0.0.1` rather than `localhost`: on Windows `localhost` tries IPv6 first and each connection waits about 20 s.
 Every variable is documented in `example.env`.
 
-## Run
-
-Docker Compose runs only Postgres and Phoenix. Start the three services yourself, each in its own terminal:
+Then start the three services, each in its own terminal:
 
 ```
 uv run --env-file .env uvicorn hivemind_backend.app:app --host 127.0.0.1 --port 8080   # simulated business
@@ -247,13 +301,20 @@ uv run --env-file .env hm-agents serve                                          
 cd web && npm run dev                                                                    # screens, port 5173
 ```
 
-The Vite dev server proxies `/shop` to the backend and `/api` to the agents service, so the browser sees one origin.
+The Vite dev server proxies `/shop` to the backend and `/api` to the agents service, so the browser sees one origin;
+under Docker Compose nginx does the same (`web/nginx.conf`), and passes on only the sign-ins and the console of the
+business. If port 5173 is not available, `npx vite --port 15173` picks another.
+
+## The screens
+
+On port 18080 under Docker Compose, 5173 from the code.
 
 | URL | What |
 |---|---|
-| `http://127.0.0.1:5173/` | customer chat (fake sign-in; pick a customer or type an id such as `CUST-00086`); on a window at least 1000 px wide, beside a live map of how HiveMind handles each message, or one of three saved example runs, which asks for `HM_PANEL_KEY` |
-| `http://127.0.0.1:5173/console` | executive console: tickets, approve / reject / ask for more information |
-| `http://127.0.0.1:5173/panel` | scenario panel: per case, the plan, findings, evidence and decision record; asks for `HM_PANEL_KEY` |
+| `/` | customer chat (fake sign-in; pick a customer or type an id such as `CUST-00086`); on a window at least 1000 px wide, beside a live map of how HiveMind handles each message, or one of three saved example runs, which asks for `HM_PANEL_KEY` |
+| `/console` | executive console: tickets, approve / reject / ask for more information |
+| `/panel` | scenario panel: per case, the plan, findings, evidence and decision record; asks for `HM_PANEL_KEY` |
+| `/evals` | evaluation: the last results of the full suite, and a running test as it goes; empty until `hm-evals suite` has run |
 | `http://127.0.0.1:6006` | Phoenix: one `case_run` trace per message |
 
 `hm-agents` also has `check-models` (asks Google which configured model names your key can use), `relay` (carries
@@ -301,7 +362,8 @@ uv run --env-file .env hm-evals flags              # false risk flags on honest 
 
 The full suite: 168 scenarios from seeds 42-45 (every planted fault, cancellations, partner conduct, out-of-scope,
 safety and legal messages, a claim naming no item, two problems in one message) in 4 writing styles, each run once
-on a freshly rebuilt database, and a repeat set of 21 run 4 times. A run resumes where it stopped and stops when a daily quota is used up.
+on a freshly rebuilt database, and a repeat set of 21 run 4 times. A run resumes where it stopped and stops when a
+daily quota is used up.
 
 ```
 uv run --env-file .env hm-evals suite-scenarios    # list the suite (no model)
@@ -317,8 +379,7 @@ uv run --env-file .env hm-evals reviewer-planted   # the reviewer on real propos
 The report covers routing, each part's own checks, check selection precision, check execution, policy violations
 (with rupees over and under), error propagation, handoffs, repeated checks, tokens per job and latency per tier.
 
-Runs spend free daily quota and send made-up chats to Google, Groq and NVIDIA. Reports go
-to `evals-*` files (git-ignored). `flags`, `load`, `spot-check`, `suite-scenarios` and `suite-report` use no model.
+Runs spend free daily quota and send made-up chats to Google, Groq and NVIDIA. Reports go to `evals-*` files (git-ignored). `flags`, `load`, `spot-check`, `suite-scenarios` and `suite-report` use no model.
 
 ## Layout
 
@@ -329,13 +390,11 @@ to `evals-*` files (git-ignored). `flags`, `load`, `spot-check`, `suite-scenario
 | `agents/` | `graph.py` (case graph), `ticket_graph.py` (paused cases), `capabilities/` (one module per part; `input_guard.py` with `pii_finder.py`), `chat.py`, `api.py`, `live_map.py` (the live map's steps, from the traces), `sweep.py`, `retention.py`, `relay.py`, `limits.py`, `llm.py` (provider chains), `models.toml` |
 | `evals/` | scenarios, simulated customer, grader, baselines; the full suite (`suite.py`, `report.py`), tone judge, reviewer check, load run |
 | `web/` | React 19, Vite 8, TypeScript: `Chat`, `Hive` (the chat beside the live map; `map/`, three.js), `Console`, `Panel` |
+| `docs/` | the recorded demo |
+| `Dockerfile`, `docker-compose.yml` | the two images and the whole stack |
 | `pyproject.toml`, `uv.lock` | one uv workspace and one lock file; pytest markers `db`, `live_capable`, `l6`, `l7`, `pii_models` |
 
 Everything is pinned to exact versions (LangGraph 1.2.20, Pydantic 2.14.3, FastAPI 0.162.4, psycopg 3.3.8).
-
-## Not built yet
-
-A single `docker compose up` for the whole stack and a remote-demo tunnel. The full suite is built; its results are not in yet.
 
 ## License
 

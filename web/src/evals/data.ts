@@ -43,6 +43,7 @@ export type Measured = {
   approvals?: { approved: number; of: number; right_stopped: number; right_of: number; at: string };
   agreement?: { agreement: number; marked: number | null; at: string };
   load?: { p50: number; p95: number; at: string };
+  tone?: { of: number; empathy: number; clarity: number; at: string };
 };
 
 export type Results = {

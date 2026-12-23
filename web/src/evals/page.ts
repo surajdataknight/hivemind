@@ -32,7 +32,9 @@ export type Shared = {
 
 const HONEY: Vec3 = [0.969, 0.71, 0.173], RED: Vec3 = [0.949, 0.333, 0.239];
 const ARR = ["All chats", "Case type", "Writing style", "Why it went wrong", "Code version"];
-const NOT_PER_CHAT = ["parts", "speed", "early", "tokens"];
+const NOT_PER_CHAT = ["parts", "speed", "early", "tokens", "apart"];
+// shown as bars: there is no chat to open behind them
+const isBars = (m: Metric) => m.own === "tokens" || m.own === "apart";
 const TIERS: [Tier, string][] = [["T0", "Rules alone"], ["T1", "Quick answers"], ["T2", "Full investigations"]];
 
 function el<K extends keyof HTMLElementTagNameMap>(t: K, c?: string, x?: string | number | null) {
@@ -121,7 +123,7 @@ export function startScreen(root: HTMLElement, first: Feed, setKey: (key: string
     if (metric.own === "parts") return !r.part ? -1 : r.bad.includes("signal") ? 2 : 1;
     if (metric.own === "early") return r.early || -1;
     if (metric.own === "speed") return r.s == null ? -1 : r.s > LIMIT[r.tier] ? 2 : 1;
-    if (metric.own === "tokens") return -1;
+    if (isBars(metric)) return -1;
     if (metric.k === "cost") return 1;
     return (metric.k && r.m[metric.k]) || -1;
   }
@@ -184,15 +186,17 @@ export function startScreen(root: HTMLElement, first: Feed, setKey: (key: string
           : "not run yet" };
       }).sort((a, b) => a.r - b.r || b.of - a.of), { least: W >= 700 ? 150 : arr === 2 ? 215 : 185 });
     };
-    if (metric.own === "tokens") {
-      const j = R.summary.usage.jobs, box = el("div", "bars");
+    if (isBars(metric)) {
+      const j = R.summary.usage.jobs, box = el("div", "bars"), apart = metric.bars;
       const all = JOBS.map(([n, ...k]): [string, number] => [n, k.reduce((a, x) => a + (j[x] ? j[x].tokens : 0), 0)
         / Math.max(1, runs.length)]).filter(b => b[1] > 0).sort((a, b) => b[1] - a[1]);
-      all.forEach(([n, t], i) => {
+      const rows = apart ? apart.map(b => ({ n: b.name, share: b.of ? b.n / b.of : 0, t: `${b.n} of ${b.of}` }))
+        : all.map(([n, t]) => ({ n, share: t / all[0][1], t: Math.round(t).toLocaleString("en-IN") }));
+      rows.forEach(({ n, share, t }, i) => {
         const d = el("div"), p = el("p"), bar = el("i");
-        bar.style.width = (t / all[0][1]) * 78 + "%";
+        bar.style.width = share * 78 + "%";
         bar.style.animationDelay = i * 45 + "ms";
-        p.append(bar, el("b", "", Math.round(t).toLocaleString("en-IN")));
+        p.append(bar, el("b", "", t));
         d.append(el("span", "", n), p);
         box.append(d);
       });
@@ -360,7 +364,7 @@ export function startScreen(root: HTMLElement, first: Feed, setKey: (key: string
     key.replaceChildren();
     const all = cells.map(value), w = m.key || ["right", "wrong"], rep = cells.filter(o => o.c.rep),
       left0 = !["parts", "speed", "early"].includes(m.own || "");
-    if (m.id !== "tokens" && (!m.none || m.own === "repeat"))
+    if (!isBars(m) && (!m.none || m.own === "repeat"))
       ([[1, w[0]], [2, w[1]], [0, "not run yet"]] as [number, string][]).forEach(([x, t]) => {
         const c = m.own === "repeat" ? rep.filter(o => (!o.c.run ? 0 : o.c.run.ok ? 1 : 2) === x).length
           : all.filter(q => q === x).length;
@@ -380,7 +384,7 @@ export function startScreen(root: HTMLElement, first: Feed, setKey: (key: string
         q.onclick = () => { arr = i; asList = false; go(); };
         box.append(q);
       });
-    $("aslist").hidden = !gl || !!m.none || m.id === "tokens";
+    $("aslist").hidden = !gl || !!m.none || isBars(m);
     $("aslist").textContent = asList ? "Back to the picture" : "See as a list";
     root.querySelectorAll<HTMLElement>("#nav button").forEach(q => q.setAttribute("aria-current",
       String(q.dataset.id === m.id)));
@@ -416,7 +420,7 @@ export function startScreen(root: HTMLElement, first: Feed, setKey: (key: string
   function go(fresh?: boolean) {
     if (Live.on) return;
     if (!metric.arr || (arr === 3 && !hasWhy())) arr = 0;
-    if (!gl) asList = !metric.none && metric.id !== "tokens"; // no graphics card: the list stands in for the picture
+    if (!gl) asList = !metric.none && !isBars(metric); // no graphics card: the list stands in for the picture
     say(fresh);
     place();
     if (asList) {
@@ -430,7 +434,7 @@ export function startScreen(root: HTMLElement, first: Feed, setKey: (key: string
   }
   function pick(m: Metric) {
     metric = m;
-    if (m.none || m.id === "tokens") asList = false;
+    if (m.none || isBars(m)) asList = false;
     endIntro();
     if (openCell) close();
     go(true);

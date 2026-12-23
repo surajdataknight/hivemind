@@ -79,6 +79,16 @@ def test_every_chat_has_a_plain_name():
     assert screen.title("s45/never/heard") == "s45/never/heard"
 
 
+def test_the_judges_marks_are_counted_from_the_chats_it_answered(tmp_path):
+    judged = [{"empathy": "yes", "clarity": "yes", "why": ""}, {"empathy": "no", "clarity": "yes", "why": ""},
+              {"error": "busy"}]
+    (tmp_path / "evals-judge.json").write_text(json.dumps({"judged": judged}), encoding="utf-8")
+    got = screen.measured(tmp_path)["tone"]
+    assert (got["of"], got["empathy"], got["clarity"]) == (2, 1, 2)
+    (tmp_path / "evals-judge.json").write_text(json.dumps({"judged": judged[2:]}), encoding="utf-8")
+    assert "tone" not in screen.measured(tmp_path)
+
+
 def test_the_pass_marks_are_those_of_the_evaluation_record():
     assert screen.PASS["success"] == 0.95 and screen.PASS["routing"] == 0.98 and screen.PASS["args"] == 1.0
     assert set(screen.NO_FAULT) == {"policy", "duplicate", "early", "approvals"}

@@ -200,11 +200,12 @@ temperature = 0.0
 busy_waits = [10, 30, 60]
 
 [jobs.tone_judge]
-# scores only the tone of a chat, two yes-or-no questions: another family than the
-# communicator's, so it does not favour its own model's words; trusted only once it agrees with the user's
-# spot-checks. it shares 120b's daily tokens with the case lead and the reviewer, so it runs on a day the suite does
-# not; no customer waits, so a per-minute limit is waited out
-provider = "groq"
-model = "openai/gpt-oss-120b"
+# scores only the tone of a chat, two yes-or-no questions: another family than the communicator's, so it does not
+# favour its own model's words; trusted only while it agrees with marks made apart from it (`hm-evals agreement`). on
+# nvidia's free trial, which states no daily limit, so it takes nothing from the case lead's and the reviewer's day
+# on groq. no fallback: its agreement was measured on this model alone
+provider = "nvidia"
+model = "nvidia/nemotron-3-ultra-550b-a55b"
 temperature = 0.0
+# no customer waits, so a busy provider is waited out
 busy_waits = [10, 30, 60]

@@ -13,7 +13,15 @@ def main() -> None:
     parser.add_argument("--small", action="store_true", help="3 days, 60 customers, 130 orders a day, 3 faults per type")
     parser.add_argument("--db", help="database name (default: POSTGRES_DB)")
     parser.add_argument("--dry-run", action="store_true", help="generate and print counts, load nothing")
+    parser.add_argument("--if-empty", action="store_true", help="do nothing when the database already holds orders")
     args = parser.parse_args()
+
+    if args.if_empty:
+        from hivemind_datagen.load import has_data
+
+        if has_data(args.db):
+            print("the database already holds data: nothing loaded")
+            return
 
     cfg = SMALL if args.small else Config()
     tables = generate(args.seed, cfg)

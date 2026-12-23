@@ -1,0 +1,20 @@
+# only what the Dockerfile copies goes to the build; keys, results and installed packages never do
+*
+!pyproject.toml
+!uv.lock
+!.python-version
+!backend/pyproject.toml
+!backend/src
+!datagen/pyproject.toml
+!datagen/src
+!agents/pyproject.toml
+!agents/src
+!evals/pyproject.toml
+!evals/src
+!web
+web/node_modules
+web/dist
+web/public/evals-*
+**/__pycache__
+**/*.tsbuildinfo
+**/.env*

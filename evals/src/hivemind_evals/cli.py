@@ -287,7 +287,7 @@ def _agreement(args) -> None:
 def _planted(args) -> None:
     from hivemind_evals import planted, suite
 
-    result = planted.run(suite.read_rows(Path(args.input)), _router(), args.at_most)
+    result = planted.run(suite.read_rows(Path(args.input)), _router(), args.at_most, args.pause)
     score = {k: v for k, v in result.items() if k != "asked"}
     Path(args.out).write_text(json.dumps({"score": score, "asked": result["asked"]}, indent=2, ensure_ascii=False),
                               encoding="utf-8")
@@ -343,6 +343,7 @@ def _add_suite_commands(sub) -> None:
     pl = sub.add_parser("reviewer-planted", help="the reviewer on right and planted wrong proposals")
     pl.add_argument("--in", dest="input", default=SUITE_OUT)
     pl.add_argument("--at-most", type=int, default=8)
+    pl.add_argument("--pause", type=float, default=0.0, help="seconds between prompts, for a per-minute limit")
     pl.add_argument("--out", default=PLANTED_OUT)
     ld = sub.add_parser("load", help="where is my order from 3 chats at once (no model)")
     ld.add_argument("--pii-models", choices=("on", "off"), default="on")

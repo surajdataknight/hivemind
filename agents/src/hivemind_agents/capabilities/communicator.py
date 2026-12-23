@@ -15,6 +15,7 @@ from typing import Callable, Iterator
 from hivemind_agents.capabilities.input_guard import PiiVault, guard
 from hivemind_agents.contracts import PolicySection, PromotionFinding
 from hivemind_agents.llm import LLMUnavailable, ModelRouter
+from hivemind_agents.replies import SORRY
 from hivemind_agents.wording import MONTHS, day_with_year, rupees
 
 SYSTEM = """\
@@ -24,6 +25,8 @@ using only the facts you are given.
 Rules:
 - 2 to 4 short sentences in plain English. No lists, no markdown, no emoji.
 - Be kind and direct. Do not argue with the customer and do not try to persuade them.
+- When something went wrong for the customer, start by saying you are sorry about it, once and in a few plain words. \
+Do not say whose fault it was.
 - Use only the facts. Copy every amount, date, coupon code and order id exactly as written there, amounts as ₹. \
 Do not add any other number, date or time.
 - Do not promise a refund, a credit, compensation, or a time by which something will happen.
@@ -229,7 +232,7 @@ def template_reply(finding: PromotionFinding, policy: list[PolicySection]) -> st
     """the reply without a model: the finding in words, then the next step."""
     text = finding_in_words(finding)
     if finding.owed:
-        return f"{text} {NEEDS_PERSON}"
+        return f"{SORRY} {text} {NEEDS_PERSON}"
     if policy and finding.outcome == "not_eligible":
         text += f' The offer\'s terms: "{policy[0].text}"'
     return text
@@ -338,4 +341,4 @@ def refund_facts(made: dict, parts: list[dict], points: list[str]) -> str:
 def compose_refund(customer_text: str, made: dict, parts: list[dict], points: list[str], llm: ModelRouter,
                    emit: Callable[[dict], None], flagged: str | None = None) -> tuple[str, dict]:
     return write(customer_text, refund_facts(made, parts, points), {made["amount_paise"]},
-                 refund_in_words(made, parts), llm, emit, flagged)
+                 f"{SORRY} {refund_in_words(made, parts)}", llm, emit, flagged)

@@ -17,6 +17,12 @@ BUSINESS_SCHEMAS = ["identity", "customer", "catalog", "store_inventory", "order
                     "delivery", "promotions", "risk", "support", "actions", "notifications"]
 
 
+def has_data(dbname: str | None = None) -> bool:
+    """whether the business has any order; the schemas must be there (`hm-db migrate`)."""
+    with db.connect("admin", dbname=dbname) as conn:
+        return conn.execute("select exists (select 1 from orders.orders)").fetchone()[0]
+
+
 def load(tables: dict[str, list[dict]], dbname: str | None = None) -> None:
     """empties every business and truth table (cases and tickets too, since they point at the old orders),
     then copies the new rows in. the agent schema is left alone."""

@@ -106,7 +106,7 @@ def test_db():
     try:
         migrate(TEST_DB, reset=True)
     except psycopg.OperationalError as exc:
-        pytest.fail(f"postgres is not reachable ({exc}); start Docker Desktop, then `docker compose up -d`")
+        pytest.fail(f"postgres is not reachable ({exc}); start Docker Desktop, then `docker compose up -d postgres`")
     tables = generate(TEST_SEED, SMALL)
     load(tables, TEST_DB)
     os.environ["HM_DB_NAME"] = TEST_DB

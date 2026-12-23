@@ -100,6 +100,18 @@ describe("the metrics' sentences", () => {
     expect(m.say).toContain("and one is below it.");
   });
 
+  it("give tone its worse question, and only while the judge agrees with the reader", () => {
+    const r = results([run("b", 1, "2026-12-12T10:00:00Z")]);
+    r.judge_agrees = 0.8;
+    r.measured = { tone: { of: 30, empathy: 26, clarity: 30, at: "" }, agreement: { agreement: 0.9, marked: 42, at: "" } };
+    const m = find(metrics(r, chatsOf(r)), "tone");
+    expect([m.val, m.short, m.none]).toEqual(["26 of 30", true, undefined]);
+    expect(m.say).toBe("chats had replies an AI judge calls kind.");
+    expect([m.own, m.bars]).toEqual(["apart", [{ name: "Kind", n: 26, of: 30 }, { name: "Clear", n: 30, of: 30 }]]);
+    r.measured.agreement!.agreement = 0.7;
+    expect(find(metrics(r, chatsOf(r)), "tone").none).toBe(1);
+  });
+
   it("say not measured yet with no run", () => {
     const r = results([]);
     expect(find(metrics(r, chatsOf(r)), "success").none).toBe(1);

@@ -85,9 +85,14 @@ STATUS_LABELS = {
 }
 
 
+# said once where a problem's answer starts: kind, and it admits nothing
+SORRY = "I'm sorry for the trouble."
+
+
 def waiting_for_person(case_type: str) -> str:
-    return (f"I understand this is about {CASE_LABELS[case_type]}. I can't settle this kind of problem by myself yet, "
-            "so I've recorded it for a person in customer care to review. You'll get the update here in this chat.")
+    return (f"{SORRY} I understand this is about {CASE_LABELS[case_type]}. I can't settle this kind of problem by "
+            "myself yet, so I've recorded it for a person in customer care to review. You'll get the update here in this "
+            "chat.")
 
 
 def partner_report() -> str:
@@ -99,8 +104,8 @@ def partner_report() -> str:
 
 def with_a_person(case_type: str) -> str:
     """a case support may not settle alone: neutral words, never why."""
-    return (f"I understand this is about {CASE_LABELS[case_type]}. I've recorded it for a person in customer care to "
-            "review, and you'll get the update here in this chat.")
+    return (f"{SORRY} I understand this is about {CASE_LABELS[case_type]}. I've recorded it for a person in customer "
+            "care to review, and you'll get the update here in this chat.")
 
 
 PENDING_SYSTEM = ("I've asked for this to be put right, but our system hasn't confirmed it yet. I'll keep trying and "

@@ -25,7 +25,8 @@ SCREEN_DIR = Path(__file__).resolve().parents[3] / "web" / "public"
 RESULTS, NOW = "evals-results.json", "evals-now.json"
 # the pass marks: the share that must be right, or no fault allowed in any chat
 PASS = {"success": 0.95, "passk": 0.95, "routing": 0.98, "args": 1.0, "selection": 0.8, "execution": 0.99,
-        "ticket": 1.0, "evidence": 1.0, "minimum": 1.0}
+        "ticket": 1.0, "evidence": 1.0, "minimum": 1.0,
+        "tone": 0.9}  # tone: of the chats, for each of the judge's two questions
 NO_FAULT = ("policy", "duplicate", "early", "approvals")
 PARTS_PASS = {"deterministic": 0.95, "hybrid": 0.90}
 LIMITS = {"T0": 2.0, "T1": 8.0, "T2": 40.0}  # seconds an answer may take, by tier; something shown within FIRST_S
@@ -267,7 +268,8 @@ def versions(rows: list[dict]) -> list[dict]:
 
 
 # measured apart from the chats, each by its own command, into a file beside the test's results
-APART = {"approvals": "evals-reviewer-planted.json", "agreement": "evals-agreement.json", "load": "evals-load.json"}
+APART = {"approvals": "evals-reviewer-planted.json", "agreement": "evals-agreement.json", "load": "evals-load.json",
+         "tone": "evals-judge.json"}
 
 
 def measured(folder: Path) -> dict:
@@ -285,6 +287,11 @@ def measured(folder: Path) -> dict:
                         "no_answer": s.get("no_answer", 0), "at": at}
         elif key == "agreement" and "agreement" in data:
             out[key] = {"agreement": data["agreement"], "marked": data.get("marked_items"), "at": at}
+        elif key == "tone" and isinstance(data.get("judged"), list):
+            said = [j for j in data["judged"] if "error" not in j]
+            if said:
+                out[key] = {"of": len(said), **{q: sum(j[q] == "yes" for j in said) for q in ("empathy", "clarity")},
+                            "at": at}
         elif key == "load" and "p95" in data:
             out[key] = {"p50": data["p50"], "p95": data["p95"], "messages": data.get("messages"),
                         "model_calls": data.get("model_calls"), "at": at}
