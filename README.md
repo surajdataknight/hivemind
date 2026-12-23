@@ -193,7 +193,7 @@ The input guard's two local models are not LLM jobs and are not in `models.toml`
 `payments`, `refunds_wallet`, `delivery`, `promotions`, `risk`, `support`, `actions`, `notifications`, `policy`, `agent`
 and the hidden `truth`. SQL migrations are in `backend/src/hivemind_backend/sql/`, applied in order by `hm-db migrate`.
 
-The API (`/v1/...`, 38 paths in `backend/openapi.json`; regenerate it with `hm-db export-openapi`): money is integer
+The API (`/v1/...`, 39 paths in `backend/openapi.json`; regenerate it with `hm-db export-openapi`): money is integer
 paise, times are RFC 3339 UTC, errors are RFC 9457 problem details, and every read carries an `evidence_id` that
 findings cite. It has read endpoints for orders, scans, delivery trips, proof of delivery, partner notes, payments,
 refunds, support profile, risk signals, offers and policy sections; write endpoints for cases, attachments,
@@ -252,20 +252,6 @@ The input guard's two local models are off here, so names and addresses are hidd
 `HM_PII_MODELS=on`: they are downloaded at the first start (about 4 GB, kept in a volume), and Docker needs at least 8 GB
 of memory.
 
-### Showing it to someone else
-
-A [Cloudflare Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) gives the screens a
-temporary public address, with no account. Put the visitors' email addresses in `HM_TUNNEL_MAIL`, then:
-
-```
-docker compose --profile tunnel up tunnel     # prints an https://….trycloudflare.com address; Ctrl+C ends it
-```
-
-Only those addresses get in, with a code sent to them by email; with none set, nobody does. A visitor can use every
-screen, the console too, and their messages use your keys' daily quota. Quick Tunnels do not support server-sent events,
-so a reply may show all at once instead of as it is written. Make your own signing keys first: the ones in `example.env`
-are public.
-
 ## Running from the code
 
 For working on it. You need [uv](https://docs.astral.sh/uv/) (it installs Python 3.12 and the pinned packages from
@@ -314,7 +300,7 @@ On port 18080 under Docker Compose, 5173 from the code.
 | `/` | customer chat (fake sign-in; pick a customer or type an id such as `CUST-00086`); on a window at least 1000 px wide, beside a live map of how HiveMind handles each message, or one of three saved example runs, which asks for `HM_PANEL_KEY` |
 | `/console` | executive console: tickets, approve / reject / ask for more information |
 | `/panel` | scenario panel: per case, the plan, findings, evidence and decision record; asks for `HM_PANEL_KEY` |
-| `/evals` | evaluation: the last results of the full suite, and a running test as it goes; empty until `hm-evals suite` has run |
+| `/evals` | evaluation: the last results of the full suite, and a running test as it goes, empty until `hm-evals suite` has run; ordinary chats too, with `HM_PANEL_KEY` |
 | `http://127.0.0.1:6006` | Phoenix: one `case_run` trace per message |
 
 `hm-agents` also has `check-models` (asks Google which configured model names your key can use), `relay` (carries
@@ -369,6 +355,8 @@ daily quota is used up.
 uv run --env-file .env hm-evals suite-scenarios    # list the suite (no model)
 uv run --env-file .env hm-evals suite              # run what is missing, appending to evals-suite.jsonl
 uv run --env-file .env hm-evals suite-report       # per-run success, pass^4, metrics and gates (no model)
+uv run --env-file .env hm-evals causes             # mark whose fault each wrong chat was, one at a time (no model)
+uv run --env-file .env hm-evals screen-files       # the evaluation screen's results, from saved ones (no model)
 uv run --env-file .env hm-evals load               # "where is my order" from 3 chats at once (no model)
 uv run --env-file .env hm-evals judge              # the tone judge on one try of the suite
 uv run --env-file .env hm-evals spot-check         # writes evals-spot-check.txt to mark by hand (no model)
@@ -379,7 +367,8 @@ uv run --env-file .env hm-evals reviewer-planted   # the reviewer on real propos
 The report covers routing, each part's own checks, check selection precision, check execution, policy violations
 (with rupees over and under), error propagation, handoffs, repeated checks, tokens per job and latency per tier.
 
-Runs spend free daily quota and send made-up chats to Google, Groq and NVIDIA. Reports go to `evals-*` files (git-ignored). `flags`, `load`, `spot-check`, `suite-scenarios` and `suite-report` use no model.
+Runs spend free daily quota and send made-up chats to Google, Groq and NVIDIA. Reports go to `evals-*` files
+(git-ignored). `flags`, `load`, `spot-check`, `suite-scenarios`, `suite-report`, `causes` and `screen-files` use no model.
 
 ## Layout
 
@@ -389,7 +378,7 @@ Runs spend free daily quota and send made-up chats to Google, Groq and NVIDIA. R
 | `datagen/` | seeded generator, planted faults, photo generator, `truth` loader |
 | `agents/` | `graph.py` (case graph), `ticket_graph.py` (paused cases), `capabilities/` (one module per part; `input_guard.py` with `pii_finder.py`), `chat.py`, `api.py`, `live_map.py` (the live map's steps, from the traces), `sweep.py`, `retention.py`, `relay.py`, `limits.py`, `llm.py` (provider chains), `models.toml` |
 | `evals/` | scenarios, simulated customer, grader, baselines; the full suite (`suite.py`, `report.py`), tone judge, reviewer check, load run |
-| `web/` | React 19, Vite 8, TypeScript: `Chat`, `Hive` (the chat beside the live map; `map/`, three.js), `Console`, `Panel` |
+| `web/` | React 19, Vite 8, TypeScript: `Chat`, `Hive` (the chat beside the live map; `map/`, three.js), `Console`, `Panel`, `Evals` (the evaluation screen; `evals/`) |
 | `docs/` | the recorded demo |
 | `Dockerfile`, `docker-compose.yml` | the two images and the whole stack |
 | `pyproject.toml`, `uv.lock` | one uv workspace and one lock file; pytest markers `db`, `live_capable`, `l6`, `l7`, `pii_models` |

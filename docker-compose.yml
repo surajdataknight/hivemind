@@ -122,16 +122,6 @@ services:
       agents:
         condition: service_healthy
 
-  # a temporary public address for the screens: `docker compose --profile tunnel up tunnel`. only the email addresses
-  # in HM_TUNNEL_MAIL get in, by a code sent to them; with none set, nobody does
-  tunnel:
-    image: cloudflare/cloudflared:2026.12.2
-    profiles: [tunnel]
-    command: ["tunnel", "--no-autoupdate", "--url", "http://web:80", "--allowed-mail", "${HM_TUNNEL_MAIL:-nobody@example.invalid}"]
-    depends_on:
-      web:
-        condition: service_started
-
 volumes:
   pgdata:
   phoenixdata:
