@@ -1,7 +1,5 @@
 # HiveMind
 
-[![tests](https://github.com/surajdataknight/hivemind/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/surajdataknight/hivemind/actions/workflows/tests.yml)
-
 A multi-agent customer-support system for a simulated quick-commerce grocery business, built on LangGraph, FastAPI,
 Postgres and free-tier hosted models. LLMs plan, read, judge and write; deterministic code decides what is allowed and
 performs every money or order change, once, under an idempotency key.
