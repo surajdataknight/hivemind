@@ -31,10 +31,10 @@ OpenAPI contract (`backend/openapi.json`), so a real system could take its place
 
 ## Results
 
-98 chats HiveMind had never met (new customers, orders and ways of writing), run once by this version and once by the
-one before, which had two more LLM agents:
+98 chats HiveMind had never met (new customers, orders and ways of writing), run once by the current design, with 8 LLM
+agents, and once by the earlier one, with 10:
 
-| | This version | The version before |
+| | 8 LLM agents (current design) | 10 LLM agents (earlier design) |
 |---|---|---|
 | Chats right on every check | **95 of 98** | 94 of 98 |
 | Payments right | 74 of 74 | 72 of 74 |
