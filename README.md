@@ -31,8 +31,7 @@ OpenAPI contract (`backend/openapi.json`), so a real system could take its place
 
 ## Results
 
-98 chats HiveMind had never met (new customers, orders and ways of writing), run once by the current design, with 8 LLM
-agents, and once by the earlier one, with 10:
+98 chats HiveMind had never met (new customers, orders and ways of writing), run once by each of two designs:
 
 | | 8 LLM agents (current design) | 10 LLM agents (earlier design) |
 |---|---|---|
@@ -41,9 +40,10 @@ agents, and once by the earlier one, with 10:
 | Tokens per chat | 15,270 | 34,960 |
 | 95% of replies within (20 other chats, on the free models) | 10 s | 34 s |
 
-In the 3 wrong chats a photo was misread. In the full suite of 231 chats, whose scenarios were used to fix earlier
-versions, 228 came out right. Both tests ran on a paid model, with another paid model as the customer; the free models
-have not run them. Five fixes made since are covered by the automated tests, not by these chats.
+In the 3 wrong chats a photo was misread. In the full suite of 231 chats the current design got 228 right; its scenarios
+had been used to fix faults while HiveMind was being built. Both tests ran on a paid model, with another paid model as
+the customer; the free models have not run them. Five fixes made since are covered by the automated tests, not by these
+chats.
 [Every number, and what the tests leave out](docs/evaluation.md).
 
 ## Quick start
