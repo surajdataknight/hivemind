@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decisionBody, emptyDraft, eventLine, rupees, toPaise, type Claimable } from "./consoleApi";
+import { decisionBody, emptyDraft, eventLine, rejectReasons, rupees, toPaise, type Claimable } from "./consoleApi";
 
 const claimable: Claimable[] = [
   { part: "line:1", name: "Coriander 100 g", max_amount_paise: 1200 },
@@ -52,6 +52,18 @@ describe("the decision form", () => {
       question: "Was it sealed?",
     });
     expect(decisionBody({ ...emptyDraft, decision: "ask", question: "x".repeat(301) }, claimable, false)).toMatch(/under 300/);
+  });
+
+  it("offers only the reasons that fit the kind of case", () => {
+    const values = (type: string) => rejectReasons(type).map((r) => r.value);
+    expect(values("cancellation")).toEqual(["too_late_to_cancel", "records_show_it_arrived", "already_put_right"]);
+    expect(values("quality")).toEqual([
+      "records_show_it_arrived",
+      "records_show_no_fault",
+      "already_put_right",
+      "cannot_be_confirmed",
+    ]);
+    expect(values("safety")).toEqual(["records_show_no_fault", "already_put_right", "cannot_be_confirmed"]);
   });
 
   it("shows what an event says", () => {

@@ -122,6 +122,7 @@ def test_the_patterns_text_always_gives_back_the_original():
     texts = ["Priya Sharma here, deliver to #192, 15th Cross, 9th Main. call 9876543210 or priya@okaxis",
              "my wife Asha Menon, Flat 4B, Lotus Residency, pin 560038. card 4111 1111 1111 1111",
              "aadhaar 2345 6789 0124, dob 12/04/1990, a/c 123456789012, IFSC HDFC0001234 <b>hi</b>",
+             "refund to 98765 43210 @ybl or priya sharma @ ok axis, not anu92 @ paytm",
              "regards, ravi kumar\nwe are at 84, Rastogi Lane, Silchar-944234 near the temple"]
     for text in texts:
         vault = PiiVault()

@@ -335,7 +335,8 @@ class ChatService:
                 if photos:
                     reply.text += f" {replies.photo_waits(len(photos))}"
                 open_question = state.get("pending")
-                if open_question and not state.get("worked"):  # our question still waits for its answer
+                # our question still waits for its answer; a person's does until their ticket has it
+                if open_question and (conversation.by_a_person(open_question) or not state.get("worked")):
                     reply.chips = [Chip(**chip) for chip in state.get("pending_chips") or []]
                     reply.meta = {"pending": open_question}
                     if open_question.get("asks") == "photo":  # the photo waits with the question it answers

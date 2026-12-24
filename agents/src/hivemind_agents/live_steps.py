@@ -247,6 +247,11 @@ class _Teller:
             return ("It doesn't answer the question yet",
                     "HiveMind asked something, and needs that answer before it can go "
                     "on.", how, WORDS)
+        if read.get("to_person") == "answer" and not read.get("issues") and scope not in ("safety", "legal"):
+            if source == "rule" and reader and reader.asked:
+                how = "No AI could read it just now, so the person gets it as it is."
+            return ("This answers the question a person asked", "A person in customer care waits for it. Anything else "
+                    "in the message would be worked on too.", how, WORDS)
         if read.get("language", "en") != "en":
             return "The message is not in English", "HiveMind can only handle English for now.", how, WORDS
         if scope in ("safety", "legal"):
@@ -679,23 +684,16 @@ class _Teller:
         if carried is not None:
             self._decided(carried)
             return
+        passed = [p for p in parts if p.get("ticket.words")]  # to a person who asked the customer something
+        if passed:
+            others = [p for p in parts if p not in passed]
+            if others:
+                self._ticket(others, settled, after)
+            self._passed_on(passed)
+            return
         case_id = next((p.get("case_id") for p in parts if p.get("case_id")), None)
         reason = next((p.get("ticket.reason") for p in parts if p.get("ticket.reason")), None)
         kind = next((p.get("reply.kind") for p in parts if p.get("reply.kind")), None)
-        summarised = any(p.get("ticket.summary_by") for p in parts)
-        if reason is None and kind is None and all(p.ended for p in parts) and not summarised:
-            if parts[0].get("case.not_waiting"):
-                self.add(["ticket"], parts, "That case was settled meanwhile",
-                         "Nobody waits for this answer any more, so the "
-                         "message is read like any other.", "", FOUND)
-                return
-            if case_id and case_id not in self.with_person:
-                self.with_person.append(case_id)
-            self.asked_customer = False
-            self.add(["ticket"], parts, "The answer goes to the person who asked",
-                     "A person asked the customer this question, "
-                     "so no AI reads the answer.", "It is added to the ticket in the customer's own words.", PERSON)
-            return
         if kind and reason is None and settled and parts[0].get("ticket.refused"):
             self.add(["ticket"], parts, "The ticket could not be opened",
                      "The business did not take it, so the customer is "
@@ -728,6 +726,24 @@ class _Teller:
         opened["ai"] = ["ticket"]
         if any(p.get("ticket.summary_by") == "model" for p in run.parts):
             opened["detail"] = opened["detail"].replace(BY_CODE, BY_AN_AI)
+
+    def _passed_on(self, parts: list[PartRun]) -> None:
+        """what the customer wrote while a person's question waited for them."""
+        if parts[-1].get("case.not_waiting"):
+            self.add(["ticket"], parts, "That case was settled meanwhile", "Nobody waits for this answer any more, so "
+                     "the message is read like any other.", "", FOUND)
+            return
+        case_id = parts[-1].get("case_id")
+        if case_id and case_id not in self.with_person:
+            self.with_person.append(case_id)
+        self.asked_customer = parts[-1].get("ticket.words") != "answer" or bool(parts[-1].get("ticket.refused"))
+        if self.asked_customer:
+            self.add(["ticket"], parts, "The person's question stays open", "The message says something else, so the "
+                     "customer is asked again.", "The person sees it on the ticket too.", PERSON)
+        else:
+            self.add(["ticket"], parts, "The answer goes to the person who asked",
+                     "They decide this case, so they read it themselves.",
+                     "It is added to the ticket in the customer's own words.", PERSON)
 
     def _decided(self, part: PartRun) -> None:
         """a person's decision, carried back: the decision, the action it allows, and what the customer is told."""

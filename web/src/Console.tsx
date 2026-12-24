@@ -6,7 +6,6 @@ import { useEffect, useState, type FormEvent } from "react";
 import { ApiError } from "./api";
 import {
   MAX_QUESTION,
-  REJECT_REASONS,
   WAYS,
   consoleSignIn,
   decideTicket,
@@ -16,6 +15,7 @@ import {
   executives,
   listTickets,
   loadTicket,
+  rejectReasons,
   rupees,
   type ConsoleSession,
   type Draft,
@@ -452,7 +452,7 @@ function DecisionForm({ ticket, token, onDecided }: { ticket: TicketView; token:
           Reason the customer is told
           <select value={draft.reason} onChange={(e) => setDraft({ ...draft, reason: e.target.value })}>
             <option value="">Pick one</option>
-            {REJECT_REASONS.map((r) => (
+            {rejectReasons(ticket.case.issue_type).map((r) => (
               <option key={r.value} value={r.value}>
                 {r.label}
               </option>

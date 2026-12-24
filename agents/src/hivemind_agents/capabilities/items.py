@@ -10,7 +10,9 @@ size ("Bananas (Robusta)") is part of the name.
 
 a mention names a line for sure only when every word of it, the brand's aside, fits the line. one that fits only in
 part ("moong dal" and the toor dal, "amul butter" and the salted butter) is marked unclear, so the customer is asked
-which item, never paid for one they may not mean. and when another product the business sells, not on the order, fits
+which item, never paid for one they may not mean. words on the state an item came in, on its pack or on how many
+("damaged coriander", "a bunch of coriander", "three eggs") say nothing of which product it is and are left out, unless
+one is a word of a product here. and when another product the business sells, not on the order, fits
 the mention better than every line does ("potatoes" and the salted potato chips, "salt" and the salted butter), the
 mention names no line: the item is not on the order.
 
@@ -43,6 +45,21 @@ HINDI = {"pyaz": "onion", "pyaaz": "onion", "kanda": "onion", "aloo": "potato", 
          "matar": "pea", "makhan": "butter", "makkhan": "butter", "tel": "oil", "aata": "atta", "arhar": "toor",
          "tuvar": "toor", "nariyal": "coconut", "mirch": "chilli", "mirchi": "chilli", "sabun": "soap",
          "biskut": "biscuit", "pani": "water", "paani": "water"}
+# words beside an item's name that never say which product it is: how it came, what it came in, how many. sizes and
+# kinds ("big", "fresh", "sour", "single") are not here: they can tell two products apart
+STATE = """damaged damage broken broke spoiled spoilt spoil rotten rotting expired leaking leaked leaky leak smashed
+    crushed squashed torn ripped burst bad stale mouldy moldy mould mold melted smelly smelling stinking
+    dirty bruised wilted cracked squished soggy slimy sticky empty opened unsealed dented defective faulty
+    missing missed wrong lost absent undelivered kharab toota tuta phata basi gayab"""
+PACKS = """packs bunch bunches bundle bundles bottles boxes bags carton cartons tin tins jar jars tub tubs tray trays
+    sachet sachets pouch pouches piece pieces loaf loaves crate crates container containers dozen dozens kilo kilos kgs
+    gram grams gms litre litres liter liters ltr unit units qty quantity gaddi dabba thaili darjan"""
+COUNTS = """this that these those our your all both every each entire any couple few three four five six seven
+    eight nine ten eleven twelve ek do teen"""
+ASIDE = frozenset(f"{STATE} {PACKS} {COUNTS}".split())
+# a pack only with "of" after it: "a can of cola", but "toilet roll" is a product
+PACK_OF = re.compile(r"(?i)\b(?:cans?|rolls?|bars?|bricks?|blocks?|slabs?|sticks?)\s+of\b")
+A_KIND = re.compile(r"(?i)\b(?:broken\s+(?:wheat|rice)|cracked\s+(?:wheat|corn|pepper))\b")
 CLOSE = 0.8      # how alike two words must be to count as the same word with a typo
 ENOUGH = 0.5     # the share of a mention's product words that must fit a line
 MOST_BRAND_WORDS = 4
@@ -50,9 +67,33 @@ NO_FIT = (0.0, 0, 0, False, 0, False)
 PACK = re.compile(r"\([^)]*\d[^)]*\)")  # a pack size in brackets: "(6 pcs)", "(4 x 100 g)"
 
 
+def _split(text: str) -> list[str]:
+    return [w for w in re.findall(r"[a-z]+", text.lower()) if w not in FILLER and len(w) > 1]
+
+
 def words(text: str) -> list[str]:
-    found = [w for w in re.findall(r"[a-z]+", text.lower()) if w not in FILLER and len(w) > 1]
-    return [HINDI.get(w) or _one(w) for w in found]
+    return [HINDI.get(w) or _one(w) for w in _split(text)]
+
+
+def _naming(mention: str, known: set[str]) -> list[str]:
+    """the words of a mention that say which product it is: without those of ASIDE, except one that is a word of a
+    product here (`known`). all of them when nothing else is left, or when they are a kind of product ("broken
+    wheat")."""
+    if A_KIND.search(mention):
+        return words(mention)
+    left = " ".join(w for w in _split(PACK_OF.sub(" ", mention)) if w not in ASIDE or _one(w) in known)
+    return words(left) or words(mention)
+
+
+def names_something(mention: str) -> bool:
+    """a mention with a word that can be a product's: not "item", "the damaged one" or "a packet"."""
+    return any(w not in ASIDE for w in _split(mention))
+
+
+def _known(lines: list[dict], sold: list[str]) -> set[str]:
+    """the words of the names, and brands, of an order's lines and of the products sold."""
+    return {w for line in lines for part in _name_words(line) for w in part} | {
+        w for name in sold for w in words(PACK.sub(" ", name))}
 
 
 def _one(word: str) -> str:
@@ -155,8 +196,10 @@ def _same_name(mention: str, name: str) -> bool:
 def match(mentions: list[str], lines: list[dict], sold: list[str]) -> tuple[list[dict], list[str]]:
     """(one row per mention that names a line: the mention, the lines it names, whether it was unclear;
     the mentions that name no line). sold: the names of the products the business sells (`sold_names`), or none when
-    only the order's own lines are to be told apart."""
+    only the order's own lines are to be told apart: a word left out of a mention then leaves it unclear, since it may
+    be part of the name of a product not known here."""
     named, unmatched, by_brand = [], [], []
+    known = _known(lines, sold)
     brand_of = [_name_words(line)[1] for line in lines]
     brands = [list(b) for b in dict.fromkeys(map(tuple, brand_of)) if b]
     for mention in mentions:
@@ -164,7 +207,8 @@ def match(mentions: list[str], lines: list[dict], sold: list[str]) -> tuple[list
         if same:
             named.append({"mention": mention, "lines": same, "unclear": False})
             continue
-        mine = words(mention)
+        mine = _naming(mention, known)
+        cut = not sold and mine != words(mention)
         in_brand, whole = _brands_in(mine, brands)
         fits = [_fit(mine, line, in_brand) for line in lines]
         best = max((fit for fit in fits if fit is not None), key=_order, default=NO_FIT)
@@ -176,7 +220,7 @@ def match(mentions: list[str], lines: list[dict], sold: list[str]) -> tuple[list
                     if fit is not None and _order(fit) == _order(best)]
             # lines of one name are one item to the customer: only lines of two names leave it unclear
             named.append({"mention": mention, "lines": hits,
-                          "unclear": not best[3] or len({line["name"] for line in hits}) > 1})
+                          "unclear": cut or not best[3] or len({line["name"] for line in hits}) > 1})
             continue
         some = [line for line, fit, brand in zip(lines, fits, brand_of, strict=True)
                 if fit is not None and fit[0] > 0 and brand in whole]
@@ -187,7 +231,7 @@ def match(mentions: list[str], lines: list[dict], sold: list[str]) -> tuple[list
         elif alone:  # no product is named: one line of the whole brand, or a question
             hits = [line for line, in_full in alone if in_full]
             by_brand.append({"mention": mention, "lines": hits or [line for line, _ in alone],
-                             "unclear": len({line["name"] for line in hits}) != 1})
+                             "unclear": cut or len({line["name"] for line in hits}) != 1})
             named.append(by_brand[-1])
         else:
             unmatched.append(mention)
@@ -200,15 +244,14 @@ def match(mentions: list[str], lines: list[dict], sold: list[str]) -> tuple[list
 def unknown(mentions: list[str], lines: list[dict], sold: list[str]) -> list[str]:
     """the mentions with no word that fits a word of a line's name (its brand too) or of a product sold: words not known
     here ("bhutta", or a brand of none of the order's lines), which may still be an item on the order."""
-    known = [w for line in lines for part in _name_words(line) for w in part] + [
-        w for name in sold for w in words(PACK.sub(" ", name))]
-    return [m for m in mentions if words(m) and not any(_fits(w, known) for w in words(m))]
+    known = _known(lines, sold)
+    return [m for m in mentions if words(m) and not any(_fits(w, list(known)) for w in _naming(m, known))]
 
 
 def same_item(one: str, other: str) -> bool:
     """two mentions can be of one item: they share a word, past the words both start with ("Green Valley bananas" and
     "Green Valley coriander" are two items, "brown bread" and "brown bread slices" one)."""
-    a, b = words(one), words(other)
+    a, b = _naming(one, set()), _naming(other, set())
     while a and b and a[0] == b[0]:
         a, b = a[1:], b[1:]
     return not a or not b or not set(a).isdisjoint(b)

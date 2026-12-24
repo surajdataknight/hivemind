@@ -459,3 +459,75 @@ def test_a_word_not_known_here_gets_which_item_and_the_answer_is_paid(chat_as, m
     assert refunds(rows, order_id) == []
     chat.press(next(c for c in asked["chips"] if "Onions" in c["text"]))
     assert len(refunds(rows, order_id)) == 1
+
+
+# words on the state an item came in, its pack or how many
+
+
+@pytest.mark.parametrize("mention", ["damaged coriander", "coriander bunch", "the damaged coriander bunch",
+                                     "missing coriander packet", "two bunches of coriander", "that rotten coriander",
+                                     "dhaniya ki gaddi", "kharab dhaniya", "Green Valley coriander bundle",
+                                     "soggy block of coriander"])
+def test_an_item_is_named_whatever_state_or_pack_it_is_said_with(mention):
+    assert named([mention], ORDER, SOLD) == (["Coriander Leaves"], [], False)
+
+
+@pytest.mark.parametrize("mention, expected", [
+    ("damaged bananas", ([], ["damaged bananas"], False)),  # still not on the order
+    ("a tray of eggs", ([], ["a tray of eggs"], False)),
+    ("damaged amul butter", (["Salted Butter"], [], True)),  # still asked about
+    ("bags of coriander", (["Coriander Leaves"], [], True)),  # garbage bags are sold: the word may name them
+])
+def test_a_word_left_out_makes_no_item_of_another(mention, expected):
+    assert named([mention], ORDER, SOLD) == expected
+
+
+def test_a_state_or_pack_word_changes_no_products_name():
+    """each of the words beside every product the business sells, on an order with that product or another: read as the
+    product's name alone, and never taken for the other."""
+    products = {name: product_line(name) for name in SOLD}
+    used = {w for name in SOLD for w in items.words(name)}
+    for word in sorted(items.ASIDE):
+        for name, one in products.items():
+            other = products[SOLD[(SOLD.index(name) + len(word)) % len(SOLD)]]
+            for lines in ([one], [other]):
+                plain = named([short(name)], lines, SOLD)
+                got = named([f"{word} {short(name)}"], lines, SOLD)
+                assert got == (plain[0], [f"{word} {short(name)}"] if plain[1] else [], plain[2]) or (
+                    items._one(word) in used and (got[2] or not got[0])), (word, name)
+
+
+def test_a_word_that_is_part_of_a_products_name_counts():
+    fish = line("Kiran Foods", "Fish (1 kg)", 1)
+    assert named(["tin fish"], [fish], ["Tin Fish", "Fish"]) == ([], ["tin fish"], False)
+    assert named(["tin fish"], [fish], ["Fish"]) == (["Fish"], [], False)
+    assert named(["tin fish"], [fish]) == (["Fish"], [], True)  # what is sold is not known: asked about
+
+
+@pytest.mark.parametrize("mention, on_order", [("broken wheat", "Whole Wheat Atta"), ("broken rice", "Basmati Rice"),
+                                               ("cracked wheat", "Whole Wheat Atta"), ("toilet roll", "Toilet Cleaner"),
+                                               ("sour cream", "Full Cream Milk"), ("cup noodles", "Instant Noodles")])
+def test_a_kind_of_product_is_no_state_or_pack(mention, on_order):
+    """not sold here, so never on an order: what they name is asked about, not paid as what is alike"""
+    found, _, unclear = named([mention], [product_line(on_order)], SOLD)
+    assert unclear or not found
+
+
+@pytest.mark.parametrize("mention, names", [("damaged item", False), ("the missing one", False), ("a packet", False),
+                                            ("damaged eggs", True), ("bhutta", True)])
+def test_a_state_or_pack_alone_names_nothing(mention, names):
+    assert items.names_something(mention) is names
+
+
+def test_two_items_in_the_same_state_are_two_items():
+    assert not items.same_item("coriander bunch", "mint bunch") and items.same_item("damaged eggs", "missing eggs")
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("mention", ["coriander bunch", "missing coriander packet", "damaged coriander bunch"])
+def test_an_item_said_with_its_state_or_pack_is_paid_as_the_item(mention, chat_as, model, rows, one_of_the_brand):
+    """the whole chat: before, the first two got "which item?" and the third went to a person"""
+    order_id = one_of_the_brand["order_id"]
+    say(chat_as(one_of_the_brand["customer_id"]), model, f"The {mention} never came in {order_id}.",
+        issue(MISSING, order_id=order_id, items=[mention]))
+    assert len(refunds(rows, order_id)) == 1

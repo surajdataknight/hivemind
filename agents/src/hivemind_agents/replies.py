@@ -270,11 +270,29 @@ REJECT_WORDS = {
     "records_show_no_fault": "the records don't show a fault with the order",
     "already_put_right": "it has already been put right",
     "cannot_be_confirmed": "we couldn't confirm it from the order's records",
+    "too_late_to_cancel": "it is already too far along to be stopped",
 }
+REJECT_WORDS_NO_ORDER = {  # about no order
+    "records_show_no_fault": "our records don't show a problem",
+    "cannot_be_confirmed": "we couldn't confirm it from our records",
+}
+NOT_ABOUT_MONEY = ("where_is_my_order", "delivery_partner_behaviour", "safety", "legal", "unread")
 
 
-def _why_refused(reason: str | None) -> str:
-    return REJECT_WORDS.get(reason or "", REJECT_WORDS["cannot_be_confirmed"])
+def _why_refused(reason: str | None, order_id: str | None) -> str:
+    known = reason if reason in REJECT_WORDS else "cannot_be_confirmed"
+    return REJECT_WORDS_NO_ORDER.get(known, REJECT_WORDS[known]) if order_id is None else REJECT_WORDS[known]
+
+
+def _looked_at(case_type: str, order_id: str | None) -> str:
+    on = f" order {order_id}" if order_id else " your order"
+    if case_type == "cancellation":
+        return f"your request to cancel{on}"
+    if case_type == "delivery_partner_behaviour":
+        return "your report about the delivery partner"
+    if case_type in ("safety", "legal", "unread"):
+        return "your message"
+    return f"your case on{on}" if order_id else "your case"
 
 
 def approved_refund(order_id: str | None, amount_paise: int, destination: str, settles: str) -> str:
@@ -300,10 +318,15 @@ def taken_up(case_type: str) -> str:
 
 
 def rejected(case_type: str, order_id: str | None, reason: str) -> str:
-    on = f" on order {order_id}" if order_id else ""
-    return (f"A person in customer care has looked at your case{on}. I'm sorry, but we can't give a refund this "
-            f"time: {_why_refused(reason)}. If something else went wrong, "
-            "tell me here.")
+    if case_type == "cancellation":
+        no = "it can't be cancelled"
+    elif case_type == "offers_coupons":
+        no = "we can't pay the discount back this time"
+    else:
+        no = "we can't take it further" if case_type in NOT_ABOUT_MONEY else "we can't give a refund this time"
+    danger = " If anyone is still in danger, please call 112." if case_type == "safety" else ""
+    return (f"A person in customer care has looked at {_looked_at(case_type, order_id)}. I'm sorry, but {no}: "
+            f"{_why_refused(reason, order_id)}. If something else went wrong, tell me here.{danger}")
 
 
 def question_from_person(question: str) -> str:
@@ -334,11 +357,15 @@ def refund_because(order_id: str | None, amount_paise: int, reason: str | None) 
     return f"The {rupees(amount_paise)}{on} was paid back because {because}."
 
 
-def refusal_stands(order_id: str | None, reason: str | None) -> str:
-    on = f" on order {order_id}" if order_id else ""
-    return (f"A person in customer care looked at your case{on} and did not approve a refund, because "
-            f"{_why_refused(reason)}. If you think that's wrong, tell me and "
-            "it will be looked at again.")
+def refusal_stands(case_type: str, order_id: str | None, reason: str | None) -> str:
+    if case_type == "cancellation":
+        no = "did not approve it"
+    elif case_type == "offers_coupons":
+        no = "did not approve paying the discount back"
+    else:
+        no = "did not take it further" if case_type in NOT_ABOUT_MONEY else "did not approve a refund"
+    return (f"A person in customer care looked at {_looked_at(case_type, order_id)} and {no}, because "
+            f"{_why_refused(reason, order_id)}. If you think that's wrong, tell me and it will be looked at again.")
 
 
 ANSWER_PASSED_ON = "Thank you. I've passed your answer to the person looking at your case; their update will come here."

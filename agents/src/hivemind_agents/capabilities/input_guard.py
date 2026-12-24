@@ -4,9 +4,10 @@ the same value gets the same token for the whole chat (<PHONE_1>), so a model ca
 vault that maps a token back to its value stays in postgres and is never put in a prompt.
 
 no cloud model looks for personal data: it would have to be sent the text it must not get. the patterns: shapes
-with a checksum or a fixed form (cards, aadhaar, pan, ifsc) are found anywhere; any other long number (9 digits or
-more: a phone, an account, a payment reference) is hidden too, as no model needs one; dates only after the words that
-name a birth date; names after a cue ("i'm", "my name is", "my wife", "Rahul here") or ending in a common surname;
+with a checksum or a fixed form (cards, aadhaar, pan, ifsc) are found anywhere, a upi id also with spaces in it; any
+other long number (9 digits or more: a phone, an account, a payment reference) is hidden too, as no model needs one;
+dates only after the words that name a birth date; names after a cue ("i'm", "my name is", "my wife", "Rahul here") or
+ending in a common surname;
 addresses from a house or floor number, a numbered street, or a house number after "deliver to", "my address is".
 the customer's own name and saved addresses, from the business's records, are found wherever they are written.
 when the chat service has them, two local models find names and addresses too (pii_finder); what either the
@@ -29,7 +30,30 @@ _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 _CARD = re.compile(r"(?<![\d-])(?:\d[ -]?){12,18}\d(?![\d-])")
 _EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}")
-_UPI = re.compile(r"(?<![\w.\-])[A-Za-z0-9][A-Za-z0-9._\-]{1,255}@[A-Za-z]{2,64}(?![\w.\-@])")
+# whatever stands beside it, a full stop or a dash too, and with spaces in it (upi_spans); "tomatoes@rs.40" is a price
+_GAP = r"[\s\u200b-\u200d\u2060\ufeff]"  # the invisible spaces too
+_UPI = re.compile(rf"(?i)(?<![a-z0-9])([a-z0-9][a-z0-9._\-]{{0,255}})({_GAP}{{0,5}}@{_GAP}{{0,5}})(?!(?:rs|inr)\b)"
+                  r"([a-z]{1,64})(?![a-z0-9])")
+_HANDLE_REST = re.compile(rf"(?i){_GAP}([a-z]{{1,12}})(?![a-z0-9@])")  # "ok axis", "kot ak"
+# handles that are nothing but a upi handle; with no space in it, a word before a bank's name is one too ("naviaxis")
+_UPI_HANDLE = re.compile(r"(?:ok|wa|pt|navi)(?:axis|sbi|icici|hdfc|hdfcbank)|okbank|ybl|ibl|axl|y?apl|rapl|ptyes|axisb|"
+                         r"ikwik|yescred|yespop|superyes|barodampay|uboi|dlb|kbl|cnrb|mahb")
+_BANK_IN_HANDLE = re.compile(r"[a-z]{2,12}(?:axis|hdfc|hdfcbank|icici|sbi)")
+# handles that are a bank's or an app's name as well: "I paid @ paytm" has no upi id in it
+_UPI_BANKS = set("""
+paytm upi sbi icici hdfc hdfcbank axis axisbank kotak kotakbank yesbank rbl idbi idfc idfcbank idfcfirst federal
+bandhan indus indusind citi citigold dbs hsbc sib uco pnb bob boi iob canara unionbank unionbankofindia indianbank
+allbank aubank freecharge mobikwik airtel jio postbank phonepe gpay bhim amazonpay cred slice navi jupiter
+""".split())
+_UPI_WORD = r"\b(?:upi|vpa|g\s?pay|google\s?pay|phone\s?pe|bhim|paytm)\b"
+_UPI_CUE = re.compile(rf"(?i){_UPI_WORD}(?:{_GAP}*(id|ids|address|handle|no|number)\b)?\.?{_GAP}*"
+                      rf"((?:(?:is|are|was|hai|its|it's|now|new)\b|[=:,(\-'\"]|{_GAP})*)$")
+_UPI_AFTER = re.compile(rf"(?i)[\s,(\-]*(?:(?:is|was)\s+)?(?:my|our|mera|meri)\s+(?:\w+\s+)?{_UPI_WORD}")
+_PAID_BY = re.compile(r"(?i)\b(?:paid|by|via|on|through|thru|with|using|from|in)\s+(?:my\s+)?$")
+_ID_IS = re.compile(r"(?i)\bid\s*(?:is\b|hai\b|[:=\-])\s*$")
+_PAY_TO = re.compile(r"(?i)\b(?:refund|send|transfer|pay|credit|return|deposit|money|amount)\b[^.!?\n]{0,40}\bto\s+$")
+_WORD_BEFORE = re.compile(r"([A-Za-z0-9][A-Za-z0-9._\-]*)([^\S\n]*[._][^\S\n]*|[^\S\n]+)$")
+_LIKE_AN_ID = re.compile(r"[A-Za-z][a-z]+[._][a-z0-9._\-]+|[A-Za-z][a-z]{2,}[\-]?\d{1,6}[a-z]?")
 _PHONE = re.compile(r"(?<![\w-])(?:\+?91[\s-]?|0)?[6-9]\d{4}[\s-]?\d{5}(?![\w-])")
 _CARD_LAST4 = re.compile(
     r"(?i)(?:\b(?:card|account|a/c)\b[^\n.]{0,30}?"
@@ -125,6 +149,25 @@ hivemart about after before again all any because but can could did even every i
 now off old once one other out over same see should some still such sure two up us use want was way well will would
 yet ji bhai didi bhaiya anna akka saab sahab mr mrs ms dr shri smt sri
 """.split())
+# words that stand before "@ okaxis" or "@ paytm" without being part of a upi id
+_NOT_UPI = _NOT_FIRST_NAMES | set("""
+wallet card bank account acc ac a/c upi vpa id ids gpay pay phonepe paytm bhim number numbers phone mobile handle
+address source original method mode merchant counter branch manager someone anyone person people office app page
+screen checkout failed failing fails failure declined pending stuck blocked working down wrong invalid paid debited
+credited charged deducted cut transfer transferred transferring send sent sending credit debit transaction payment
+payments cashback using via through online today yesterday tomorrow later soon asap immediately total rs inr rupees
+price cost ord inv case ticket pin otp code flat house block tower gate floor kindly directly instead back
+me him them you everyone nobody hai h ka ki ke ko se pe par mein mera meri mere kar karo karna karke bhej bhejo
+bhejna dena dedo wala wali abhi jaldi paisa paise wapas ye yeh wo woh aur nahi nhi kya kab hi bhi toh ji
+fr fir phir usko isko unko uska unka iska apna offer offers discount coupon limit server issue problem error bill
+balance option link time slow hanging hang stopped crashed crashing loading blank linked closed missing broken damaged
+late spoiled rotten expired stale leaked melted
+""".split())
+_NUMBERED = re.compile(r"(?:rs|inr|ord|order|inv|case|ticket|txn|ref|no|card|otp|pin|flat|house|block|tower|gate|floor)"
+                       r"[._\-]?\d[\d._\-]*")
+# the second half and the first half of a name written in two words
+_SECOND_NAMES = SURNAMES | set("devi bai begum ben kumari rani lal ram khatun bibi kaur pal raj meena prakash".split())
+_FIRST_HALVES = set("mohd md mohammad mohammed muhammad abdul syed shaikh sheikh om sai sri shri jai".split())
 # capitalised words that follow a cue without being a name
 _NOT_NAMES = {
     "A", "About", "Again", "Also", "Always", "An", "Angry", "Annoyed", "Asking", "At", "Back", "Calling", "Charged",
@@ -234,6 +277,102 @@ def address_spans(text: str) -> list[tuple[int, int]]:
         else:
             merged.append((start, end))
     return merged
+
+
+def _everyday(word: str) -> bool:
+    """a plain word, an amount or an order number, not a part of a upi id"""
+    word = word.lower().strip("._-")
+    return word in _NOT_UPI or bool(_NUMBERED.fullmatch(word))
+
+
+def _upi_start(text: str, floor: int, start: int, last: str, end: int) -> int:
+    """where a upi id with spaces in its first part starts ("98765 43210@ybl", "priya sharma @okaxis"): `last` is the
+    last word before the @, at `start`; the id ends at `end`; nothing before `floor` is looked at"""
+    words: list[tuple[int, str, str]] = []  # the words before it that could be part of it, nearest first
+    at = start
+    while len(words) < 3 and (m := _WORD_BEFORE.search(text, max(floor, at - 80), at)):
+        words.append((m.start(), m.group(1), m.group(2)))
+        at = m.start()
+
+    digits, count = last, 0
+    while digits.isdigit() and len(digits) < 10 and count < len(words) and words[count][1].isdigit():
+        digits, count = words[count][1] + digits, count + 1
+    if count and re.fullmatch(r"(?:0|91)?[6-9]\d{9}", digits):
+        return words[count - 1][0]
+
+    plain = 0  # how many of them are not everyday words
+    while plain < len(words) and not words[plain][1].isdigit() and not any(
+            map(_everyday, re.findall(r"[^.]{2,}", words[plain][1]))):  # "late.refund"
+        plain += 1
+    if plain:
+        first = words[plain - 1][0]
+        before = text[max(floor, first - 60):first]
+        alone = not text[:first].strip() and not text[end:].strip(" .!\n")  # the whole message is the id
+        if _UPI_CUE.search(before) or _ID_IS.search(before) or plain < 3 and (
+                alone or re.search(r"(?i)(?:\bto\s+|[:=]\s*)$", before)):
+            return first
+
+    for at, word, between in words[:plain]:
+        joined = ("." in between or "_" in between or word.endswith("_") or word.lower().strip(".") in _FIRST_HALVES
+                  or re.fullmatch(r"[b-hj-zB-HJ-Z]\.?|[A-Za-z]+[._][A-Za-z]+", word))  # "imran.qure shi@okaxis"
+        ending = (len(last) == 1 or last.isdigit() and len(last) <= 4
+                  or last.lower().rstrip("0123456789._-") in _SECOND_NAMES)
+        if not (joined or ending and re.match(r"[A-Za-z]{3,}", word)):
+            break
+        start, last = at, word.strip("._-")
+    return start
+
+
+def _upi_handle(text: str, first: re.Match) -> tuple[str, int, bool]:
+    """a upi id's handle, where it ends, and whether it can be nothing else; it may have spaces in it too"""
+    handle, end = first.group(3).lower(), first.end()
+    best = (handle, end, bool(_UPI_HANDLE.fullmatch(handle) or _BANK_IN_HANDLE.fullmatch(handle)))
+    for _ in range(3):
+        if not (rest := _HANDLE_REST.match(text, end)):
+            break
+        handle, end = handle + rest.group(1).lower(), rest.end()
+        if handle in _UPI_BANKS or _UPI_HANDLE.fullmatch(handle):
+            best = (handle, end, handle not in _UPI_BANKS)
+    return best
+
+
+def upi_spans(text: str) -> list[tuple[int, int]]:
+    """upi ids, also with spaces in them ("priya @ okaxis"). written with no space beside the @ it is one whatever the
+    handle; with a space, the handle or the words around it have to say so, as people write "@" for "at" too"""
+    spans: list[tuple[int, int]] = []
+    for m in _UPI.finditer(text):
+        floor = spans[-1][1] if spans else 0
+        last, (handle, end, own) = m.group(1), _upi_handle(text, m)
+        if m.start() < floor or len(handle) < 2:
+            continue
+        start = _upi_start(text, floor, m.start(), last, end)
+        if m.group(2) == "@":
+            if len(last) > 1 or own or start < m.start() and handle in _UPI_BANKS:
+                spans.append((start, end))
+            continue
+        before = text[max(floor, start - 60):start]
+        cue = _UPI_CUE.search(before)
+        said = bool(cue and cue.group(2).strip() or _UPI_AFTER.match(text[end:end + 40]))
+        everyday = _everyday(last)
+        phone = re.fullmatch(r"(?:0|91)?[6-9]\d{9}", re.sub(r"\D", "", text[start:end]))
+        amount = last.isdigit() and start == m.start() and not phone
+        if amount:  # "upi - 500 @ paytm"; after "upi id" it is one
+            found = bool(cue and cue.group(1))
+        elif own:
+            found = said or not everyday
+        elif handle in _UPI_BANKS:
+            # a first and a second name, or a name and a number beside the @: "baldev raj @ upi", "gurmeet 1122 @sbi"
+            named = start < m.start() and (last.lower() in _SECOND_NAMES or last.isdigit() and (
+                m.group(2)[0] == "@" or m.group(2)[-1] == "@"))
+            beside = len(last) > 2 and m.group(2)[0] == "@"  # "arjunnair@ paytm"
+            cued = cue and not _PAID_BY.search(before[:cue.start()])  # not "paid by gpay eggs @ paytm"
+            found = not everyday and bool(said or cued or phone or named or beside or _LIKE_AN_ID.fullmatch(last)
+                                          or _PAY_TO.search(before) or _ID_IS.search(before))
+        else:
+            found = said and not everyday
+        if found:
+            spans.append((start, end))
+    return spans
 
 
 def _id_shaped(value: str) -> bool:
@@ -438,7 +577,11 @@ def guard(text: str, vault: PiiVault, known: Known = (), finder: Finder | None =
     # cards first: a card number holds runs of digits a phone pattern could take
     text = _CARD.sub(card, text)
     text = _EMAIL.sub(lambda m: swap("EMAIL", m.group(0)), text)
-    text = _UPI.sub(lambda m: swap("UPI", m.group(0)), text)
+    parts, at = [], 0
+    for start, end in upi_spans(text):
+        parts += [text[at:start], swap("UPI", text[start:end])]
+        at = end
+    text = "".join(parts) + text[at:]
     text = _PHONE.sub(lambda m: swap("PHONE", m.group(0)), text)
     text = _CARD_LAST4.sub(last4, text)
     text = _CVV.sub(cvv, text)

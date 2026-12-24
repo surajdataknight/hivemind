@@ -1,6 +1,7 @@
 """the sweep: finishes what a run cut off part-way left (its process died), when the service starts and every 30 s.
 
-- a paused case cut off between two saves is carried on from the last one (`Tickets.carry_on`).
+- a paused case cut off between two saves is carried on from the last one (`Tickets.carry_on`); so is one whose
+  ticket would not open, for a day, or whose decision could not be carried out, for a week.
 - a customer's message with no reply is run again from the start (`ChatService.run_again`), once at most, when the
   run that kept it is over: kept more than a lease's time ago, and no case held by a run of its chat. a case that run
   left part-way is carried on by the case manager; one cut off while acting acts again under the same key, so the

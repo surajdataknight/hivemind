@@ -513,10 +513,11 @@ def test_a_ticket_that_would_not_open_for_a_day_is_left(chat_as, data, model, ro
     assert service.deps.tickets.cut_off() == []
 
 
-def test_a_carry_step_that_went_wrong_is_not_carried_on(chat_as, data, model, rows, service, backend_http,
-                                                        monkeypatch):
+def test_a_decision_that_could_not_be_carried_out_is_tried_again_for_a_week(chat_as, data, model, rows, service,
+                                                                            backend_http, monkeypatch):
     chat, done, _, _ = ring_claim(chat_as, data, model)
     case_id = done["message"]["case_id"]
+    seen, keep = chat.stored()[-1]["seq"], ticket_graph.action_gateway.keep_outcome
 
     def broken(*args, **kwargs):
         raise RuntimeError("broken")
@@ -525,6 +526,14 @@ def test_a_carry_step_that_went_wrong_is_not_carried_on(chat_as, data, model, ro
                                                                  "reason": "records_show_it_arrived"})
     with pytest.raises(RuntimeError):
         Relay(service.deps.tickets).poll_once()
+    assert service.deps.tickets.cut_off() == [case_id]
+    assert sweep(service)["carried_on"] == 0  # still broken: tried again later
+    with monkeypatch.context() as m:
+        m.setattr(ticket_graph, "CARRY_FOR", timedelta(0))
+        assert service.deps.tickets.cut_off() == []
+    monkeypatch.setattr(ticket_graph.action_gateway, "keep_outcome", keep)
+    assert sweep(service)["carried_on"] == 1
+    assert [m["kind"] for m in later(chat, seen)] == ["person_rejected"]
     assert service.deps.tickets.cut_off() == []
 
 

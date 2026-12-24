@@ -197,6 +197,7 @@ def test_a_rejection_needs_a_reason_from_the_list(client, test_db):
     order_id, part, _ = missing_line(test_db)
     ticket, _ = ticket_for(client, test_db, "item_missing_or_wrong", order_id, [part])
     decide(client, ticket["ticket_id"], {"decision": "reject", "reason": "the customer lies"}, 422)
+    decide(client, ticket["ticket_id"], {"decision": "reject", "reason": "too_late_to_cancel"}, 422)  # not a cancellation
     made = decide(client, ticket["ticket_id"], {"decision": "reject", "reason": "records_show_it_arrived"})
     assert made["status"] == "REJECTED" and made["decided_by"] == "EXEC-01"
     decide(client, ticket["ticket_id"], {"decision": "reject", "reason": "records_show_it_arrived"}, 409)

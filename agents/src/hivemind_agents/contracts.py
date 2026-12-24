@@ -131,6 +131,9 @@ class IntakeV1(BaseModel):
     also: Literal["out_of_scope", "clarify", "english_only"] | None = Field(
         default=None, description="what the customer is told about words beside the answer to our question that no "
                                   "problem was read from")
+    to_person: Literal["answer", "aside"] | None = Field(
+        default=None, description="read while a person's question waits for the customer: these words answer it, or "
+                                  "say something else and leave it open")
 
 
 class IntentHint(BaseModel):
@@ -167,7 +170,8 @@ class CaseRef(BaseModel):
     disputes: int = Field(default=0, description="how many times the customer reopened this case after it was "
                                                  "resolved (the second goes to a person)")
     ticket_id: str | None = Field(default=None, description="the case's ticket, once a person was asked to decide")
-    ticket_status: str | None = Field(default=None, description="APPROVED while the approved action is being made")
+    ticket_status: str | None = Field(default=None, description="APPROVED or REJECTED while a person's decision is "
+                                                                "carried out")
     at: str | None = Field(default=None, description="the business's time when this case was last opened or moved: "
                                                      "today, for whoever judges its dates")
     was_acting: bool = Field(default=False, description="an earlier run was acting on it (cut off, or the business "

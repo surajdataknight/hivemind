@@ -25,15 +25,18 @@ WITH_A_PERSON = ("AWAITING_HUMAN", "ESCALATED")
 
 @dataclass(frozen=True)
 class Topic:
-    """a problem as intake's model is shown it: one already worked, or one waiting on our open question."""
+    """a problem as intake's model is shown it: one already worked, one waiting on our open question, or the case a
+    person asks the customer about (its problem is not known when no model could read the message it came from)."""
 
     label: str
     problem: Problem | None = None
     waiting: Issue | None = None
+    asked: str | None = None  # the person's question
 
     @property
     def order_id(self) -> str | None:
-        return self.waiting.order_id if self.waiting else self.worked.order_id
+        of = self.waiting or self.problem
+        return of.order_id if of else None
 
     @property
     def worked(self) -> Problem:
@@ -45,17 +48,24 @@ class Topic:
 # reading the state
 
 
-def topics(chat: ChatState, waiting: list[Issue]) -> list[Topic]:
-    """the problems waiting on our question first, then the chat's others, labelled P1, P2 and on."""
+def topics(chat: ChatState, waiting: list[Issue], person: dict[str, Any] | None = None) -> list[Topic]:
+    """the problems waiting on our question first, then the chat's others, labelled P1, P2 and on. before them the
+    case a person asks about, when their question (`person`, its pending record) is open."""
     left = list(chat.problems)
     found: list[tuple[Problem | None, Issue | None]] = []
+    asked: dict[int, str] = {}
+    if person is not None:
+        theirs = by_case(chat, person["case_id"])
+        left = [p for p in left if p is not theirs]
+        found.append((theirs, None))
+        asked[1] = person["question"]
     for issue in waiting:
         same = next((p for p in left if (p.case_type, p.order_id) == (issue.case_type, issue.order_id)), None)
         if same is not None:
             left.remove(same)
         found.append((same, issue))
     found += [(p, None) for p in left]
-    return [Topic(f"P{n}", p, w) for n, (p, w) in enumerate(found[:MAX_PROBLEMS], start=1)]
+    return [Topic(f"P{n}", p, w, asked.get(n)) for n, (p, w) in enumerate(found[:MAX_PROBLEMS], start=1)]
 
 
 def shown(about: list[Topic], question: str | None = None) -> str:
@@ -63,17 +73,25 @@ def shown(about: list[Topic], question: str | None = None) -> str:
     left out: the earlier turns have them."""
     lines: list[str] = []
     for t in about:
+        if t.asked is not None and t.problem is None:
+            lines.append(f"- {t.label}: an earlier message of theirs: {_asks(t.asked)}")
+            continue
         of = t.waiting or t.worked
         what = [of.case_type.replace("_", " "), f"order {of.order_id}" if of.order_id else "no order named yet"]
         if of.coupon_code:
             what.append(f"coupon {of.coupon_code}")
         if t.waiting is None:
             what += t.worked.items
-            how = _stands(t.worked)
+            how = _asks(t.asked) if t.asked is not None else _stands(t.worked)
         else:
-            how = "waiting for the customer's answer" + (f' to "{question}"' if question and not lines else "")
+            how = "waiting for the customer's answer" + (f' to "{question}"' if question else "")
+            question = None  # it is about the first of them
         lines.append(f"- {t.label}: {', '.join(what)}: {how}")
     return "\n".join(lines)
+
+
+def _asks(question: str) -> str:
+    return f'with a person in customer care, waiting for the customer\'s answer to "{question}"'
 
 
 def _stands(p: Problem) -> str:
@@ -142,6 +160,11 @@ def waiting_questions(held: dict[str, Any] | None) -> list[dict[str, Any]]:
         found.append({"pending": pending, "chips": held.get("chips") or []})
         held = held["pending"].get("before")
     return found
+
+
+def by_a_person(pending: dict[str, Any] | None) -> bool:
+    """the open question is one a person in customer care asked."""
+    return pending is not None and pending.get("asks") == "info_for_person"
 
 
 def asked_first(new: dict[str, Any], held: dict[str, Any] | None) -> dict[str, Any]:

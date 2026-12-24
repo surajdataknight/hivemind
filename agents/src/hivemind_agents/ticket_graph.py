@@ -10,7 +10,9 @@ another process, the case is picked up where it waited. the state is plain json:
 the hand-over is saved before its case goes to a person (`prepare`). its ticket opens with the words code wrote; a
 model writes better ones once the customer has the reply (`reword`).
 a case cut off between two saves (its process died) is carried on from the last one by the sweep (`carry_on`); so is
-a hand-over whose ticket could not be opened, for a day. any other step that went wrong and raised is not.
+a hand-over whose ticket could not be opened, for a day, and a decision that could not be carried out (the business
+went down), for a week. carrying it out again does nothing twice: the action has its own key, and the customer is told
+once per decision.
 
 the executive's decision reaches it as a business event (`ticket.updated`), read by the relay: `resume`. an approval
 is acted on through the action gateway under its own key, with the business checking the records again; a
@@ -21,7 +23,7 @@ words, and an executive's question waits for the customer's answer, which goes t
 import random
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timedelta, UTC
 from typing import Any, cast, TypedDict
 from collections.abc import Callable
@@ -47,6 +49,9 @@ Pool = ConnectionPool[psycopg.Connection[dict[str, Any]]]  # its rows come as di
 
 SETTLES = {"source": "3-5 business days", "wallet": "right away"}
 OPEN_FOR = timedelta(days=1)  # how long a hand-over whose ticket would not open is tried again
+CARRY_FOR = timedelta(days=7)  # and a decision that could not be carried out: longer, as the person sees it as done
+PAY_FOR = timedelta(days=1)  # how long an approved action with no answer is sent again before the person hears of it
+DONE = ("approved", "cancelled", "rejected", "taken_up")  # the outcomes that end the case's time with a person
 
 
 class TicketState(TypedDict, total=False):
@@ -64,6 +69,7 @@ class TicketState(TypedDict, total=False):
     summary: str
     explanation: str | None
     event: dict | None          # the business event being carried
+    since: str                  # when that began
     seen: list[str]             # events carried, so one read twice is carried once
     outcome: str | None         # approved, cancelled, rejected, taken_up, asked, refused
     detail: str | None
@@ -77,12 +83,14 @@ class TicketContext:
     verifier: IdentityVerifier
     llm: ModelRouter | None     # none: the summary and the risk explanation stay as code wrote them
     retry_sleep: Callable[[float], None] = time.sleep
-    rng: random.Random = field(default_factory=random.Random)
     lock_for: Callable[[str], threading.Lock] | None = None  # the chat service's lock on a conversation
 
     def backend(self, state: TicketState) -> BackendClient:
         _, token = self.verifier.mint_case_token(state["customer_id"], state["session_id"], state["conversation_id"])
         return BackendClient(self.http, token, self.tracer, sleep=self.retry_sleep)
+
+    def chat_of(self, state: TicketState) -> str:
+        return (self.store.chat_of(state["case_id"]) or state)["conversation_id"]
 
     def tell(self, state: TicketState, text: str, kind: str, news: dict, meta: dict | None = None) -> None:
         """a message in the chat the case was last raised in (the customer may have come back in a new one), written
@@ -90,7 +98,7 @@ class TicketContext:
         answered about it (conversation.py)."""
         event = state.get("event") or {}
         body = {"event_id": event.get("id"), "ticket_id": state.get("ticket_id"), **(meta or {})}
-        conversation_id = (self.store.chat_of(state["case_id"]) or state)["conversation_id"]
+        conversation_id = self.chat_of(state)
         lock = self.lock_for(conversation_id) if self.lock_for else None
         if lock:
             lock.acquire()
@@ -140,7 +148,15 @@ def start(state: TicketState) -> str:
 def wait_node(state: TicketState) -> dict:
     """the case waits here, checkpointed, until the business says the executive decided."""
     event = interrupt({"case_id": state["case_id"], "ticket_id": state["ticket_id"]})
-    return {"event": event}
+    return {"event": event, "since": datetime.now(UTC).isoformat()}
+
+
+def _outcome(decision: dict) -> str:
+    if decision["decision"] == "ask":
+        return "asked"
+    if decision["decision"] == "reject":
+        return "rejected"
+    return {"none": "taken_up", "cancel": "cancelled"}.get(decision.get("way") or "", "approved")
 
 
 def _record(state: TicketState, decision: dict) -> dict:
@@ -150,6 +166,8 @@ def _record(state: TicketState, decision: dict) -> dict:
 
 
 def carry_node(state: TicketState, runtime: Run) -> dict:
+    """what the executive decided, carried out and told to the customer. a try that goes wrong part-way raises, and the
+    whole step runs again (the sweep): each part of it finds what an earlier try did."""
     ctx, event = runtime.context, state["event"]
     assert event is not None  # the case is resumed with one
     seen = list(state.get("seen") or [])
@@ -161,46 +179,68 @@ def carry_node(state: TicketState, runtime: Run) -> dict:
         span.set_attribute("hivemind.case_id", state["case_id"])
         span.set_attribute("hivemind.ticket.decision", decision["decision"])
         backend = ctx.backend(state)
-        if decision["decision"] == "ask":
-            result = _ask(ctx, state, backend, decision)
-        elif decision["decision"] == "reject" or decision.get("way") == "none":
-            result = _no_money(ctx, state, backend, decision)
-        else:
-            result = _act(ctx, state, backend, decision)
+        result: dict = {"outcome": _outcome(decision), "detail": None}
+        if not ctx.store.told(ctx.chat_of(state), event["id"]):
+            if result["outcome"] == "asked":
+                _ask(ctx, state, backend, decision)
+            elif result["outcome"] in ("rejected", "taken_up"):
+                _no_money(ctx, state, backend, decision, event["id"])
+            else:
+                refused = _act(ctx, state, backend, decision)
+                if refused is not None:
+                    result = {"outcome": "refused", "detail": refused}
+        if result["outcome"] in DONE:
+            _to_ticket(backend, state, {"type": "closed"})
         span.set_attribute("hivemind.ticket.outcome", result["outcome"])
         set_output(span, result)
     return {**result, "seen": seen}
 
 
-def _ask(ctx: TicketContext, state: TicketState, backend: BackendClient, decision: dict) -> dict:
+def _move(backend: BackendClient, case_id: str, to: str, reason: str) -> None:
+    """a move the business refuses was made by an earlier try, which got further."""
+    try:
+        backend.move_decided_case(case_id, to, reason)
+    except ActionRefused:
+        pass
+
+
+def _to_ticket(backend: BackendClient, state: TicketState, event: dict) -> None:
+    """an event the ticket refuses it had from an earlier try."""
+    try:
+        backend.ticket_event(state["ticket_id"], event)
+    except ActionRefused:
+        pass
+
+
+def _ask(ctx: TicketContext, state: TicketState, backend: BackendClient, decision: dict) -> None:
     backend.move_case(state["case_id"], "AWAITING_CUSTOMER", "person_asks")
     pending = {"asks": "info_for_person", "case_id": state["case_id"], "ticket_id": state["ticket_id"],
                "back_to": state["person_state"], "question": decision["question"]}
     ctx.tell(state, replies.question_from_person(decision["question"]), "person_asks", {"stands": "with_a_person"},
              {"pending": pending})
-    return {"outcome": "asked", "detail": None}
 
 
-def _no_money(ctx: TicketContext, state: TicketState, backend: BackendClient, decision: dict) -> dict:
+def _no_money(ctx: TicketContext, state: TicketState, backend: BackendClient, decision: dict, event_id: str) -> None:
     rejected = decision["decision"] == "reject"
-    backend.move_case(state["case_id"], "DECIDING", "person_decided")
+    _move(backend, state["case_id"], "DECIDING", "person_decided")
+    # the event picks the key, so another try has the same one and the record is kept once
     action_gateway.keep_outcome(state["case_id"], "rejected_by_person" if rejected else "taken_up_by_person",
-                                _record(state, decision), backend, ctx.rng, ctx.retry_sleep)
-    backend.move_case(state["case_id"], "RESOLVED", "person_rejected" if rejected else "person_took_it_up")
+                                _record(state, decision), backend, random.Random(event_id), ctx.retry_sleep)
+    _move(backend, state["case_id"], "RESOLVED", "person_rejected" if rejected else "person_took_it_up")
     if rejected:
         ctx.tell(state, replies.rejected(state["case_type"], state.get("order_id"), decision["reason"]),
                  "person_rejected", {"stands": "refused_by_a_person", "reason": decision["reason"]})
     else:
         ctx.tell(state, replies.taken_up(state["case_type"]), "person_took_it_up", {"stands": "taken_up"})
-    backend.ticket_event(state["ticket_id"], {"type": "closed"})
-    return {"outcome": "rejected" if rejected else "taken_up", "detail": None}
 
 
-def _act(ctx: TicketContext, state: TicketState, backend: BackendClient, decision: dict) -> dict:
-    """the approved action, under the approval's own key; the business checks the records again."""
+def _act(ctx: TicketContext, state: TicketState, backend: BackendClient, decision: dict) -> str | None:
+    """the approved action, under the approval's own key; the business checks the records again. why it was refused, if
+    it was. with no answer from the business the action may be made already, so the same request goes again later; only
+    after a day is the person asked to approve it again."""
     case_id, approval_id = state["case_id"], decision["approval_id"]
     key = f"{case_id}:approval:{approval_id}"
-    backend.move_case(case_id, "ACTIONING", "person_approved")
+    _move(backend, case_id, "ACTIONING", "person_approved")
     body = {"case_id": case_id, "approval_id": approval_id, "decision": _record(state, decision)}
     try:
         if decision["way"] == "cancel":
@@ -210,26 +250,29 @@ def _act(ctx: TicketContext, state: TicketState, backend: BackendClient, decisio
             pay = backend.refund if decision["way"] == "refund_to_source" else backend.wallet_credit
             made = action_gateway.again(lambda: pay(body, key), ctx.retry_sleep)
     except (ActionRefused, action_gateway.StillPending) as exc:
+        if isinstance(exc, action_gateway.StillPending) and _younger(state.get("since"), PAY_FOR):
+            raise
         detail = exc.detail if isinstance(exc, ActionRefused) else "the business did not answer; approve again"
-        backend.move_case(case_id, state["person_state"], "refused_at_action")
-        backend.ticket_event(state["ticket_id"], {"type": "action_refused", "detail": detail[:500]})
-        return {"outcome": "refused", "detail": detail}
-    backend.move_case(case_id, "RESOLVED", "person_approved")
+        _move(backend, case_id, state["person_state"], "refused_at_action")
+        _to_ticket(backend, state, {"type": "action_refused", "detail": detail[:500]})
+        return detail
+    _move(backend, case_id, "RESOLVED", "person_approved")
     if decision["way"] == "cancel":
         ctx.tell(state, replies.approved_cancel(made["order_id"], made["refund"]), "person_cancelled",
                  conversation.paid(made, "person"), {"action": made})
-        outcome = "cancelled"
     else:
         ctx.tell(state, replies.approved_refund(made["order_id"], made["amount_paise"], made["destination"],
                                                 made["expected_settlement"]),
                  "person_refunded", conversation.paid(made, "person"), {"action": made})
-        outcome = "approved"
-    backend.ticket_event(state["ticket_id"], {"type": "closed"})
-    return {"outcome": outcome, "detail": None}
+    return None
+
+
+def _younger(since: str | None, than: timedelta) -> bool:
+    return since is not None and datetime.now(UTC) - datetime.fromisoformat(since) < than
 
 
 def after_carry(state: TicketState) -> str:
-    return END if state["outcome"] in ("approved", "cancelled", "rejected", "taken_up") else "wait"
+    return END if state["outcome"] in DONE else "wait"
 
 
 def build_ticket_graph(checkpointer: PostgresSaver):
@@ -375,8 +418,8 @@ class Tickets:
         return bool(self.graph.get_state(self.config(case_id)).next)
 
     def cut_off(self) -> list[str]:
-        """the cases whose last run stopped between two saves with no error (its process died there), and the
-        hand-overs saved in the last day whose ticket could not be opened."""
+        """the cases whose last run stopped between two saves with no error (its process died there), the hand-overs
+        saved in the last day whose ticket could not be opened, and the decisions of the last week not carried out."""
         with self.pool.connection() as conn:
             threads = [r["thread_id"] for r in conn.execute("select distinct thread_id from checkpoints")]
         return [case_id for case_id in threads if self._is_cut_off(case_id)]
@@ -387,8 +430,7 @@ class Tickets:
             return False
         if not any(t.error for t in snapshot.tasks):
             return True
-        saved = datetime.fromisoformat(snapshot.created_at)
-        return snapshot.next[0] in ("write", "hand_over") and datetime.now(UTC) - saved < OPEN_FOR
+        return _younger(snapshot.created_at, CARRY_FOR if snapshot.next[0] == "carry" else OPEN_FOR)
 
     def carry_on(self, case_id: str) -> bool:
         """carries a cut-off case on from its last save: the step it was in runs again (a ticket is opened once per

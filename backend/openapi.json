@@ -7498,7 +7498,7 @@
               }
             ],
             "title": "Reason",
-            "description": "reject: records_show_it_arrived, records_show_no_fault, already_put_right or cannot_be_confirmed"
+            "description": "reject: records_show_it_arrived, records_show_no_fault, already_put_right, cannot_be_confirmed, or too_late_to_cancel for a cancellation"
           },
           "question": {
             "anyOf": [

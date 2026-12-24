@@ -4,7 +4,7 @@ executive's decision, read from the business's events by the relay, is carried b
 scenarios: a ring member's claim (a ticket with every field, neutral words), a report about the delivery
 partner (a feedback ticket, the other issue settled alone), an approval whose records changed meanwhile
 (refused, the ticket opens again). and: resume after a restart (a new process picks the case up), a
-question from the executive and the customer's answer (no model reads it), a settled refund told in the chat.
+question from the executive and the customer's answer, a settled refund told in the chat.
 """
 
 import threading
@@ -234,6 +234,52 @@ def test_a_rejection_is_told_in_fixed_words_and_kept(chat_as, data, model, rows,
     assert rows("select 1 from refunds_wallet.refunds where case_id = %s", case_id) == []
 
 
+def test_a_rejected_cancellation_is_told_the_order_goes_ahead_not_that_no_refund_comes(
+        chat_as, data, model, rows, service, backend_http):
+    order = data.live_order("PACKED")
+    asks = [issue("cancellation", order_id=order["order_id"])]
+    model.intakes.append(draft(issues=asks))
+    chat = chat_as(order["customer_id"])
+    case_id = chat.say(f"Please cancel my order {order['order_id']}")["message"]["case_id"]
+    seen = chat.stored()[-1]["seq"]
+    decide(backend_http, ticket_of(rows, case_id)["ticket_id"], {"decision": "reject", "reason": "too_late_to_cancel"})
+    Relay(service.deps.tickets).poll_once()
+    (told,) = later(chat, seen)
+    assert told["text"] == (
+        f"A person in customer care has looked at your request to cancel order {order['order_id']}. I'm sorry, but it "
+        "can't be cancelled: it is already too far along to be stopped. If something else went wrong, tell me here.")
+    model.intakes.append(draft(issues=[{**asks[0], "about": "P1", "wants": "why"}]))
+    why = chat.say("why not?")["message"]
+    assert why["kind"] == "how_it_stands" and "refund" not in why["text"] and "request to cancel" in why["text"]
+
+
+@pytest.mark.parametrize("scope, text", [("safety", "The rider threatened me at my door."),
+                                         ("legal", "My lawyer will send you a notice.")])
+def test_a_rejected_safety_or_legal_message_hears_no_word_of_a_refund(scope, text, chat_as, data, model, rows, service,
+                                                                      backend_http):
+    model.intakes.append(draft(scope=scope))
+    chat = chat_as(data.orders[0]["customer_id"])
+    case_id = chat.say(text)["message"]["case_id"]
+    seen = chat.stored()[-1]["seq"]
+    decide(backend_http, ticket_of(rows, case_id)["ticket_id"], {"decision": "reject", "reason": "cannot_be_confirmed"})
+    Relay(service.deps.tickets).poll_once()
+    (told,) = later(chat, seen)
+    assert "looked at your message" in told["text"] and "from our records" in told["text"]
+    assert "refund" not in told["text"] and "order" not in told["text"] and ("112" in told["text"]) == (scope == "safety")
+
+
+def test_every_kind_of_case_has_its_own_words_for_a_no():
+    money = ("item_missing_or_wrong", "quality", "refund", "payment_failed")
+    others = ("cancellation", "offers_coupons", "where_is_my_order", "delivery_partner_behaviour", "safety", "legal",
+              "unread")
+    for case_type in money + others:
+        for reason in replies.REJECT_WORDS:
+            for order_id in ("ORD-100123", None):
+                said = (replies.rejected(case_type, order_id, reason), replies.refusal_stands(case_type, order_id, reason))
+                assert all(("refund" in text) == (case_type in money) for text in said)
+                assert not any(RISK_WORDS.search(text) or "None" in text or "  " in text for text in said)
+
+
 def test_the_running_service_carries_a_decision_on_its_own(chat_as, data, model, rows, service, backend_http):
     chat, done, _, _ = ring_claim(chat_as, data, model)
     case_id = done["message"]["case_id"]
@@ -263,8 +309,8 @@ def test_one_event_that_cannot_be_carried_does_not_stop_the_relay(service):
     assert len(calls) == 2
 
 
-def test_a_question_goes_to_the_customer_and_the_answer_to_the_ticket_with_no_model(chat_as, data, model, rows,
-                                                                                    service, backend_http):
+def test_a_question_goes_to_the_customer_and_the_answer_to_the_ticket(chat_as, data, model, rows, service,
+                                                                      backend_http):
     chat, done, _, line = ring_claim(chat_as, data, model)
     case_id = done["message"]["case_id"]
     ticket_id = ticket_of(rows, case_id)["ticket_id"]
@@ -277,8 +323,10 @@ def test_a_question_goes_to_the_customer_and_the_answer_to_the_ticket_with_no_mo
     assert case_state(rows, case_id) == "AWAITING_CUSTOMER"
     assert chat.shown()[-1]["text"] == asked["text"]  # the screen finds it when it looks for new messages
     calls = len(model.calls)
+    model.intakes.append(draft(issues=[issue("item_missing_or_wrong", about="P1")]))
     answer = chat.say("Yes it was sealed, call me on 9876543210")
-    assert answer["message"]["text"] == replies.ANSWER_PASSED_ON and len(model.calls) == calls
+    assert answer["message"]["text"] == replies.ANSWER_PASSED_ON and len(model.calls) == calls + 1
+    assert "9876543210" not in model.calls[-1]["prompt"]
     assert case_state(rows, case_id) == "AWAITING_HUMAN" and ticket_of(rows, case_id)["status"] == "OPEN"
     (event,) = rows("select payload from support.ticket_events where ticket_id = %s and type = 'customer_answer'",
                     ticket_id)

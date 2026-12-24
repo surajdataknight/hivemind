@@ -50,6 +50,76 @@ def test_guard_leaves_other_text_alone(text):
     assert result.sanitised_text == text and result.pii_found == {} and result.flags == []
 
 
+@pytest.mark.parametrize("frame", [
+    "my upi is {}.", "refund to {}. ORD-100123 came late", "{}...", "{}.\nthanks", "it is {}.2 days now", "{}-please",
+    "upi:-{}", "upi: -{}.", "..{}", "_{}_", "({}).", "'{}'s", "{}@", "मेरा {}है", "UPI = {};",
+])
+@pytest.mark.parametrize("upi", ["priya@okaxis", "riya.k@oksbi", "9876543210@ybl", "anu-92@paytm"])
+def test_guard_hides_a_upi_id_whatever_stands_beside_it(upi, frame):
+    result = guard(frame.format(upi), PiiVault())
+    assert result.sanitised_text == frame.format("<UPI_1>").strip() and result.pii_found == {"UPI": 1}
+
+
+@pytest.mark.parametrize("text", ["tomatoes@Rs.40", "onions@rs40", "milk@rs 45 a litre", "2 kg @ INR 90", "a@b"])
+def test_guard_takes_no_price_for_a_upi_id(text):
+    assert guard(text, PiiVault()).sanitised_text == text
+
+
+@pytest.mark.parametrize("frame", [
+    "{}", "my upi is {}.", "refund to {} please", "UPI: {}", "order late. gpay id {}", "{} is my upi id",
+    "ORD-100123 was late, {} pe bhej do",
+])
+@pytest.mark.parametrize("upi", [
+    "priya @okaxis", "priya@ okaxis", "priya @ okaxis", "riya.k  @  ybl", "a.sharma @oksbi", "me.asha @ ibl",
+    "priya\u00a0@okaxis", "priya@\u200bokaxis", "9876543210 @ybl",                    # beside the @
+    "98765 43210@ybl", "priya sharma@okaxis", "priya sharma @ paytm", "suresh 71@oksbi", "meena .r@okicici",
+    "mohd imran 786 @ibl", "imran.qure shi@okaxis", "imran khan786@ ptyes", "k priya r@okaxis",  # in the name
+    "priya@ok axis", "ravi.kumar @ ok hdfc bank", "anu92@ kot ak", "kamla.devi @s bi", "asha.rao@y bl",  # in the handle
+])
+def test_guard_hides_a_upi_id_typed_with_spaces(upi, frame):
+    vault = PiiVault()
+    result = guard(frame.format(upi), vault)
+    assert result.sanitised_text == frame.format("<UPI_1>") and result.pii_found == {"UPI": 1}
+    assert vault.restore(result.sanitised_text) == frame.format(upi)
+
+
+@pytest.mark.parametrize("frame", ["my upi id is {}", "refund to {} please", "his id is {}", "UPI: {}."])
+@pytest.mark.parametrize("upi", ["tenzin dolma @okaxis", "tenzin dolma@ paytm", "lal thanga @ sbi"])
+def test_the_words_before_say_that_both_names_are_in_the_id(upi, frame):
+    assert guard(frame.format(upi), PiiVault()).sanitised_text == frame.format("<UPI_1>")
+
+
+def test_a_message_that_is_only_a_upi_id():
+    assert guard("tenzin dolma @okaxis.", PiiVault()).sanitised_text == "<UPI_1>."
+
+
+@pytest.mark.parametrize("text", [
+    "2 kg onions @ Rs 40", "tomatoes @ 40 a kg", "eggs @ ok price", "2 kg @ a time", "got it @ half price",
+    "left it @ gate", "came @ 9 pm", "the shop @ indiranagar was closed", "thanks @hivemart", "used SAVE50 @ paytm",
+    "I paid @ paytm and it failed", "paid 500 @paytm", "paid for ORD-100123 @ paytm", "bill 340 @ paytm",
+    "paid by upi 500 @ paytm", "paid via gpay eggs 40 @ paytm", "upi - 500 @ paytm", "gpay 350 @ hdfc bank",
+    "my upi is not working @ checkout", "upi is down @ sbi", "refund to my account @ sbi", "refund to me @ icici",
+    "paid @ the sbi atm", "paid @ union bank branch", "I complained to the manager @ sbi", "money cut @ kotak bank",
+])
+def test_guard_takes_no_other_at_for_a_upi_id(text):
+    result = guard(text, PiiVault())
+    assert result.sanitised_text == text and result.pii_found == {}
+
+
+@pytest.mark.parametrize("upi", ["priya@okaxis", "priya @okaxis", "priya sharma @ okaxis", "98765 43210@ybl"])
+@pytest.mark.parametrize("frame", [
+    "order: 100123 {}", "my order id is 100123 {}", "ORD-100123 {}", "cancel ORD-100123 {}", "amount: 250 {}",
+    "send 250 to {}", "2 eggs broken {}", "bread came late.refund {}", "two orders 100123 100124 {}",
+])
+def test_the_words_and_numbers_before_a_upi_id_stay(upi, frame):
+    assert guard(frame.format(upi), PiiVault()).sanitised_text == frame.format("<UPI_1>")
+
+
+def test_two_upi_ids_in_one_message():
+    result = guard("not priya @okaxis, use ravi kumar@ybl or 98765 43210 @ paytm. then priya @okaxis", PiiVault())
+    assert result.sanitised_text == "not <UPI_1>, use <UPI_2> or <UPI_3>. then <UPI_1>"
+
+
 def test_guard_flags_a_full_card_number():
     assert guard("4111-1111-1111-1111", PiiVault()).flags == ["contains_payment_credential"]
     not_a_card = guard("1234567890123456 is not a card", PiiVault())  # 16 digits that fail the card checksum

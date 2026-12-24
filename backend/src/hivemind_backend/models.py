@@ -906,7 +906,8 @@ class TicketDecisionRequest(BaseModel):
                                   "nothing paid")
     parts: list[DecisionPart] = Field(default_factory=list, max_length=20)
     reason: str | None = Field(default=None, description="reject: records_show_it_arrived, records_show_no_fault, "
-                                                         "already_put_right or cannot_be_confirmed")
+                                                         "already_put_right, cannot_be_confirmed, or "
+                                                         "too_late_to_cancel for a cancellation")
     question: str | None = Field(default=None, max_length=300, description="ask: the question for the customer")
 
 

@@ -1,9 +1,10 @@
 """the case graph: one run per customer message, from the cleaned message to the reply.
 
-    input_guard -> pass_answer                                             (the answer to an executive's question:
-                |                                                           it goes to the ticket, no model; on to
-                |                                                           intake when the case was settled since)
-                -> intake -> ask_again                                     (about our open question, but no answer)
+    input_guard -> intake -> pass_answer                                   (a person's question is open: the words go
+                          |                                                 to their ticket, as the answer or beside it;
+                          |                                                 on to triage with what else they say, back
+                          |                                                 to intake when the case was settled since)
+                          -> ask_again                                     (about our open question, but no answer)
                           -> fixed_reply                                   (outside the case list, or unclear; a
                           |                                                 safety or legal message opens a case
                           |                                                 for a person)
@@ -30,7 +31,8 @@
 each issue in a message gets its own case and its own part of one reply. an issue that needs a
 question (which order? which coupon? which item? a photo? cancel it?) waits for the answer; the reply ends with one
 question, and the other issues that need one wait in it. a person's question comes first, whichever chat the customer
-writes in, since their ticket waits for the answer; ours is asked again after it.
+writes in, since their ticket waits for the answer; ours is asked again after it. a message that answers a person is
+read for what else it says too, and one that says something else leaves their question open.
 
 a message about a problem this chat already worked (conversation.py) stays on its case: a question about how it
 stands is answered from what was done, or goes to the person who has it; where is my order and a coupon are read
@@ -62,8 +64,8 @@ from hivemind_agents.nodes.closing import after_close_case, close_case_node, rep
 from hivemind_agents.nodes.deciding import (act_node, after_decide, after_review, decide_node, explain_node,
                                             review_node, to_person_node)
 from hivemind_agents.nodes.issues import after_case_manager, after_triage, case_manager_node, triage_node
-from hivemind_agents.nodes.reading import (after_guard, after_intake, after_pass_answer, ask_again_node,
-                                           fixed_reply_node, guard_node, intake_node, pass_answer_node)
+from hivemind_agents.nodes.reading import (after_intake, after_pass_answer, ask_again_node, fixed_reply_node,
+                                           guard_node, intake_node, pass_answer_node)
 from hivemind_agents.nodes.run import RunContext
 from hivemind_agents.nodes.special_cases import unread_node
 
@@ -99,9 +101,9 @@ def build_graph():
     graph.add_node("reply", reply_node)
 
     graph.add_edge(START, "input_guard")
-    graph.add_conditional_edges("input_guard", after_guard, ["pass_answer", "intake"])
-    graph.add_conditional_edges("pass_answer", after_pass_answer, [END, "intake"])
-    graph.add_conditional_edges("intake", after_intake, ["ask_again", "fixed_reply", "unread", "triage"])
+    graph.add_edge("input_guard", "intake")
+    graph.add_conditional_edges("intake", after_intake, ["pass_answer", "ask_again", "fixed_reply", "unread", "triage"])
+    graph.add_conditional_edges("pass_answer", after_pass_answer, [END, "intake", "triage"])
     graph.add_edge("fixed_reply", END)
     graph.add_edge("unread", END)
     graph.add_edge("ask_again", END)

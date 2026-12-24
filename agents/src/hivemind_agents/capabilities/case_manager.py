@@ -8,7 +8,7 @@
   holds it, this one leaves the case alone.
 - a run cut off part-way (its process died): once its lease has run out, the next run of the case carries on. one
   cut off while acting goes back to the start and acts again under the same key, so the business hands back what was
-  already done and nothing is done twice; a case a person approved is the paused case's to act on (ticket_graph).
+  already done and nothing is done twice; a case a person decided is the paused case's to act on (ticket_graph).
 - a dispute: a new message about a claim whose case was resolved reopens that case. the first time,
   the case is worked again and its decision reviewed; the second time, a person decides.
 - asked again in the same chat (conversation.py): the question stays on its case, which opens again, and a dispute
@@ -45,8 +45,8 @@ def open_case(issue: Issue, backend: BackendClient, again: bool = False) -> Case
 
 
 def in_hand(case: CaseRef) -> bool:
-    """a person approved the action and the paused case is making it: nothing else may start."""
-    return case.state == "ACTIONING" and case.ticket_status == "APPROVED"
+    """a person decided and the paused case is carrying it out: nothing else may start."""
+    return case.state in ("ACTIONING", "DECIDING") and case.ticket_status in ("APPROVED", "REJECTED")
 
 
 def attach(case_id: str, photo_ids: list[str], backend: BackendClient) -> list[str]:

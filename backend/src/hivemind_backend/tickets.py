@@ -31,7 +31,8 @@ FOR_A_PERSON = ("AWAITING_HUMAN", "ESCALATED")
 APPROVAL_TTL = timedelta(hours=72)
 # what the executive may give as the reason for turning a claim down; hivemind tells the customer in its own fixed
 # words, never the executive's
-REJECT_REASONS = ("records_show_it_arrived", "records_show_no_fault", "already_put_right", "cannot_be_confirmed")
+REJECT_REASONS = ("records_show_it_arrived", "records_show_no_fault", "already_put_right", "cannot_be_confirmed",
+                  "too_late_to_cancel")
 # a question to the customer goes into the chat: it must not accuse
 ACCUSING = re.compile(r"(?i)\b(risk\w*|fraud\w*|suspicio\w*|scor(e|es|ed|ing)|flagged|abus\w*|blacklist\w*|"
                       r"lie|lying|liar|fake)\b")
@@ -204,6 +205,8 @@ def decide(conn: Conn, executive_id: str, ticket_id: str, body, now: datetime) -
         elif body.decision == "reject":
             if body.reason not in REJECT_REASONS:
                 raise Refused(422, f"a rejection needs one of the reasons: {', '.join(REJECT_REASONS)}")
+            if body.reason == "too_late_to_cancel" and case["issue_type"] != "cancellation":
+                raise Refused(422, "only a cancellation can be too late to cancel")
             decision["reason"] = body.reason
         else:
             question = " ".join((body.question or "").split())

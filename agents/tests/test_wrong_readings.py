@@ -72,11 +72,12 @@ class Guess:
             "needs_clarification": pick([False] * 9 + [True])})
 
 
-def lines_crossed(text: str, history: list[Turn], pending: dict | None, chat: ChatState, read) -> list[str]:
+def lines_crossed(text: str, history: list[Turn], pending: dict | None, chat: ChatState, read,
+                  person: dict | None = None) -> list[str]:
     """the lines this reading's result crosses"""
     waiting = intake.unanswered(pending) if pending else []
     said = " ".join([text] + [t.text for t in history if t.role == "customer"])
-    about = conversation.topics(chat, waiting)
+    about = conversation.topics(chat, waiting, person)
     known = {p.case_id: p for p in chat.problems if p.case_id}
     crossed = []
 
@@ -237,3 +238,34 @@ def test_a_yes_alone_first_cancels_whatever_is_read_of_the_rest():
                 assert read.still_waiting and read.issues == []
             else:
                 assert cancelled(read)[:1] == [B] and not read.ask_again, (text, model.said, read.issues)
+
+
+ASKED = {"asks": "info_for_person", "case_id": "CASE-000000000003", "ticket_id": "TKT-0000000001",
+         "back_to": "AWAITING_HUMAN", "question": "Was the bag sealed?"}
+
+
+def test_whatever_is_read_while_a_person_asks_their_case_is_left_to_them_and_nothing_is_lost():
+    """a person's question is open, ours may wait behind it: nothing is worked on their case, a safety or legal message
+    is one, every other line holds, and a yes meant for them never cancels an order."""
+    rng, found = random.Random(SEED + 9), {}
+    for _ in range(READINGS):
+        text, ours = rng.choice(TEXTS + TWO_ORDERS + ["yes, it was sealed", "ok"]), rng.choice(questions() + [CANCEL_B])
+        pending = {**ASKED, "before": {"pending": ours, "chips": []}} if ours else ASKED
+        chat = ChatState(problems=rng.sample(problems(), rng.choice([0, 1, 2, 4])))
+        model = Guess(rng)
+        read = intake.intake(text, None, pending, [], [], model, chat=chat)
+        special = read.scope in ("safety", "legal")
+        said_back = read.to_person == "answer" or read.issues or read.ask_again or read.stopped or read.scope in (
+            "small_talk", "out_of_scope")
+        crossed = [rule for rule, broken in {
+            "not said whether it answers them": read.to_person is None,
+            "nothing said back": not said_back,
+            "their own case worked": any(i.follows == ASKED["case_id"] for i in read.issues),
+            "a safety message with something else": special and (read.issues or read.to_person != "answer"),
+            "cancelled without words to cancel": cancelled(read) and not intake.asks_to_cancel(text),
+        }.items() if broken]
+        if read.issues or read.stopped:
+            crossed += lines_crossed(text, [], ours, chat, read, ASKED)
+        for rule in crossed:
+            found.setdefault(rule, []).append((text, (ours or {}).get("asks"), model.said, read))
+    assert not found, "\n".join(f"{rule}: {len(cases)}, such as {cases[0]}" for rule, cases in found.items())

@@ -62,12 +62,24 @@ export type DecisionBody = {
 };
 
 // the reasons an executive may give for turning a claim down; hivemind tells the customer in its own fixed words
-export const REJECT_REASONS: { value: string; label: string }[] = [
+const REJECT_REASONS: { value: string; label: string }[] = [
+  { value: "too_late_to_cancel", label: "Too late to cancel it" },
   { value: "records_show_it_arrived", label: "The records show it arrived" },
   { value: "records_show_no_fault", label: "The records show no fault" },
   { value: "already_put_right", label: "Already put right" },
   { value: "cannot_be_confirmed", label: "Cannot be confirmed from the records" },
 ];
+
+// only the reasons that make sense for this kind of case
+export function rejectReasons(issueType: string): { value: string; label: string }[] {
+  const leftOut =
+    issueType === "cancellation"
+      ? ["records_show_no_fault", "cannot_be_confirmed"]
+      : ["delivery_partner_behaviour", "safety", "legal", "unread"].includes(issueType)
+        ? ["too_late_to_cancel", "records_show_it_arrived"]
+        : ["too_late_to_cancel"];
+  return REJECT_REASONS.filter((r) => !leftOut.includes(r.value));
+}
 
 export const WAYS: { value: Way; label: string }[] = [
   { value: "refund_to_source", label: "Refund to the card or UPI it was paid with" },

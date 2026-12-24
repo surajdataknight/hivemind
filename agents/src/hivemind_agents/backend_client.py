@@ -221,6 +221,11 @@ class BackendClient:
         return self._call("moveCase", "POST", f"/v1/cases/{case_id}/state",
                           body={"state": "REOPENED", "reason": reason}, refusable=True, repeat=True)
 
+    def move_decided_case(self, case_id: str, state: str, reason: str) -> dict:
+        """a move that carries out a person's decision. ActionRefused when the case is past it."""
+        return self._call("moveCase", "POST", f"/v1/cases/{case_id}/state", body={"state": state, "reason": reason},
+                          refusable=True, repeat=True)
+
     def answer_case(self, case_id: str, back_to: str) -> dict:
         """a case that waited for the customer goes back to the person who asked. ActionRefused when it no longer
         waits: it was settled meanwhile."""

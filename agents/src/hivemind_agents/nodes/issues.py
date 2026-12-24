@@ -137,7 +137,7 @@ def _how_it_stands(state: RunState, ctx: RunContext, span) -> dict | None:
     elif known.stands == "refunded":
         text = replies.refund_stands(known.order_id, known.amount_paise or 0, known.paid_to, known.settled)
     elif known.stands == "refused_by_a_person":
-        text = replies.refusal_stands(known.order_id, known.reason)
+        text = replies.refusal_stands(known.case_type, known.order_id, known.reason)
     elif known.stands == "taken_up":
         text = replies.taken_up(known.case_type)
     elif known.case_type == "cancellation":

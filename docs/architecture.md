@@ -20,9 +20,10 @@ ticket and the reply), 16 are plain code. It runs two LangGraph graphs. The case
 ```mermaid
 flowchart TD
     msg([customer message]) --> guard[input_guard]
-    guard -->|"answer to an executive's question"| passans["pass_answer<br/>to the ticket, no model"]
-    passans -->|"the case was settled since"| intake
     guard --> intake["intake (LLM)<br/>+ injection check (LLM), side by side"]
+    intake -->|"an executive's question is open"| passans["pass_answer<br/>the words go to their ticket"]
+    passans -->|"the case was settled since"| intake
+    passans -->|"something else to work"| triage
     passans --> done([end])
     intake -->|"about our open question, but no answer"| askagain[ask_again]
     intake -->|"out of scope, unclear, not English"| fixed["fixed_reply<br/>safety or legal: also a case for a person"]
@@ -69,7 +70,10 @@ An order is cancelled, a problem dropped, every item claimed or money sent to th
 words say so; a message read as a cancellation without such words gets "Do you want me to cancel it?" first. One
 question is asked at a time, and none is lost: an executive's question comes before HiveMind's own, which is asked
 again after the answer, and it follows the customer into a new chat, since the ticket cannot be decided until it is
-answered. What HiveMind writes later goes to the chat the case was last raised in.
+answered. A message sent while it is open is read for whether it answers the executive and for what else it says: a
+safety or legal message becomes a case of its own at once, another request is worked and the question is asked again.
+In doubt, or when no model answers, the message goes to the executive as the answer. What HiveMind writes later goes
+to the chat the case was last raised in.
 
 A case handed to a person is opened as a ticket by the chat service after the run:
 
@@ -85,10 +89,11 @@ flowchart TD
 ```
 
 The customer has the reply before a model puts the open ticket's summary and risk explanation in better words, so
-nobody waits for it. The executive's decision is carried to the customer in fixed wording; the executive never chats
-with the customer. Each issue in a message gets its own case and its own part of one reply. The eight case types are: where is my order,
-item missing or wrong, quality, cancellation, refund, payment failed, delivery partner behaviour, offers and coupons.
-Photos are accepted on wrong-item and quality cases.
+nobody waits for it. The executive's decision is carried to the customer in fixed wording, which for a rejection names
+what the customer asked for; the executive never chats with the customer. Each issue in a message gets its own case
+and its own part of one reply. The eight case types are: where is my order, item missing or wrong, quality,
+cancellation, refund, payment failed, delivery partner behaviour, offers and coupons. Photos are accepted on
+wrong-item and quality cases.
 
 ## Where the LLMs stop
 
@@ -119,9 +124,9 @@ Photos are accepted on wrong-item and quality cases.
 - **Database roles** (made by `hm-db migrate`): `hm_backend` cannot read the `agent` or `truth` schemas; `hm_agent`
   reads only its own `agent` schema (the business is reached through the API, not SQL); `hm_eval` reads everything,
   including the hidden `truth` schema. HiveMind cannot see what it will be graded against.
-- **Input guard.** Private details (phone, email, UPI ID, card and CVV, Aadhaar, PAN, bank details, birth dates,
-  addresses, names after a cue or before a common surname, any other number of 9 digits or more, the customer's own
-  details) are replaced by tokens by rules before any model sees the message. Two local models, run on the CPU of
+- **Input guard.** Private details (phone, email, UPI ID, also one typed with spaces, card and CVV, Aadhaar, PAN,
+  bank details, birth dates, addresses, names after a cue or before a common surname, any other number of 9 digits or
+  more, the customer's own details) are replaced by tokens by rules before any model sees the message. Two local models, run on the CPU of
   the machine the agents service runs on, find names and addresses the rules miss: NVIDIA
   [`gliner-PII`](https://huggingface.co/nvidia/gliner-PII) and
   [`LatentAILabs/chitragupta-pii-indic`](https://huggingface.co/LatentAILabs/chitragupta-pii-indic) (addresses
@@ -151,6 +156,9 @@ Photos are accepted on wrong-item and quality cases.
   cut off part-way again from the start, once, after the dead run's lease (2 minutes). A case cut off while paying
   pays again under the same key, so nothing is paid twice. Actions the backend did not confirm are sent again under
   the same key for up to a day. Once an hour it deletes the chats past their retention.
+- An executive's decision that could not be carried out because the backend was down is carried out again by the same
+  sweep, for a week; what was already done is not done or told twice. An approved payment that gets no answer for a day
+  goes back to the executive.
 - A backend call waits at most 3 s. Reads, opening or moving a case and the rules endpoint get up to 3 tries within
   8 s. There is no circuit breaker.
 

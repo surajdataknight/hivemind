@@ -9,6 +9,9 @@ wrote, or none of its items is kept, and "all of them", "leave it" or "cancel it
 words say so.
 
 an answer to our question in words that cannot be mistaken counts whatever the model reads of the rest (answer_in).
+
+while a person in customer care waits for the customer's answer, a message is read for two things: whether it answers
+them, and what else it says (_while_a_person_asks). in doubt it is the answer: they read it themselves.
 """
 
 import re
@@ -23,7 +26,7 @@ from hivemind_agents.capabilities import items
 from hivemind_agents.contracts import (CaseType, ChatState, IntakeV1, IntentHint, Issue, OrderRef, Problem, Scope,
                                        Turn)
 from hivemind_agents.conversation import Topic
-from hivemind_agents.llm import ModelRouter
+from hivemind_agents.llm import LLMUnavailable, ModelRouter
 from hivemind_agents.wording import IST
 
 ORDER_ID = re.compile(r"(?i)\bORD[-\s]?(\d{6})\b")
@@ -121,6 +124,14 @@ _PART = re.compile(r"(?i)(?<=\?)|[.!;,\n]+|\b(?:and|but|also|plus)\b")
 # the customer's own words that make a claim about every item
 ALL_WORDS = re.compile(r"(?i)\b(?:all|every\w*|none|nothing|whole|entire|complete(?:ly)?|each|any(?:thing)?|"
                        r"no\s+items?|not\s+a\s+single)\b")
+# a part of a message that asks something instead of saying it ("when i hit apply" says it), and the words of a person
+# who asks for a photo
+_ASKS = re.compile(r"(?i)\?|^\W*(?:(?:where|when|how|why|what|who|which)(?:'?s|\s+(?:is|are|was|were|will|would|do|"
+                   r"does|did|can|could|should|about|much|long|many|has|have))|"
+                   r"(?:can|could|will|would)\s+(?:i|you|u|we|they))\b|"
+                   r"\b(?:any|an)\s+(?:update|news)\b|\bstatus\b")
+_PHOTO_WORDS = re.compile(r"(?i)\b(?:photo\w*|pic|pics|picture\w*|image\w*|screenshot\w*)\b")
+_AGREED = re.compile(r"(?i)\b(?:ok(?:ay)?|great|got\s+it)\b")  # a thanks that may be an answer too
 THANKS = re.compile(r"(?i)^\s*(?:thanks?(?:\s+a\s+lot|\s+you)?|thank\s+you(?:\s+so\s+much)?|thx|ok(?:ay)?|great|"
                      r"got\s+it|bye|goodbye)[\s!.,]*$")
 
@@ -287,6 +298,12 @@ def from_button(hint: IntentHint, pending: dict[str, Any] | None = None) -> Inta
         claim["to_confirm"] = False
     issue = Issue(case_type=hint.case_type, order_id=hint.order_id, coupon_code=hint.coupon_code, **claim)
     return IntakeV1(scope="in_scope", issues=[issue] + (waiting(asked) if asked else []), source="button")
+
+
+def our_question(pending: dict[str, Any] | None) -> dict[str, Any] | None:
+    """hivemind's own open question, which may wait behind those a person asked."""
+    return next((q["pending"] for q in conversation.waiting_questions({"pending": pending} if pending else None)
+                 if not conversation.by_a_person(q["pending"])), None)
 
 
 def photo_sent(pending: dict[str, Any] | None, photos: list[str] | None) -> dict[str, Any] | None:
@@ -695,7 +712,7 @@ def _read(draft: IntakeDraft, text: str, history: list[Turn], about: list[Topic]
             order_id = in_message[0]  # one problem, one order id written: they go together
         code = (item.coupon_code or "").strip().upper()
         amount = item.claimed_amount_rupees
-        named = [w for w in item.items_mentioned if items.words(w)]  # "item" alone names nothing
+        named = [w for w in item.items_mentioned if items.names_something(w)]  # "damaged item" names nothing
         if not items.in_words(named, item_words):
             named = []  # a word the customer never wrote: none of the reading's items is kept, and triage asks which
         said = Issue(
@@ -839,6 +856,8 @@ def reads_by_rules(text: str, hint: IntentHint | None, pending: dict[str, Any] |
     """whether intake reads the message without its model: a button, an answer to our question that cannot be
     mistaken, a greeting, thanks or where is my order. the same order of steps as intake below."""
     text = _straight(text)
+    if conversation.by_a_person(pending):
+        return hint is not None or _plainly(text, photos) is not None
     return hint is not None or from_pending(pending, text, photos) is not None or from_rules(text) is not None
 
 
@@ -850,6 +869,8 @@ def intake(text: str, hint: IntentHint | None, pending: dict[str, Any] | None, h
     does not answer it gets the question again; what a message leaves unanswered is kept. an answer that cannot be
     mistaken counts whatever is read of the words beside it. photos sent with the message answer our photo question, or
     go with the first problem they can be for, and so do those the chat still holds from an earlier message."""
+    if pending is not None and conversation.by_a_person(pending):
+        return _while_a_person_asks(text, hint, pending, history, recent_orders, llm, photos, chat or ChatState())
     text, pending = _straight(text), photo_sent(pending, photos)
     at_hand = list(dict.fromkeys((photos or []) + (chat.photos if chat else [])))
     if hint is not None:
@@ -885,3 +906,102 @@ def intake(text: str, hint: IntentHint | None, pending: dict[str, Any] | None, h
         if result.ask_again:
             return result
     return with_photos(keep_waiting(result, pending, settled) if pending else result, at_hand)
+
+
+# while a person in customer care waits for the customer's answer
+
+
+def _plainly(text: str, photos: list[str] | None) -> Literal["answer", "aside"] | None:
+    """what a message is to a person's question when no model has to read it: a plain yes, no or "here it is" answers
+    it, a greeting or thanks alone does not. none: it says more."""
+    if not photos and (GREETING.match(text) or (THANKS.match(text) and not _AGREED.search(text))):
+        return "aside"
+    return "answer" if _plain(_NO_WORDS.sub(" ", text)) else None
+
+
+def _while_a_person_asks(text: str, hint: IntentHint | None, pending: dict[str, Any], history: list[Turn],
+                         recent_orders: list[OrderRef], llm: ModelRouter, photos: list[str] | None,
+                         chat: ChatState) -> IntakeV1:
+    """a message sent while a person's question is open: whether it answers them (`to_person`), and the problems it
+    raises besides, worked as any others. a safety or legal message is one at once, whatever it answers. our own
+    question behind theirs is not answered by a yes or an order id now: the customer was last asked something else. when
+    no model can read the message, the person does."""
+    text, ours = _straight(text), our_question(pending)
+    if hint is not None:  # their question has no buttons: it is for something else
+        return intake(text, hint, ours, history, recent_orders, llm, photos, chat).model_copy(
+            update={"to_person": "aside"})
+    answer = IntakeV1(scope="in_scope", source="rule", to_person="answer")
+    plainly = _plainly(text, photos)
+    if plainly is not None:
+        return answer if plainly == "answer" else IntakeV1(scope="small_talk", source="rule", to_person="aside")
+    about = conversation.topics(chat, unanswered(ours) if ours else [], pending)
+    try:
+        draft = llm.structured("intake", SYSTEM, build_prompt(text, history, recent_orders, about,
+                                                              (ours or {}).get("question")), IntakeDraft)
+    except LLMUnavailable:
+        return answer
+    theirs = about[0]
+    language = draft.language.strip().lower()[:8] or "en"
+    answer = answer.model_copy(update={"source": "llm", "sentiment": draft.sentiment, "urgency": draft.urgency,
+                                       "language": language})
+    if language != "en":  # the person reads it
+        return answer
+    if draft.scope in ("safety", "legal"):
+        same = theirs.problem is not None and theirs.problem.case_type == draft.scope
+        return answer if same else answer.model_copy(update={"scope": draft.scope})
+    drafts = draft.issues if draft.scope == "in_scope" else []
+    if ours and ours.get("asks") == "cancel" and YES.match(text) and not asks_to_cancel(text):
+        drafts = [d for d in drafts if d.case_type != "cancellation"]  # their yes is for the person
+    answers = [d for d in drafts if _to_them(d, theirs, text)]
+    beside = [d.model_copy(update={"wants": "none"}) if d.about == theirs.label else d
+              for d in drafts if _besides(d, theirs, text)]
+    asks = [bool(_ASKS.search(part)) for part in _parts(text)]
+    only_asks = all(a or _plain(part) for a, part in zip(asks, _parts(text), strict=True))
+    result = None
+    if beside:
+        # our own question first, as for any message; the label each problem was shown with stays
+        others = [t for t in about if t.waiting] + [t for t in about if not t.waiting and t.problem]
+        result, settled, _ = _read(draft.model_copy(update={"issues": beside}), text, history, others, ours)
+        if result.scope in ("safety", "legal"):  # about a case of that kind they have already
+            return answer.model_copy(update={"scope": result.scope})
+        if result.needs_clarification:
+            return answer
+        if ours and not result.ask_again:
+            result = keep_waiting(result, ours, settled)
+    photo_for_them = bool(photos) and _PHOTO_WORDS.search(pending["question"]) is not None
+    if result is None:
+        if photo_for_them or not asks or not asks[0]:  # an answer comes before anything they ask
+            return answer
+        if draft.scope == "out_of_scope":
+            return answer.model_copy(update={"scope": "out_of_scope", "to_person": "aside"})
+        asks_them = bool(answers) and all(d.wants == "update" for d in answers)
+        return answer.model_copy(update={"to_person": "aside", "ask_again": True}) if asks_them else answer
+    answered = photo_for_them or (bool(answers) and not only_asks)
+    result = result.model_copy(update={"to_person": "answer" if answered else "aside"})
+    return result if photo_for_them else with_photos(result, photos)
+
+
+def _other_kind(d: IssueDraft, theirs: Topic) -> bool:
+    """an entry about another kind of problem than the case a person asks about. an item read as bad instead of missing
+    is no other kind, unless the customer adds it."""
+    kind = theirs.problem.case_type if theirs.problem else None
+    if kind is None or kind in ("safety", "legal") or _one_claim(d.case_type, kind):
+        return False
+    return d.wants == "adds" or not {d.case_type, kind} <= {*PHOTO_TYPES, "refund"}
+
+
+def _to_them(d: IssueDraft, theirs: Topic, text: str) -> bool:
+    """an entry about the case a person asks about: by its label, or the same kind of problem with no other order."""
+    if d.about == theirs.label or (d.about == "new" and d.wants == "stop"):
+        return True
+    if d.about != "new" or theirs.problem is None or _other_kind(d, theirs):
+        return False
+    named = set(orders_meant(text)) | set(find_order_ids(d.order_id or ""))
+    elsewhere = d.about_latest_order or day_word(d.order_day) or OTHER_ORDER.search(text)
+    return named <= {theirs.problem.order_id} and (bool(named) or not elsewhere)
+
+
+def _besides(d: IssueDraft, theirs: Topic, text: str) -> bool:
+    """an entry that is worked as a problem of its own, whether or not the message answers the person too."""
+    return not _to_them(d, theirs, text) or (d.about == theirs.label and theirs.problem is not None
+                                             and d.wants != "stop" and _other_kind(d, theirs))
