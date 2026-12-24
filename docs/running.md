@@ -14,10 +14,6 @@ commands, working on the code, the screens and the tests.
 
 Without API keys everything starts, but only the chat's buttons and simple messages that need no model work.
 
-Without API keys everything starts, but only the chat's buttons and simple messages that need no model work.
-
-Without API keys everything starts, but only the chat's buttons and simple messages that need no model work.
-
 If Docker says a port is not available, set another one in `.env`: `HM_WEB_PORT`, `HM_PHOENIX_PORT` or `POSTGRES_PORT`.
 Windows keeps blocks of ports to itself, and which ones can change at a restart.
 

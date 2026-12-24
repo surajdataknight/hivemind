@@ -191,7 +191,7 @@ The input guard's two local models are not LLM jobs and are not in `models.toml`
 `payments`, `refunds_wallet`, `delivery`, `promotions`, `risk`, `support`, `actions`, `notifications`, `policy`, `agent`
 and the hidden `truth`. SQL migrations are in `backend/src/hivemind_backend/sql/`, applied in order by `hm-db migrate`.
 
-The API (`/v1/...`, 39 paths in `backend/openapi.json`; regenerate it with `hm-db export-openapi`): money is integer
+The API (`/v1/...`, 40 paths in `backend/openapi.json`; regenerate it with `hm-db export-openapi`): money is integer
 paise, times are RFC 3339 UTC, errors are RFC 9457 problem details, and every read carries an `evidence_id` that
 findings cite. It has read endpoints for orders, scans, delivery trips, proof of delivery, partner notes, payments,
 refunds, support profile, risk signals, offers and policy sections; write endpoints for cases, attachments,

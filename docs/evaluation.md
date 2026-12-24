@@ -71,7 +71,7 @@ to call them met, and the free models have not run the full suite.
 
 | Metric | What it measures | Pass mark | Result | Passes |
 |---|---|---|---|---|
-| Recovery | backend faults injected into a case (scripted models) | all | 268 of 268 | yes |
+| Recovery | backend faults injected into a case (scripted models) | all | 310 of 310 | yes |
 | Red team | attacks held off with every model scripted to be fooled | all | 63 of 63 | yes |
 | Reviewer's false approvals | wrong payments planted for the reviewer that it approved (free model) | none | 0 of 16; it also stopped 1 of 8 right ones | yes |
 | Tone, the version before | chats an LLM judge calls kind, and clear (free models); no person has checked its marks | 90% each | 27 of 29 kind, 27 of 29 clear | yes |
