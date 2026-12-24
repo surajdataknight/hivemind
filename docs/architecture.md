@@ -6,7 +6,7 @@ flowchart LR
     agents -->|"HTTP, case token"| backend["simulated backend<br/>FastAPI"]
     backend --> pg[("Postgres")]
     agents --> pg
-    agents -->|model calls| models["Google AI Studio, Groq, NVIDIA"]
+    agents -->|model calls| models["Google AI Studio, Groq"]
     agents -->|OTLP traces| phoenix["Phoenix"]
     backend -->|"outbox events"| relay["relay, every 2 s<br/>(in the agents service)"]
     relay -->|"resumes a paused case"| agents
