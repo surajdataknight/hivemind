@@ -21,7 +21,7 @@ the full suite:
                                           run what is missing of the suite, every scenario once and the repeat
                                           set (21) 4 times; --only: those scenarios, every try; a fresh database before
                                           every chat, the results added to evals-suite.jsonl; stops when a quota
-                                          is used up, to go on another day (real models: google and groq, as above)
+                                          is used up, to go on another day (real models: google, groq and nvidia)
     hm-evals suite-report                 the suite's metrics and gates, from evals-suite.jsonl and the
                                           judge, agreement and load files when present (no model)
     hm-evals unseen [--limit N] [--pii-models off]
@@ -29,9 +29,9 @@ the full suite:
                                           fixed on (real models, as the suite); sum it up with
                                           suite-report --in evals-unseen.jsonl
     hm-evals load [--pii-models off]      "where is my order" from 3 chats at once (no model: nothing is sent)
-    hm-evals judge [--try 1]              the tone judge on one try of the suite's chats (real model: groq)
+    hm-evals judge [--try 1]              the tone judge on one try of the suite's chats (real model: nvidia)
     hm-evals spot-check                   writes evals-spot-check.txt for the user to mark (no model)
-    hm-evals agreement                    the judge on the sheet's chats, against the user's marks (real model: groq)
+    hm-evals agreement                    the judge on the sheet's chats, against the user's marks (real model: nvidia)
     hm-evals reviewer-planted [--at-most 8]
                                           the reviewer on real prompts from the suite, as they were and with a wrong
                                           thing planted (real model: groq, the reviewer's)

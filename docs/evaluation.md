@@ -15,6 +15,9 @@ the free models listed under [Models](architecture.md#models):
 - **The full suite**: 231 chats (168 scenarios, 21 of them 4 times). Earlier versions ran the same scenarios, and the
   faults they showed were fixed, so it says how well known faults stay fixed.
 
+"This version" is commit `edf0b10`. The five fixes made since (`c40b21f`) are covered by the automated tests, not by
+these chats.
+
 | Metric | What it measures | Pass mark | Unseen, this version | Unseen, the version before | Full suite, this version |
 |---|---|---|---|---|---|
 | **Right on every check** | chats with no fault at all | 95% | 95 of 98 (96.9%) | 94 of 98 (95.9%) | 228 of 231 (98.7%) |
@@ -127,4 +130,5 @@ uv run --env-file .env hm-evals reviewer-planted   # the reviewer on real propos
 (with rupees over and under), error propagation, handoffs, repeated checks, tokens per job and latency per tier.
 
 Runs spend free daily quota and send made-up chats to Google, Groq and NVIDIA. Reports go to `evals-*` files
-(git-ignored). `flags`, `load`, `spot-check`, `suite-scenarios`, `suite-report`, `causes` and `screen-files` use no model.
+(git-ignored). The lists of scenarios, `flags`, `load`, `spot-check`, `suite-report`, `causes` and `screen-files` use no
+model.

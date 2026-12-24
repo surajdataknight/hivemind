@@ -12,7 +12,8 @@ commands, working on the code, the screens and the tests.
 | see what a service says | `docker compose logs -f agents` |
 | after pulling new code | `docker compose up -d --build` |
 
-Without API keys everything starts, but only the chat's buttons and simple messages that need no model work.
+Without API keys everything starts, but only the chat's buttons and simple messages that need no model work. The
+NVIDIA key is only for the evaluation.
 
 If Docker says a port is not available, set another one in `.env`: `HM_WEB_PORT`, `HM_PHOENIX_PORT` or `POSTGRES_PORT`.
 Windows keeps blocks of ports to itself, and which ones can change at a restart.
@@ -31,7 +32,7 @@ Built on Windows 11. The tests also run on Linux (Ubuntu); other systems are unt
 
 ```
 cp example.env .env                           # then change the passwords in .env
-uv run hm-agents new-keys                     # paste its three lines into .env, and put the three API keys in too
+uv run hm-agents new-keys                     # paste its three lines into .env, and put your API keys in too
 docker compose up -d postgres phoenix         # Postgres on 127.0.0.1:5433, Phoenix on 6006
 uv run --env-file .env hm-db migrate          # roles, schemas, migrations
 uv run --env-file .env hm-seed --seed 42      # made-up data and the hidden truth (replaces data, clears cases)
@@ -67,7 +68,7 @@ On port 18080 under Docker Compose, 5173 from the code.
 | URL | What |
 |---|---|
 | `/` | customer chat (fake sign-in; pick a customer or type an id such as `CUST-00086`); on a window at least 1000 px wide, beside a live map of how HiveMind handles each message, or one of three saved example runs, which asks for `HM_PANEL_KEY` |
-| `/console` | executive console: tickets, approve / reject / ask for more information |
+| `/console` | executive console (fake sign-in; pick a name): one list of tickets, those waiting for a person on top; approve, reject or ask the customer. The 18 tickets there from the start are made-up past claims with no case file, so each shows one line |
 | `/panel` | scenario panel: per case, the plan, findings, evidence and decision record; asks for `HM_PANEL_KEY` |
 | `/evals` | evaluation: the last results of the full suite, and a running test as it goes, empty until `hm-evals suite` has run; ordinary chats too, with `HM_PANEL_KEY` |
 | `http://127.0.0.1:6006` | Phoenix: one `case_run` trace per message |

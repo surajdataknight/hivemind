@@ -8,7 +8,7 @@ The business, its data and its faults are made up, and nothing here is meant for
 
 [![A customer reports missing onions; the map beside the chat shows each part work, and ₹90 is refunded](docs/demo.gif)](docs/demo.mp4)
 
-A real run on the free models. The [full recording](docs/demo.mp4) (68 seconds) also shows a cancellation that a
+A real run on the free models. The [full recording](docs/demo.mp4) (70 seconds) also shows a cancellation that a
 person approves.
 
 ## How it works
@@ -43,13 +43,14 @@ one before, which had two more LLM agents:
 
 In the 3 wrong chats a photo was misread. In the full suite of 231 chats, whose scenarios were used to fix earlier
 versions, 228 came out right. Both tests ran on a paid model, with another paid model as the customer; the free models
-have not run them. [Every number, and what the tests leave out](docs/evaluation.md).
+have not run them. Five fixes made since are covered by the automated tests, not by these chats.
+[Every number, and what the tests leave out](docs/evaluation.md).
 
 ## Quick start
 
-You need Docker with Compose (5 GB of free disk, 2 GB of memory) and three free API keys:
-[Google AI Studio](https://aistudio.google.com/apikey), [Groq](https://console.groq.com/keys) and
-[NVIDIA](https://build.nvidia.com).
+You need Docker with Compose (5 GB of free disk, 2 GB of memory) and two free API keys:
+[Google AI Studio](https://aistudio.google.com/apikey) and [Groq](https://console.groq.com/keys). A third,
+[NVIDIA](https://build.nvidia.com), is only for running the evaluation.
 
 ```
 git clone https://github.com/surajdataknight/hivemind.git
@@ -59,13 +60,14 @@ docker compose build                                         # the first build d
 docker compose run --rm --no-deps agents hm-agents new-keys  # paste its three lines over the same names in .env
 ```
 
-In `.env`, also fill in the three API keys and change the four `change-me` passwords (Postgres keeps the first ones it
+In `.env`, also fill in the API keys and change the four `change-me` passwords (Postgres keeps the first ones it
 is given). Then run `docker compose up -d` and open `http://127.0.0.1:18080/`.
 
 1. Sign in as `CUST-00235`, open the map with your `HM_PANEL_KEY` (in a window at least 1000 px wide) and send
    "The onions in order ORD-100945 never came. Please refund me."
 2. For a case a person decides, sign in as `CUST-00224` and send "Please cancel my order ORD-102069." Then open
-   `/console`, pick the ticket, choose Approve and "Cancel the order", and save. The answer comes back in the chat.
+   `/console` and pick a name: the ticket is on top, under "Waiting for you". Choose Approve and "Cancel the order", and
+   save. The answer comes back in the chat.
 
 ## More
 

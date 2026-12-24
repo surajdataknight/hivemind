@@ -2,12 +2,13 @@
 
 ```mermaid
 flowchart LR
-    web["web (React, Vite)<br/>chat with live map, console, panel"] --> agents["agents service<br/>FastAPI + LangGraph<br/>one graph run per customer message"]
-    agents -->|"HTTP, case token"| backend["simulated backend<br/>FastAPI"]
-    backend --> pg[("Postgres")]
-    agents --> pg
+    web["web (React, Vite)<br/>chat with live map,<br/>console, panel, evaluation"] --> agents["agents service<br/>FastAPI + LangGraph<br/>one graph run per customer message"]
     agents -->|model calls| models["Google AI Studio, Groq"]
     agents -->|OTLP traces| phoenix["Phoenix"]
+    agents -->|"HTTP, case token"| backend["simulated backend<br/>FastAPI"]
+    web -->|"sign-in, tickets"| backend
+    agents --> pg[("Postgres")]
+    backend --> pg
     backend -->|"outbox events"| relay["relay, every 2 s<br/>(in the agents service)"]
     relay -->|"resumes a paused case"| agents
 ```
@@ -33,12 +34,14 @@ flowchart TD
     unread --> done
     intake --> triage["triage<br/>next issue of the message"]
     triage --> cm[case_manager]
+    triage -->|"only a question to ask"| reply["reply<br/>the parts, then one question"]
     cm -->|"any update?, why?"| close["close_case"]
     cm -->|"where is my order"| status["order_status<br/>template, no model"]
     cm -->|"coupon"| promo[promotions_investigator] --> policy[policy_provider] --> comm1["communicator (LLM)<br/>+ reply check"]
     cm -->|"cancellation"| decide
     cm -->|"other case types"| plan["plan<br/>the checks of the case type"]
-    cm -->|"no path yet, or the plan cannot run"| wait[waiting_for_person]
+    cm -->|"delivery partner behaviour"| wait[waiting_for_person]
+    plan -->|"a check cannot run"| wait
     plan --> schedule["schedule<br/>LangGraph Send"]
     schedule <-->|"read-only investigators, side by side"| inv[investigate]
     schedule -->|"every check decided"| recon["reconcile<br/>one fact sheet"]
@@ -56,7 +59,7 @@ flowchart TD
     explain --> close
     wait --> close
     close -->|"another issue"| triage
-    close -->|"none left"| reply["reply<br/>the parts, then one question"]
+    close -->|"none left"| reply
     reply --> done
 ```
 
@@ -174,6 +177,7 @@ retry rules and a fallback chain.
 | media analyst | Google `gemini-3.6-flash` |
 | simulated customer (evaluation only) | NVIDIA `nvidia/nemotron-3-ultra-550b-a55b` (when busy or slow: Groq `openai/gpt-oss-20b`) |
 | tone judge (evaluation only) | NVIDIA `nvidia/nemotron-3-ultra-550b-a55b` |
+| the single agent HiveMind is compared with (evaluation only) | Groq `openai/gpt-oss-120b` |
 
 A busy model sends the call at once to the next model in the job's chain. When the quick Google model has not answered
 after 2 or 3 seconds, the next one is asked beside it and the first good answer counts. A model that fails 5 tries in a
@@ -212,9 +216,9 @@ saying what really happened. The same seed gives the same data; `hm-seed --dry-r
 | `datagen/` | seeded generator, planted faults, photo generator, `truth` loader |
 | `agents/` | `graph.py` and `nodes/` (case graph), `ticket_graph.py` (paused cases), `capabilities/` (one module per part; `input_guard.py` with `pii_finder.py`), `chat.py`, `api.py`, `live_map.py` (the live map's steps, from the traces), `sweep.py`, `retention.py`, `relay.py`, `limits.py`, `llm.py` (provider chains), `models.toml` |
 | `evals/` | scenarios, simulated customer, grader, baselines; the full suite (`suite.py`, `report.py`), the unseen set (`unseen.py`), tone judge, reviewer check, load run |
-| `web/` | React 19, Vite 8, TypeScript: `Chat`, `Hive` (the chat beside the live map; `map/`, three.js), `Console`, `Panel`, `Evals` (the evaluation screen; `evals/`) |
+| `web/` | React 19, Vite 8, TypeScript: `SignIn`, `Chat`, `Hive` (the chat beside the live map; `map/`, three.js), `Console`, `Panel`, `Evals` (the evaluation screen; `evals/`) |
 | `.github/workflows/` | the tests GitHub runs on every push |
-| `docs/` | these pages, the recorded demo and the evaluation screen's recording |
+| `docs/` | these pages, the recorded demo and two recordings of the evaluation screen |
 | `Dockerfile`, `docker-compose.yml` | the two images and the whole stack |
 | `pyproject.toml`, `uv.lock` | one uv workspace and one lock file; pytest markers `db`, `live_capable`, `l6`, `l7`, `pii_models` |
 
