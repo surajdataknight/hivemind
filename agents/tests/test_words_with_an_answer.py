@@ -10,7 +10,7 @@ from hivemind_agents.capabilities import intake
 from hivemind_agents.capabilities.triage import triage
 from hivemind_agents.contracts import ChatState, Issue, OrderRef, Problem
 from hivemind_agents.llm import QuotaUsedUp
-from scripted import NO_EXTRA_CHECKS, careful_sheet, draft, issue
+from scripted import draft, issue
 from test_capabilities import NoModel, Shop
 from test_tickets_in_the_graph import ticket_of
 from test_words_with_a_photo import Reads
@@ -360,8 +360,7 @@ def test_a_kept_yes_is_taken_back_by_any_word_against_it(text):
 @pytest.fixture
 def reads(model):
     def script(*drafts):
-        model.intakes[:] = [*drafts, *[NO_EXTRA_CHECKS] * 3]
-        model.reconciles[:] = [careful_sheet] * 4
+        model.intakes[:] = [*drafts]
     return script
 
 
@@ -432,8 +431,8 @@ def test_when_no_model_can_read_it_the_order_is_kept(claim, reads, model, made):
     done = claim.say(f"{claim.order}. And my payment failed too")["message"]
     assert done["text"] == replies.UNREAD + replies.PART_BREAK + replies.ANSWER_KEPT
     reads()
-    claim.say("ok")  # the models stay used up, so a person decides; the order is not asked again
-    assert made(claim.customer_id)[(MISSING, claim.order)]["state"] == "AWAITING_HUMAN"
+    claim.say("ok")  # the models stay used up: the checks and the rules need none, and the order is not asked again
+    assert made(claim.customer_id)[(MISSING, claim.order)]["state"] == "RESOLVED"
 
 
 @pytest.mark.db

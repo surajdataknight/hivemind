@@ -1,10 +1,9 @@
-"""c18 policy & eligibility engine, hivemind's side: what the investigation concluded, put to the business's rules.
+"""the policy & eligibility engine, hivemind's side: what the investigation concluded, put to the business's rules.
 
 the rules live with the business and the action gateway runs them again before any money moves; this step only
 says what was found, part by part, and reads back what the rules allow. no model.
 
-a claimed line counts as corroborated only when code's own cross-checks point that way too: a model's
-"corroborated" that no record supports is sent as uncorroborated. a payment part (an extra capture, a failed payment
+a claimed line goes with the status the fact sheet gave it. a payment part (an extra capture, a failed payment
 that took money) is named from the payment check's findings; the business checks it against its own records.
 """
 
@@ -22,18 +21,10 @@ def risk_band(board: list[Finding]) -> str | None:
 
 
 def line_claims(sheet: FactSheet, board: list[Finding]) -> list[dict]:
-    """one claim per claimed order line, with the status the sheet gave it, held back by the cross-checks."""
-    rows = reconciler.cross_checks(board)
-    votes = reconciler._votes(board, rows)
+    """one claim per claimed order line, with the status the sheet gave it."""
     status_of = {c["sku"]: c["status"] for c in sheet.claims if c.get("sku")}
-    claims = []
-    for line in reconciler.claimed_lines(board):
-        status = status_of.get(line["sku"], "uncorroborated")
-        v = votes.get(line["sku"], {"supports": set(), "against": set()})
-        if status == "corroborated" and (not v["supports"] or v["against"]):
-            status = "uncorroborated"  # the model's word alone, with no record behind it
-        claims.append({"part": f"line:{line['line_no']}", "status": status})
-    return claims
+    return [{"part": f"line:{line['line_no']}", "status": status_of.get(line["sku"], "uncorroborated")}
+            for line in reconciler.claimed_lines(board)]
 
 
 def payment_claims(board: list[Finding]) -> list[dict]:

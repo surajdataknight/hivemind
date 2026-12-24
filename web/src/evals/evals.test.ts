@@ -119,8 +119,8 @@ describe("the metrics' sentences", () => {
 });
 
 const MODELS = { intake: ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"],
-  communicator: ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"], case_lead: ["openai/gpt-oss-120b",
-    "minimax-m3.1-flash"], quarantined_reader: ["gemini-3.5-flash-lite"], unknown_job: ["some-model"] };
+  communicator: ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"], independent_reviewer: ["openai/gpt-oss-120b",
+    "gemma-4-31b-it"], quarantined_reader: ["gemini-3.5-flash-lite"], unknown_job: ["some-model"] };
 
 describe("the models on the Live side", () => {
   it("are named as people write them", () => {
@@ -133,11 +133,11 @@ describe("the models on the Live side", () => {
   it("list each first model followed by its backups, and what each part asks in turn", () => {
     const m = modelsOf(MODELS, ["seen-only"]);
     expect(m.list).toEqual([["Gemini 3.5 Flash-Lite", "reads and writes"], ["Gemini 3.1 Flash-Lite", "its backup"],
-      ["GPT-OSS 120B", "plans"], ["MiniMax M3.1 Flash", "its backup"], ["Seen Only", "seen in a call"]]);
+      ["GPT-OSS 120B", "second looks"], ["Gemma 4 31B", "its backup"], ["Seen Only", "seen in a call"]]);
     expect(m.asks.intake).toEqual([0, 1]);
-    expect(m.asks.lead).toEqual([2, 3]);
+    expect(m.asks.reviewer).toEqual([2, 3]);
     expect(m.asks.store).toEqual([0]);
-    expect(m.asks.reviewer).toBeUndefined();
+    expect(m.asks.media).toBeUndefined();
   });
 });
 
@@ -147,8 +147,8 @@ describe("the Live side's moments", () => {
 
   it("start each test chat where the one before it ended, and place its calls", () => {
     const r = results([
-      run("a", 1, "2026-12-12T10:00:20Z", { answers: [answer({ parts: [["intake_triage", 0.1, 1], ["case_lead", 1.2, 2]],
-        ai: [["intake", "gemini-3.5-flash-lite", 500, 1, [], 0.1], ["case_lead", null, 0, 2, [], 1.2]] })] }),
+      run("a", 1, "2026-12-12T10:00:20Z", { answers: [answer({ parts: [["intake_triage", 0.1, 1], ["check_planner", 1.2, 0], ["independent_reviewer", 1.2, 2]],
+        ai: [["intake", "gemini-3.5-flash-lite", 500, 1, [], 0.1], ["independent_reviewer", null, 0, 2, [], 1.2]] })] }),
       run("b", 1, "2026-12-12T10:00:00Z", { answers: [answer({ ai: [["intake", "gemini-3.5-flash-lite", 700, 1, []]] })] }),
     ]);
     const chats = testChats(chatsOf(r), models);
@@ -157,10 +157,10 @@ describe("the Live side's moments", () => {
     expect(a.a).toBeCloseTo(b.b + 0.45);
     const ra = a.runs[0];
     expect(ra.checks).toBe(true);
-    expect(ra.spans.map(s => s[0])).toEqual(["intake", "lead"]);
+    expect(ra.spans.map(s => s[0])).toEqual(["intake", "plan", "reviewer"]);
     expect(ra.ai.intake.at[0]).toBeCloseTo(ra.a + 0.1);
     expect(ra.ai.intake.tok).toBe(500);
-    expect(ra.ai.lead).toMatchObject({ m: -1, bad: 1 });
+    expect(ra.ai.reviewer).toMatchObject({ m: -1, bad: 1 });
     // a call saved before its start was kept counts from its answer's start, with its tokens
     expect(b.runs[0].ai.intake.at[0]).toBeCloseTo(b.runs[0].a);
     expect(b.runs[0].ai.intake.tok).toBe(700);
@@ -169,10 +169,10 @@ describe("the Live side's moments", () => {
 
   it("show the chat a running test is on as one answer still going", () => {
     const T = Date.parse("2026-12-12T10:00:30Z") / 1000;
-    const g = testGoing({ running: true, done: 3, of: 9, part: "case_lead", chat: { id: "a", try: 1,
+    const g = testGoing({ running: true, done: 3, of: 9, part: "check_planner", chat: { id: "a", try: 1,
       title: "Cancel it", since: "2026-12-12T10:00:00Z" } }, T)!;
     expect(g).toMatchObject({ going: true, s: 30, title: "Cancel it", b: Infinity });
-    expect(g.spans[0][0]).toBe("lead");
+    expect(g.spans[0][0]).toBe("plan");
     expect(testGoing({ running: false, done: 9, of: 9 }, T)).toBeNull();
   });
 
@@ -180,14 +180,14 @@ describe("the Live side's moments", () => {
     const T = Date.parse("2026-12-12T10:01:00Z") / 1000;
     const l = ordinaryRuns({ since: "2026-12-12T09:00:00Z", out: [], going: [{ s: 3, part: "intake_triage" }],
       answers: [{ at: "2026-12-12T10:00:00Z", kind: "waiting_for_person", s: 10, calls: 2, tokens: 3000, failed: 1,
-        moved: 0, parts: [["case_lead", 1, 3]], ai: [["case_lead", "openai/gpt-oss-120b", 1, 3],
+        moved: 0, parts: [["check_planner", 1, 0]], ai: [["independent_reviewer", "openai/gpt-oss-120b", 1, 3],
           ["communicator", null, 8, 1]] }] }, models, T);
     expect(l).toHaveLength(2);
     const [done, going] = l;
     expect(done).toMatchObject({ person: true, checks: true, s: 10 });
-    expect(done.ai.lead).toMatchObject({ m: 2, tok: 1500 });
+    expect(done.ai.reviewer).toMatchObject({ m: 2, tok: 1500 });
     expect(done.ai.comm).toMatchObject({ m: -1, bad: 1 });
-    expect(done.ai.lead.at[0]).toBeCloseTo(done.a + 1);
+    expect(done.ai.reviewer.at[0]).toBeCloseTo(done.a + 1);
     expect(going).toMatchObject({ going: true, b: Infinity, a: T - 3 });
     expect(ordinaryRuns(null, models, T)).toEqual([]);
   });

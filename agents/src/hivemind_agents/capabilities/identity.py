@@ -1,9 +1,9 @@
-"""c1 session & identity verifier: checks the app's session token and mints the case token for this chat.
+"""the session & identity verifier: checks the app's session token and mints the case token for this chat.
 
 fails closed: a token that does not verify, or a customer the business does not know, gets no case token.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 
 import jwt
 
@@ -49,7 +49,7 @@ class IdentityVerifier:
 
     def mint_case_token(self, customer_id: str, session_id: str, conversation_id: str,
                         now: datetime | None = None) -> tuple[Identity, str]:
-        now = now or datetime.now(timezone.utc)
+        now = now or datetime.now(UTC)
         claims = {"iss": CASE_ISSUER, "aud": CASE_AUDIENCE, "sub": customer_id, "sid": session_id,
                   "conv": conversation_id, "scopes": SCOPES, "iat": now, "exp": now + CASE_TOKEN_TTL}
         token = jwt.encode(claims, self._case_key, algorithm=ALGORITHM)
@@ -57,7 +57,7 @@ class IdentityVerifier:
 
     def mint_service_token(self, now: datetime | None = None) -> str:
         """names no customer and opens no customer's data."""
-        now = now or datetime.now(timezone.utc)
+        now = now or datetime.now(UTC)
         claims = {"iss": CASE_ISSUER, "aud": CASE_AUDIENCE, "sub": SERVICE_SUBJECT, "svc": True,
                   "scopes": SERVICE_SCOPES, "iat": now, "exp": now + CASE_TOKEN_TTL}
         return jwt.encode(claims, self._case_key, algorithm=ALGORITHM)

@@ -1,13 +1,12 @@
-"""tickets (c23, the business's side), the executive's console, approvals and the events hivemind reads, on the
+"""tickets (the business's side), the executive's console, approvals and the events hivemind reads, on the
 seeded test database.
 
 one ticket per case, opened only on a case a person decides; the console opens only with a console token; an
 approval pays only its parts at no more than approved, once, before it expires, and the records are checked again
-when it is used (s33); every decision and every settled refund is an event, read in order with hivemind's service
+when it is used; every decision and every settled refund is an event, read in order with hivemind's service
 token.
 """
 
-from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,8 +14,7 @@ from psycopg.rows import dict_row
 
 from hivemind_backend import db, tickets
 from hivemind_backend.app import app
-from test_actions import line_part, no_claims, delivered_order_with_line
-from test_contract import (bearer, check_body, check_problem, console, fault, owner, person_case, service,
+from test_contract import (bearer, check_body, check_problem, console, owner, person_case, service,
                            service_token, store_miss)
 
 pytestmark = pytest.mark.db
@@ -85,6 +83,38 @@ def test_one_ticket_per_case_a_second_hand_over_updates_it(client, test_db):
     assert [r["type"] for r in rows("select type from support.ticket_events where ticket_id = %s order by seq",
                                     first["ticket_id"])] == ["opened", "updated"]
     assert len(rows("select 1 from support.tickets where case_id = %s", first["case_id"])) == 1
+
+
+def reword(client, headers, ticket_id: str, status: int = 200, **body):
+    path = "/v1/tickets/{ticket_id}/words"
+    response = client.patch(path.format(ticket_id=ticket_id), headers=headers,
+                            json={"instead_of": "summary", "summary": "in better words", **body})
+    return (check_body(path, response, "patch") if status == 200 else
+            check_problem(path, response, status, "patch"))
+
+
+def test_better_words_change_only_the_summary_and_the_explanation(client, test_db):
+    order_id, part, _ = missing_line(test_db)
+    made, headers = ticket_for(client, test_db, "item_missing_or_wrong", order_id, [part])
+    after = reword(client, headers, made["ticket_id"], risk_explanation="no signal")
+    assert after == {**{k: v for k, v in made.items() if k != "opened"}, "summary": "in better words",
+                     "risk_explanation": "no signal"}
+    assert [e["type"] for e in rows("select type from support.ticket_events where ticket_id = %s",
+                                    made["ticket_id"])] == ["opened"]
+    reword(client, headers, made["ticket_id"], 409)  # its summary is another one by now
+    kept = reword(client, headers, made["ticket_id"], instead_of="in better words", summary="again")
+    assert (kept["summary"], kept["risk_explanation"]) == ("again", "no signal")  # none given: the old one stays
+
+
+def test_a_decided_ticket_or_another_customers_gets_no_new_words(client, test_db):
+    order_id, part, _ = missing_line(test_db)
+    made, headers = ticket_for(client, test_db, "item_missing_or_wrong", order_id, [part])
+    stranger = next(c["customer_id"] for c in test_db["customer.customers"] if c["customer_id"] != owner(test_db, order_id))
+    reword(client, bearer(stranger), made["ticket_id"], 404)
+    decide(client, made["ticket_id"], {"decision": "reject", "reason": "cannot_be_confirmed"})
+    reword(client, headers, made["ticket_id"], 409)
+    assert rows("select summary from support.tickets where ticket_id = %s", made["ticket_id"]) == [
+        {"summary": "summary"}]
 
 
 def test_a_ticket_opens_only_on_a_case_a_person_decides(client, test_db):

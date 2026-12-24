@@ -22,6 +22,9 @@ class Job:
     # ends the call
     retry_timeouts: bool = True
     total_s: float | None = None  # all tries of one call together, waits included; none: no shared limit
+    # with no answer after this long, the job's next free model is asked beside the slow one, and the first answer
+    # counts; none: a slow model is waited for
+    next_after_s: float | None = None
     fallback: str | None = None   # the model asked at once when this job's model says it is busy
     fallback_provider: str | None = None  # the fallback's provider; none: the job's own
     # seconds before each retry after a busy answer (a model whose per-minute limit is reached is waited for the time
@@ -120,6 +123,7 @@ def load_models(text: str | None = None) -> ModelSettings:
                          timeout_s=float(row.get("timeout_s", TIMEOUT_S)),
                          retry_timeouts=bool(row.get("retry_timeouts", True)),
                          total_s=float(row["total_s"]) if "total_s" in row else None,
+                         next_after_s=float(row["next_after_s"]) if "next_after_s" in row else None,
                          fallback=row.get("fallback"), fallback_provider=row.get("fallback_provider"),
                          busy_waits=tuple(float(w) for w in row["busy_waits"]) if "busy_waits" in row else None,
                          chain=chains.get(row.get("chain"), ()))

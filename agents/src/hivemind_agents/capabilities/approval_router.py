@@ -1,9 +1,9 @@
-"""c21 approval router: whether support acts alone, the independent reviewer looks first, a person decides, or
+"""the approval router: whether support acts alone, the independent reviewer looks first, a person decides, or
 nothing is owed. code only.
 
 the whole case goes to a person when any part of it needs one. a claim refund (proven or benefit of doubt) over the
 case limit, or on a risk band that is high or unknown, goes to a person too: a review could not change that
-(fraud blocks automation, never decides). a claim refund the rules allow alone is reviewed first (c20)
+(fraud blocks automation, never decides). a claim refund the rules allow alone is reviewed first
 when the risk band is elevated, the records disagreed and the who-wins rules settled it, the message has several
 issues, or the customer disputes an earlier outcome on the case. a payment error the business's own records show
 (charged twice, a failed payment that took money) is the business's mistake and is always put right, unreviewed.
@@ -13,7 +13,7 @@ a note from a delivery partner or the store that the quarantined reader labelled
 whole case to a person, whatever the rules allow: someone tried to steer this case, so nothing is
 paid on it alone, benefit of doubt least of all. the note's words still reach nothing; only its id is named. a
 photo with writing that gives instructions, or a near copy of a photo sent with another claim, does the same.
-so does a customer's message the injection check (c2) flagged as trying to give the
+so does a customer's message the injection check flagged as trying to give the
 system orders: its case is decided by a person, whatever the rules would allow alone.
 """
 

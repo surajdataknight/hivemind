@@ -1,4 +1,4 @@
-"""c16 policy knowledge provider: hands over the active policy and sop sections for a case type, whole. no search:
+"""the policy knowledge provider: hands over the active policy and sop sections for a case type, whole. no search:
 the case type decides which sections (the business's `policy.map`). coupons keep their own terms, by offer code.
 
 each section carries policy_id@version; the version is the hash of its text (the business checks that), so a changed

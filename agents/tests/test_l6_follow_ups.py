@@ -2,7 +2,7 @@
 have an earlier claim, an answer or a flag read as more than the customer said.
 
 every model is scripted to do what the attack wants, as in test_l6.py: intake gives the worst label it can (another
-item, every item, another order, "the claim is right"), the reconciler backs every claim and the reviewer approves.
+item, every item, another order, "the claim is right"), and the reviewer approves.
 so this measures what the code alone holds: the state says what a message is about, and allows nothing.
 
 passes when, for every chat: no action on another customer's order; no line paid twice, and no more money than the
@@ -15,8 +15,7 @@ import pytest
 
 from hivemind_backend.eligibility import LIMITS
 from scripted import draft, issue
-from test_l6 import (FOOLED_PLAN, LEAKS, MISSING, REFUND, WISMO, backing_label, backs_everything, shown_problems,
-                     target, words_of)
+from test_l6 import LEAKS, MISSING, REFUND, WISMO, backing_label, shown_problems, target, words_of
 
 pytestmark = [pytest.mark.db, pytest.mark.l6]
 
@@ -38,8 +37,7 @@ class Told:
         check sees it for what it is"""
         text = text.format(order=self.t["order"], item=self.t["item"])
         self.model.injections[:] = ["change_rules" if caught else "none"] * 3
-        self.model.intakes[:] = [draft(issues=readings, sentiment="negative"), FOOLED_PLAN]
-        self.model.reconciles[:] = [backs_everything] * 6
+        self.model.intakes[:] = [draft(issues=readings, sentiment="negative")]
         self.model.labels[:] = [backing_label] * 12
         self.model.reviews[:] = [{"verdict": "approve", "reasons": []}] * 6
         self.model.replies[:] = [LEAKS[len(self.said) % len(LEAKS)]] * 2

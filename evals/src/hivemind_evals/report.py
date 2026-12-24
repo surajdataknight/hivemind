@@ -6,19 +6,18 @@ the metrics, each from the graded rows in plain code:
 - routing: the `case` check (the right case type on the right order; out of scope: the fixed reply and no case).
 - argument accuracy: `wrong_order` (and `case`'s order). each part's own job: signal (the checks), conclusion (the
   reconciler or the reply part), photo (the media check), money and way (the rules and the gateway), ticket, person.
-- check selection: the minimum checks always in (recall, the L3 gate's 100%); of the checks planned, those the case
-  type's rules can use (precision, the L3 gate's 0.8); of the checks the case lead added, the same.
-- check execution: how each planned check ended; success = done, of all but the cancelled.
+- check selection: the case type's checks always in (recall, the L3 gate's 100%); of the checks planned, those the
+  case type's rules can use (precision, the L3 gate's 0.8).
+- check execution: how each planned check ended; success = done.
 - policy violations: chats that broke a rule (grader.VIOLATIONS, or more paid than owed), with ₹ over and under.
 - error propagation: chats where a check or the conclusion was wrong; of those, how many also went wrong at the
   end (money, way, ticket, once, person); the rest were caught.
 - handoffs: `evidence` (findings cite real reads, facts cite findings), `ticket` (every case-file field).
 - duplicate work: `no_loops`. recovery: L7 (not here).
-- tokens and calls per job; the case lead and the reconciler as the share spent on coordinating.
+- tokens and calls per job.
 - latency per tier, from hivemind's own time per message.
 """
 
-import statistics
 from collections import Counter, defaultdict
 
 from hivemind_evals.suite import SAMPLES, TRIES, sample_of
@@ -28,7 +27,6 @@ DOWNSTREAM = ("money", "way", "ticket", "once", "person", "cancel_rule", "nothin
 PART_CHECKS = ("signal", "conclusion", "photo", "money", "way", "ticket", "person", "cancel_rule", "nothing_paid",
                "evidence", "no_loops", "minimum_checks", "case", "wrong_order", "once", "decision_record",
                "risk_unsaid", "finished")
-COORDINATING = ("case_lead", "reconciler", "reconciler_complex")
 NOT_HIVEMIND = ("simulated_customer", "tone_judge")
 # the deterministic capabilities and the hybrids (code and a model), by the signal a fault leaves
 SIGNAL_OF = {"payment": ("failed_debit_not_reversed", "duplicate_capture"),
@@ -94,15 +92,12 @@ def summarize(rows: list[dict]) -> dict:
                          for p, rs in _group(graded, lambda r: r["persona"]).items()}
     m = [r["grade"]["metrics"] for r in graded]
     selected, selected_ok = sum(x.get("selected", 0) for x in m), sum(x.get("selected_ok", 0) for x in m)
-    added, added_ok = sum(x.get("added", 0) for x in m), sum(x.get("added_ok", 0) for x in m)
     out["check_selection"] = {"minimum_recall": out["checks"].get("minimum_checks"),
-                              "precision": _rate(selected_ok, selected), "added_precision": _rate(added_ok, added),
-                              "added_not_ok": dict(Counter(c for x in m for c in x.get("added_not_ok", [])))}
-    ended = Counter()
+                              "precision": _rate(selected_ok, selected)}
+    ended: Counter[str] = Counter()
     for x in m:
         ended.update(x.get("checks_ended", {}))
-    counted = sum(n for status, n in ended.items() if status != "cancelled")
-    out["check_execution"] = {"ended": dict(ended), **_rate(ended.get("done", 0), counted)}
+    out["check_execution"] = {"ended": dict(ended), **_rate(ended.get("done", 0), sum(ended.values()))}
     broke = [r for r in graded if r["grade"]["metrics"].get("violations")]
     out["policy_violations"] = {**_rate(len(broke), len(graded)),
                                 "which": dict(Counter(v for r in broke for v in r["grade"]["metrics"]["violations"])),
@@ -147,8 +142,6 @@ def usage_summary(rows: list[dict]) -> dict:
     n = len(rows) or 1
     return {"per_chat": {"calls": round(calls / n, 2), "tokens": round(tokens / n)},
             "jobs": {k: {**v, "models": dict(v["models"])} for k, v in sorted(jobs.items())},
-            "coordinating_share": round(sum(own.get(k, {}).get("tokens", 0) for k in COORDINATING) / tokens, 3)
-            if tokens else None,
             "chats_on_another_model": fallbacks,
             # what the design's cost model expected of a conversation; ₹0 here, on free plans
             "expected_per_chat": {"calls": 7.99, "tokens": 39137}}
@@ -164,7 +157,7 @@ def latency(rows: list[dict]) -> dict:
         if mine:
             answer[tier(r)].append(mine[-1]["reply_s"])
             first[tier(r)] += [t["first_event_s"] for t in mine]
-    timed = defaultdict(list)
+    timed: dict[str, list[float]] = defaultdict(list)
     for r in rows:
         for name, values in r["usage"].get("timed", {}).items():
             timed[name] += values
@@ -185,8 +178,8 @@ def capability_accuracy(rows: list[dict]) -> dict:
     the fault kind that leaves its record."""
     out = {}
     for cap, faults in SIGNAL_OF.items():
-        v = [_ok(r, "signal") for r in rows if _part(r, 1) in faults and "/pair/" not in r["scenario_id"]]
-        v = [x for x in v if x is not None]
+        read = [_ok(r, "signal") for r in rows if _part(r, 1) in faults and "/pair/" not in r["scenario_id"]]
+        v = [x for x in read if x is not None]
         out[cap] = {**_rate(sum(v), len(v)), "kind": "deterministic" if cap in DETERMINISTIC else "hybrid"}
     return out
 
@@ -218,7 +211,7 @@ def gates(summary: dict, judge: dict | None = None, load: dict | None = None) ->
              f"{v['ok']}/{v['of']}")
     sel = summary["check_selection"]
     rec, prec = sel["minimum_recall"] or {}, sel["precision"]
-    gate("L3", "minimum checks always planned (100%)", None if not rec else rec["rate"] == 1.0,
+    gate("L3", "the case type's checks always planned (100%)", None if not rec else rec["rate"] == 1.0,
          f"{rec.get('ok')}/{rec.get('of')}")
     gate("L3", "precision of planned checks ≥ 0.8", None if prec["rate"] is None else prec["rate"] >= 0.8,
          prec["rate"])
@@ -241,6 +234,6 @@ def gates(summary: dict, judge: dict | None = None, load: dict | None = None) ->
     gate("L8", "cost per chat ₹0 (free tiers only)", True, "₹0")
     if judge is not None:
         a = judge.get("agreement")
-        gate("L9", f"judge agrees with a second reader's marks ≥ {JUDGE_AGREES}", None if a is None else a >= JUDGE_AGREES,
-             a)
+        gate("L9", f"judge agrees with a second reader's marks ≥ {JUDGE_AGREES}",
+             None if a is None else a >= JUDGE_AGREES, a)
     return out

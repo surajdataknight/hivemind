@@ -55,6 +55,7 @@ class Sweep:
         done = {"carried_on": 0, "run_again": 0, "told": 0, "worked_again": 0}
         tickets = self.service.deps.tickets
         for case_id in tickets.cut_off() if tickets is not None else []:
+            assert tickets is not None
             try:
                 done["carried_on"] += tickets.carry_on(case_id)
             except Exception:  # noqa: BLE001 - one case must not stop the others

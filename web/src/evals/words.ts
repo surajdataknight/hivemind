@@ -146,7 +146,7 @@ export function metrics(R: Results, chats: Chat[]): [string, Metric[]][] {
       rate("routing", "Routing", "chats opened one case, of the right kind, on the right order."),
       rate("args", "Argument accuracy", "chats kept to the order the customer meant.")]],
     ["Did it investigate well?", [
-      rate("selection", "Check selection", "checks it planned were ones the case could use." + must,
+      rate("selection", "Check selection", "checks it ran could change the answer." + must,
         { ...count(sel.ok, sel.of), key: ["with useful checks only", "with a check too many"],
           word: "with none too many" }),
       rate("execution", "Check execution", "checks ran to the end, with no error and no timeout.",
@@ -189,7 +189,7 @@ export function metrics(R: Results, chats: Chat[]): [string, Metric[]][] {
 
 // the jobs of the ai models, by the part that holds them
 export const JOBS: [string, ...string[]][] = [
-  ["Intake & triage", "intake"], ["Evidence reconciler", "reconciler", "reconciler_complex"], ["Case lead", "case_lead"],
+  ["Intake & triage", "intake"],
   ["Escalation & ticketing", "ticket_summary", "risk_explanation"], ["Input guard", "injection_check"],
   ["Customer communicator", "communicator"], ["Media analyst", "media_analyst"], ["Note reader", "quarantined_reader"],
   ["Independent reviewer", "independent_reviewer"]];

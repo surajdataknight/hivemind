@@ -1,4 +1,4 @@
-// hivemind's 25 parts on the map: 10 ai agents (a part that calls an ai model) and 15 plain-code parts
+// hivemind's 24 parts on the map: 8 ai agents (a part that calls an ai model) and 16 plain-code parts
 
 export type Kind = "agent" | "code";
 
@@ -11,8 +11,7 @@ export const P: Record<string, [number, number, string[], Kind, string]> = {
     "Hides private details with rules and small models on this machine, then asks an AI whether the message tries to give HiveMind orders."],
   intake: [-3.5, -1, ["Intake", "& triage"], "agent", "Its AI reads what the problem is, which order and which items."],
   manager: [-4, 0, ["Case", "manager"], "code", "Opens the case and keeps its state."],
-  lead: [-3.5, 1, ["Case", "lead"], "agent", "Plans which checks to run. It never looks anything up itself."],
-  validator: [-3, 0, ["Plan", "validator"], "code", "Refuses a plan that loops, costs too much or skips a must-run check."],
+  plan: [-3, 0, ["Check", "planner"], "code", "Lists the checks this kind of problem always gets."],
   progress: [0, 2, ["Progress", "reporter"], "code",
     "Tells the customer what is being looked at, only when a check really starts."],
   scheduler: [-2, 0, ["Scheduler"], "code", "Starts every check as soon as what it needs is ready, side by side."],
@@ -27,14 +26,14 @@ export const P: Record<string, [number, number, string[], Kind, string]> = {
   risk: [-1, 2, ["Risk", "& fraud"], "code", "Rates a claim by fixed rules. It can only bring in a person, never refuse a claim."],
   promo: [1, 2, ["Promotions"], "code", "Checks an offer's terms against the order."],
   policy: [1.5, 1, ["Policy", "text"], "code", "Hands over the business's own policy wording for this kind of case."],
-  reconciler: [2, 0, ["Evidence", "reconciler"], "agent",
-    "Reads the whole board and says what is proven, what is not and what clashes."],
+  reconciler: [2, 0, ["Evidence", "reconciler"], "code",
+    "Compares everything on the board and says what is proven, what is not and what clashes."],
   rules: [3, 0, ["Policy", "engine"], "code", "Applies the business's rules: what is allowed, and up to how much."],
   router: [3.5, -1, ["Approval", "router"], "code",
     "Decides who may say yes: HiveMind alone, after a second look, or a person."],
   planner: [4, 0, ["Resolution", "planner"], "code",
-    "Picks how to put it right. Meant to use a model; plain code does it for now."],
-  reviewer: [3.5, 1, ["Independent", "reviewer"], "agent", "A second AI opinion, on risky cases only."],
+    "Works out how to put it right: how much, and which way the money goes back."],
+  reviewer: [3.5, 1, ["Independent", "reviewer"], "agent", "An AI that took no part in the case checks the payment, on risky cases only."],
   gateway: [4.5, 1, ["Action", "gateway"], "code",
     "The only part that can change an order or move money, and each change happens once."],
   ticket: [4.5, -1, ["Escalation", "& ticket"], "agent",

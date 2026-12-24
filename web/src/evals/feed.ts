@@ -24,7 +24,7 @@ export type Models = { list: [string, string][]; asks: Record<string, number[]>;
 const SPAN_PART: Record<string, string> = {
   session_identity_verifier: "identity", input_guard: "guard", intake_triage: "intake", triage: "intake",
   case_manager: "manager", order_status: "order", promotions_investigator: "promo", policy_knowledge_provider: "policy",
-  customer_communicator: "comm", fixed_reply: "comm", reply: "comm", case_lead: "lead", scheduler: "scheduler",
+  customer_communicator: "comm", fixed_reply: "comm", reply: "comm", check_planner: "plan", scheduler: "scheduler",
   evidence_reconciler: "reconciler", policy_eligibility_engine: "rules", approval_router: "router",
   resolution_planner: "planner", independent_reviewer: "reviewer", action_gateway: "gateway",
   escalation_ticketing: "ticket", "check order": "order", "check payment": "payment",
@@ -34,23 +34,21 @@ const SPAN_PART: Record<string, string> = {
 export const partOfSpan = (name: string) => SPAN_PART[name] || null;
 // the part each ai job belongs to (models.toml)
 const JOB_PART: Record<string, string> = {
-  injection_check: "guard", intake: "intake", case_lead: "lead", reconciler: "reconciler", reconciler_complex: "reconciler",
+  injection_check: "guard", intake: "intake",
   communicator: "comm", ticket_summary: "ticket", risk_explanation: "ticket", quarantined_reader: "store",
-  media_analyst: "media", independent_reviewer: "reviewer", resolution_planner: "planner",
-  resolution_planner_complex: "planner",
+  media_analyst: "media", independent_reviewer: "reviewer",
 };
 // the job whose models a part asks, in turn
 export const PART_JOB: Record<string, string> = {
-  guard: "injection_check", intake: "intake", lead: "case_lead", reconciler: "reconciler", comm: "communicator",
+  guard: "injection_check", intake: "intake", comm: "communicator",
   ticket: "ticket_summary", store: "quarantined_reader", delivery: "quarantined_reader", media: "media_analyst",
   reviewer: "independent_reviewer",
 };
 // what each job does, in a word or two, for the list of models
 const JOB_WORD: Record<string, string> = {
-  injection_check: "reads", intake: "reads", reconciler: "reads", reconciler_complex: "reads", communicator: "writes",
-  ticket_summary: "writes", risk_explanation: "writes", quarantined_reader: "reads", case_lead: "plans",
-  independent_reviewer: "second looks", media_analyst: "photos", resolution_planner: "plans",
-  resolution_planner_complex: "plans",
+  injection_check: "reads", intake: "reads", communicator: "writes",
+  ticket_summary: "writes", risk_explanation: "writes", quarantined_reader: "reads",
+  independent_reviewer: "second looks", media_analyst: "photos",
 };
 const PERSON = new Set(["waiting_for_person", "already_with_person", "legal", "safety"]);
 export const WHY: Record<string, string> = {
@@ -166,7 +164,7 @@ export function testChats(chats: Chat[], models: Models): TChat[] {
       t += wait;
       const end = Math.min(b, t + x.s), note = noteOf(x.parts || []);
       ch.runs.push({ id: next++, a: t, b: end, s: x.s, kind: x.kind || "", ch, turn: x.turn ?? -1,
-        checks: (x.parts || []).some(p => p[0] === "case_lead") || (run.tier === "T2" && k === answers.length - 1),
+        checks: (x.parts || []).some(p => p[0] === "check_planner") || (run.tier === "T2" && k === answers.length - 1),
         person: PERSON.has(x.kind || ""), failed: x.kind === "trouble", calls: x.calls, tok: x.tok,
         ai: aiOf({ test: x.ai || [] }, t, models, note), spans: spansOf(x.parts, t, end),
         parts: (x.parts || []).flatMap(([n, st, s]): [string, number, number][] => {
@@ -194,7 +192,7 @@ export function ordinaryRuns(running: Running | null, models: Models, T: number)
   if (!running) return [];
   const out = running.answers.map((x): LRun => {
     const b = Date.parse(x.at) / 1000, a = b - x.s, parts = x.parts || [], note = noteOf(parts);
-    return { id: next++, a, b, s: x.s, kind: x.kind || "", checks: parts.some(p => p[0] === "case_lead"),
+    return { id: next++, a, b, s: x.s, kind: x.kind || "", checks: parts.some(p => p[0] === "check_planner"),
       person: PERSON.has(x.kind || ""), failed: x.kind === "trouble", calls: x.calls, tok: x.tokens,
       ai: aiOf({ ordinary: x.ai || [] }, a, models, note), spans: spansOf(parts, a, b),
       parts: parts.flatMap(([n, st, s]): [string, number, number][] => {

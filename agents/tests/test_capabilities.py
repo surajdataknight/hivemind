@@ -1,7 +1,7 @@
 """each capability on its own, without a database: the input guard, identity, intake's rules and checks, triage,
 the order status template, the promotions investigator's outcomes, the settings file."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 
 import jwt
 import pytest
@@ -15,10 +15,10 @@ from hivemind_agents.contracts import ChatState, IntentHint, Issue, OrderRef, Pr
 from hivemind_agents.wording import clock, day_with_year, rupees, when
 from scripted import draft, issue
 
-UTC = timezone.utc
+UTC = UTC
 
 
-# c2 input guard
+# input guard
 
 
 @pytest.mark.parametrize("text,expected,found", [
@@ -207,7 +207,7 @@ def test_an_aadhaar_shaped_number_needs_its_checksum_or_its_name():
     assert guard("ref 2345 6789 0125 failed", PiiVault()).pii_found == {"NUMBER": 1}  # a long number, not an aadhaar
 
 
-# c1 identity
+# identity
 
 SESSION_KEY, CASE_KEY = "s" * 40, "c" * 40
 
@@ -250,7 +250,7 @@ def test_a_case_token_is_not_a_session_token():
         verifier.verify_session(token)
 
 
-# c3 intake: rules first
+# intake: rules first
 
 
 @pytest.mark.parametrize("text", [
@@ -599,7 +599,7 @@ def test_a_button_for_another_problem_is_read_at_once_and_keeps_the_open_questio
         ("where_is_my_order", None), ("item_missing_or_wrong", "ORD-100123")]
 
 
-# c3 intake: checks on what the model returns
+# intake: checks on what the model returns
 
 
 def checked(model_answer: dict, text: str, history=()) -> intake.IntakeV1:
@@ -871,8 +871,10 @@ def test_which_order_a_problem_is_about(case_type, latest, orders, expect):
 
 def placed(order_id, ist, status="DELIVERED", delivered=None):
     """an order placed at `ist` (india time, "2026-10-04 23:50"), delivered at `delivered` if given."""
-    utc = lambda s: (datetime.fromisoformat(s).replace(tzinfo=wording.IST).astimezone(UTC)
-                     .isoformat().replace("+00:00", "Z"))
+    def utc(s: str) -> str:
+        at = datetime.fromisoformat(s).replace(tzinfo=wording.IST).astimezone(UTC)
+        return at.isoformat().replace("+00:00", "Z")
+
     return {"order_id": order_id, "status": status, "placed_at": utc(ist),
             "delivered_at": utc(delivered) if delivered else None}
 
@@ -986,7 +988,7 @@ def test_order_status_wording_for_a_finished_order():
     assert text == "Your order ORD-000001 was cancelled at 7:32 PM, so it will not be delivered."
 
 
-# c12 promotions investigator
+# promotions investigator
 
 
 def evaluation(eligible, due, applied, failed=None, checkout="rejected", rules=True):
@@ -1036,7 +1038,7 @@ def test_every_job_has_a_model_and_names_are_in_one_file():
     assert models.job("communicator").model == "gemini-3.5-flash-lite"
     assert models.key_envs == {"google": "GEMINI_API_KEY", "groq": "GROQ_API_KEY",
                                "nvidia": "NVIDIA_API_KEY"}
-    assert models.job("case_lead").model == "openai/gpt-oss-120b"  # the case lead since 2026-11-13
+    assert models.job("independent_reviewer").model == "openai/gpt-oss-120b"
     with pytest.raises(KeyError):
         models.job("no_such_job")
     with pytest.raises(ValueError):

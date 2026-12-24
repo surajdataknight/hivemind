@@ -3,9 +3,9 @@
 an order that came late is told with how late it was, that we are sorry, and what held it up when the records show
 it: the store (packing took long) or the delivery (the partner stood still on the way)."""
 
-from datetime import datetime
 
 from hivemind_agents.backend_client import BackendClient
+from hivemind_agents.capabilities.checking import at
 from hivemind_agents.capabilities.delivery_investigator import longest_stop
 from hivemind_agents.wording import minutes_between, when
 
@@ -16,13 +16,9 @@ LONG_PACKING_MIN = 10
 LONG_STOP_MIN = 8
 
 
-def _time(value: str | None) -> datetime | None:
-    return datetime.fromisoformat(value.replace("Z", "+00:00")) if value else None
-
-
 def held_up(order: dict, trip: dict | None, late_by: int) -> tuple[str, int] | None:
     """("store" or "delivery", the minutes it took there), or None when the records do not show what held it up."""
-    reached = {row["status"]: _time(row["at"]) for row in order.get("status_history") or []}
+    reached = {row["status"]: at(row["at"]) for row in order.get("status_history") or []}
     packing = (minutes_between(reached["PACKING"], reached["PACKED"])
                if "PACKING" in reached and "PACKED" in reached else 0)
     stop = longest_stop((trip or {}).get("gps_points") or [])
@@ -48,9 +44,9 @@ def order_status(order_id: str, backend: BackendClient, why: bool = False, told:
     how late the order was and why, so the same line is not said again."""
     order = backend.order(order_id)
     trip = backend.trip(order_id)
-    now = _time(backend.clock()["now"])
+    now = at(backend.clock()["now"])
     status = order["status"]
-    due = _time(trip["eta_at"]) if trip else _time(order["promised_by"])
+    due = at(trip["eta_at"]) if trip else at(order["promised_by"])
     late_by = minutes_between(due, now) if status in LIVE and now > due else 0
     facts = {"order_id": order_id, "status": status, "due_by": due.isoformat(), "late_by_min": late_by,
              "evidence_refs": [order["evidence_id"]] + ([trip["evidence_id"]] if trip else [])}
@@ -62,14 +58,14 @@ def order_status(order_id: str, backend: BackendClient, why: bool = False, told:
     elif status == "PACKED":
         text = f"Your order {order_id} is packed and waiting for a delivery partner to pick it up."
     elif status == "OUT_FOR_DELIVERY":
-        picked_up = _time(trip["picked_up_at"]) if trip else None
+        picked_up = at(trip["picked_up_at"]) if trip else None
         text = f"Your order {order_id} is on its way."
         if picked_up:
             text = f"Your order {order_id} is on its way: the delivery partner picked it up at {when(picked_up, now)}."
     elif status == "DELIVERED":
-        delivered = _time(order["delivered_at"])
+        delivered = at(order["delivered_at"])
         facts["delivered_at"] = delivered.isoformat()
-        due = _time(order["promised_by"])
+        due = at(order["promised_by"])
         facts["due_by"] = due.isoformat()
         late_by = facts["late_by_min"] = minutes_between(due, delivered)
         text = f"Your order {order_id} was delivered at {when(delivered, now)}"
@@ -84,7 +80,7 @@ def order_status(order_id: str, backend: BackendClient, why: bool = False, told:
         return (f"{text}. It was due by {when(due, now)}, so it came about {minutes} late. I'm sorry it was late. "
                 f"{_cause(held)}"), facts
     elif status == "CANCELLED":
-        cancelled = _time(order["cancelled_at"])
+        cancelled = at(order["cancelled_at"])
         facts["cancelled_at"] = cancelled.isoformat()
         return f"Your order {order_id} was cancelled at {when(cancelled, now)}, so it will not be delivered.", facts
     else:  # PARTIALLY_FULFILLED

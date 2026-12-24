@@ -1,4 +1,4 @@
-"""c8 order investigator: the order, its lines and their status, and which lines the customer's words name. plain
+"""the order investigator: the order, its lines and their status, and which lines the customer's words name. plain
 code: the business has no free-text substitution notes, so a model here would have nothing to read.
 
 findings: order.status (always), order.line_not_delivered (a line the store marked unavailable or substituted),
@@ -10,7 +10,7 @@ reads from the board.
 from hivemind_agents.capabilities import items
 from hivemind_agents.capabilities.checking import finding, rupees
 from hivemind_agents.capabilities.registry import Capability, CheckInput
-from hivemind_agents.contracts import CheckResult, Task
+from hivemind_agents.contracts import Finding, Task
 
 
 def line_value(line: dict) -> int:
@@ -24,7 +24,7 @@ def claim_of(issue) -> str:
     return "wrong_item" if issue.wrong_item else "missing"
 
 
-def run(task: Task, check: CheckInput) -> CheckResult:
+def run(task: Task, check: CheckInput) -> list[Finding]:
     order = check.backend.order(task.params["order_id"])
     ref = order["evidence_id"]
     lines = order["lines"]
@@ -66,7 +66,7 @@ def run(task: Task, check: CheckInput) -> CheckResult:
                                  f"{len(unmatched)} item(s) the customer named match no line of the order.", [ref],
                                  confidence="medium", basis="no line name fits the customer's words",
                                  facts={"mentions": unmatched}))
-    return CheckResult(findings=found)
+    return found
 
 
 CAPABILITY = Capability(

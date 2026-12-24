@@ -38,7 +38,7 @@ const secs = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)
 export function createMap(root: HTMLElement, hooks: Hooks): LiveMap | null {
   const calm = matchMedia("(prefers-reduced-motion: reduce)");
   root.innerHTML = `<canvas class="gl" aria-hidden="true"></canvas>
-<div class="names" role="group" aria-label="Map of HiveMind's 25 parts"></div>
+<div class="names" role="group" aria-label="Map of HiveMind's ${IDS.length} parts"></div>
 <header class="top"><h2>Inside HiveMind</h2><p class="key"></p></header>
 <section class="foot" aria-label="What is happening">
  <div class="track" hidden></div>

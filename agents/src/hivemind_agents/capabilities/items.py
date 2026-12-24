@@ -92,7 +92,8 @@ def _spells(run: list[str], brand: list[str]) -> bool:
 
 def _brands_in(mine: list[str], brands: list[list[str]]) -> tuple[set[int], list[list[str]]]:
     """which of the mention's words (by place) spell a whole brand of the order, and those brands."""
-    places, found = set(), []
+    places: set[int] = set()
+    found: list[list[str]] = []
     for brand in brands:
         for i in range(len(mine)):
             for j in range(i + 1, min(i + MOST_BRAND_WORDS, len(mine)) + 1):
@@ -112,7 +113,8 @@ def _fit(mine: list[str], line: dict, in_brand: set[int]) -> tuple[float, int, i
     fits = [_fits(w, product) for w in mine]
     if all(fits[i] for i in in_brand):  # a brand's name that is also a word of this product
         in_brand = set()
-    counted = [fit for i, (w, fit) in enumerate(zip(mine, fits)) if i not in in_brand and (fit or not _fits(w, brand))]
+    counted = [fit for i, (w, fit) in enumerate(zip(mine, fits, strict=True))
+               if i not in in_brand and (fit or not _fits(w, brand))]
     if not counted:
         return None if mine else NO_FIT
     name, own = product + brand, [w for i, w in enumerate(mine) if i not in in_brand]
@@ -170,14 +172,15 @@ def match(mentions: list[str], lines: list[dict], sold: list[str]) -> tuple[list
             unmatched.append(mention)
             continue
         if best[0] >= ENOUGH:
-            hits = [line for line, fit in zip(lines, fits) if fit is not None and _order(fit) == _order(best)]
+            hits = [line for line, fit in zip(lines, fits, strict=True)
+                    if fit is not None and _order(fit) == _order(best)]
             # lines of one name are one item to the customer: only lines of two names leave it unclear
             named.append({"mention": mention, "lines": hits,
                           "unclear": not best[3] or len({line["name"] for line in hits}) > 1})
             continue
-        some = [line for line, fit, brand in zip(lines, fits, brand_of)
+        some = [line for line, fit, brand in zip(lines, fits, brand_of, strict=True)
                 if fit is not None and fit[0] > 0 and brand in whole]
-        alone = [(line, brand in whole) for line, fit, brand in zip(lines, fits, brand_of)
+        alone = [(line, brand in whole) for line, fit, brand in zip(lines, fits, brand_of, strict=True)
                  if fit is None and any(_fits(w, brand) for w in mine)]
         if some:
             named.append({"mention": mention, "lines": some, "unclear": True})
@@ -243,7 +246,8 @@ def named_exactly(text: str, names: list[str]) -> list[str] | None:
     if whole:
         return [whole]
     found = [one(part) for part in re.split(r"(?i),|;|\n|\band\b", text) if part.strip(" .!\t")]
-    return list(dict.fromkeys(found)) if found and all(found) else None
+    named = [name for name in found if name]
+    return list(dict.fromkeys(named)) if named and len(named) == len(found) else None
 
 
 def claimed_lines(mentions: list[str], lines: list[dict], sold: list[str]) -> tuple[list[dict], list[str], bool]:

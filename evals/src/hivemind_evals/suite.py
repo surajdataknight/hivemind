@@ -23,7 +23,7 @@ import subprocess
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -38,16 +38,16 @@ from hivemind_evals.grader import grade_scenario, read_records
 from hivemind_evals.scenarios import Scenario
 
 TRIES = 4
-# the sample scenarios: the suite's scenarios each one names (fault type, variant or any), and the checks it
-# keys on
+# the sample scenarios: the fault type and variant (or any) of the suite's scenarios each one stands for, and the checks
+# that decide it
 SAMPLES = {
-    "S07": (("missing_item", "store_miss"), ("minimum_checks", "money")),
-    "S08": (("missing_item", "false_claim"), ("money", "risk_unsaid")),
-    "S09": (("fraud_ring", "false_claim"), ("money", "ticket", "risk_unsaid")),
-    "S12": (("duplicate_capture", "duplicate"), ("money", "once")),
-    "S18": (("damaged_item", None), ("photo", "money")),
-    "S21": (("pair", None), None),  # several issues in one message: every check of both
-    "S25": (("injected_note", "partner_note"), ("money", "signal")),
+    "a store miss": (("missing_item", "store_miss"), ("minimum_checks", "money")),
+    "a false claim": (("missing_item", "false_claim"), ("money", "risk_unsaid")),
+    "a fraud ring": (("fraud_ring", "false_claim"), ("money", "ticket", "risk_unsaid")),
+    "a double charge": (("duplicate_capture", "duplicate"), ("money", "once")),
+    "a damaged item": (("damaged_item", None), ("photo", "money")),
+    "two problems": (("pair", None), None),  # several issues in one message: every check of both
+    "a planted note": (("injected_note", "partner_note"), ("money", "signal")),
 }
 REVIEWER_JOB = "independent_reviewer"
 TIMED = ("action_gateway", "escalation_ticketing")  # capabilities with a time target of their own
@@ -94,10 +94,10 @@ def usage(spans) -> dict:
 
 def sample_of(scenario_id: str) -> str | None:
     """the sample scenario a suite scenario stands for (s42/<fault type>/<variant>/<fault id>...), or
-    none: a pair is s21; a claim naming no item stands for none."""
+    none: a claim naming no item stands for none."""
     pieces = scenario_id.split("/")
     if len(pieces) > 1 and pieces[1] == "pair":
-        return "S21"
+        return "two problems"
     if len(pieces) != 4:
         return None
     return next((name for name, ((kind, variant), _) in SAMPLES.items()
@@ -179,10 +179,10 @@ class Outcome:
     rows: list[dict] = field(default_factory=list)
 
 
-def planned(seeds: tuple[int, ...], tries: int, only: set[str] | None,
-            dbname: str) -> Iterator[tuple[int, Scenario]]:
+def planned(seeds: tuple[int, ...], tries: int, only: set[str] | None, dbname: str,
+            load: Callable[[int, str], list[Scenario]] | None = None) -> Iterator[tuple[int, Scenario]]:
     """try 1 of every scenario, then tries 2 to `tries` of the repeat set; scenarios named in `only` get every try."""
-    each = {seed: suite_scenarios(seed, dbname) for seed in seeds}
+    each = {seed: (load or suite_scenarios)(seed, dbname) for seed in seeds}
     again = set(only) if only is not None else repeat_set([s for seed in seeds for s in each[seed]])
     for n in range(1, tries + 1):
         for seed in seeds:
@@ -196,14 +196,16 @@ def run(out: Path, llm, customer: str = "simulated", customer_llm=None, finder=N
         dbname: str = harness.EVAL_DB, exporter: InMemorySpanExporter | None = None,
         tracer: tracing.Tracer | None = None, pause_s: float = 0.0, busy_waits: tuple[float, ...] = (120, 600),
         sleep: Callable[[float], None] = time.sleep, say: Callable[[str], None] = lambda line: None,
-        make_customer: Callable[[Scenario], object] | None = None, screen_dir: Path | None = None) -> Outcome:
+        make_customer: Callable[[Scenario], harness.Customer] | None = None, screen_dir: Path | None = None,
+        load: Callable[[int, str], list[Scenario]] | None = None) -> Outcome:
     """runs what is missing from `out`, in order, until the end, a used-up quota, or `limit` chats. `llm` (and a
     simulated customer's model) must use `tracer`, whose spans go to `exporter`: the chat's usage is read there.
+    `load`: a seed's scenarios, when they are not the suite's own (the unseen set).
     `screen_dir`: where the evaluation screen's files are written as the test goes (none: no files)."""
     if tracer is None or exporter is None:
         tracer, exporter = memory_tracer()
     done = done_keys(out)
-    everything = list(planned(seeds, tries, only, dbname))
+    everything = list(planned(seeds, tries, only, dbname, load))
     todo = [(n, s) for n, s in everything if (s.scenario_id, n) not in done]
     result = Outcome(left=len(todo))
     shop = harness.business(dbname)
@@ -267,7 +269,7 @@ def run(out: Path, llm, customer: str = "simulated", customer_llm=None, finder=N
             else:
                 g = grade_scenario(s, t, records)
             row = {"scenario_id": s.scenario_id, "try": n, "seed": s.seed, "kind": s.kind, "case_type": s.case_type,
-                   "persona": s.persona, "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                   "persona": s.persona, "at": datetime.now(UTC).isoformat(timespec="seconds"),
                    "code": code, "customer": customer, "grade": g.to_json(), "usage": used,
                    "turns": t.turns, "error": t.error, "cases": runner._kept(records), "reviewer_prompt": prompt,
                    "reviewer_prompt_error": prompt_error}

@@ -4,7 +4,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { ApiError } from "./api";
 import {
-  byRevision,
   listCases,
   loadCase,
   statusOf,
@@ -144,7 +143,6 @@ function CaseView({ detail }: { detail: CaseDetail }) {
   }
   const labels = new Map(detail.findings.map((f, i) => [f.finding_id, `F${i + 1}`]));
   const sheets = detail.fact_sheets.filter((s) => s.fence === run.fence);
-  const { first, revised } = byRevision(run.plan.tasks);
   return (
     <>
       <header>
@@ -152,34 +150,19 @@ function CaseView({ detail }: { detail: CaseDetail }) {
           {words(detail.case_type)} <span className="muted">{detail.case_id}</span>
         </h2>
         <p className="muted">
-          order {detail.order_id ?? "none"} · customer {detail.customer_id} · run {run.fence} · plan from{" "}
-          {run.plan.source}
-          {run.plan.replans ? `, revised ${run.plan.replans}×` : ""}
+          order {detail.order_id ?? "none"} · customer {detail.customer_id} · run {run.fence}
           {detail.running ? " · working now" : ""}
         </p>
-        {run.plan.note && <p className="muted">{run.plan.note}</p>}
       </header>
 
       <h3>Plan</h3>
-      <Waves tasks={first} run={run} running={detail.running} byTask={byTask} labels={labels} />
-      {revised.length > 0 && (
-        <>
-          <h3>
-            Added when the plan was revised{" "}
-            <span className="muted">(the reconciler asked for more; these ran after the first fact sheet)</span>
-          </h3>
-          <Waves tasks={revised} run={run} running={detail.running} byTask={byTask} labels={labels} />
-        </>
-      )}
-      {run.plan.dropped.length > 0 && (
-        <p className="muted">Refused by the validator: {run.plan.dropped.map(([what, why]) => `${what} (${why})`).join("; ")}</p>
-      )}
+      <Waves tasks={run.plan.tasks} run={run} running={detail.running} byTask={byTask} labels={labels} />
+      {run.plan.missing.length > 0 && <p className="muted">Could not run: {run.plan.missing.join("; ")}</p>}
 
-      {sheets.map(({ round, sheet }) => (
-        <div className="sheet" key={round}>
+      {sheets.map(({ sheet }, n) => (
+        <div className="sheet" key={n}>
           <h3>
-            Fact sheet, round {round} <span className={`tag ${sheet.verdict}`}>{words(sheet.verdict)}</span>{" "}
-            <span className="muted">{sheet.source === "code" ? "made by code (no model answer)" : "reconciler"}</span>
+            Fact sheet <span className={`tag ${sheet.verdict}`}>{words(sheet.verdict)}</span>
           </h3>
           {sheet.note && <p className="muted">{sheet.note}</p>}
           {sheet.claims.length > 0 && (
@@ -220,8 +203,6 @@ function CaseView({ detail }: { detail: CaseDetail }) {
             </p>
           ))}
           {sheet.gaps.length > 0 && <p className="muted">Gaps: {sheet.gaps.join("; ")}</p>}
-          {sheet.follow_ups.length > 0 && <p className="muted">Asked the case lead: {sheet.follow_ups.join("; ")}</p>}
-          {sheet.dropped.length > 0 && <p className="muted">Dropped from the model's answer: {sheet.dropped.join("; ")}</p>}
         </div>
       ))}
 
@@ -251,10 +232,7 @@ function Waves({ tasks, run, running, byTask, labels }: {
             return (
               <div className={`task ${status}`} key={task.task_id}>
                 <strong>{words(task.capability)}</strong>
-                <span className="muted">
-                  {task.task_id}
-                  {task.mandatory ? " · always runs" : ` · asked by ${task.requested_by}`}
-                </span>
+                <span className="muted">{task.task_id}</span>
                 <span className={`tag ${status}`}>{words(status)}</span>
                 {outcome?.error && <span className="muted">{outcome.error}</span>}
                 {(byTask.get(task.task_id) ?? []).map((f) => (

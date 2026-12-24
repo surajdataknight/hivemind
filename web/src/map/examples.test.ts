@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EXAMPLES, exampleChat } from "./examples";
+import { P } from "./parts";
 import { build } from "./story";
 
 const named = (name: string) => EXAMPLES.find((e) => e.name === name)!;
@@ -23,6 +24,11 @@ describe("the saved examples", () => {
       expect(k.says.length).toBeGreaterThan(0);
       expect(last.replies).toHaveLength(e.messages.filter((m) => m.role === "assistant").length - 1); // less the welcome
     }
+  });
+
+  it("light only parts that are on the map", () => {
+    const lit = EXAMPLES.flatMap((e) => e.story.steps.flatMap((s) => [...s.at, ...s.also, ...s.ai]));
+    expect([...new Set(lit)].filter((id) => !(id in P))).toEqual([]);
   });
 
   it("leave out the time and the model calls of a scripted run", () => {
@@ -57,9 +63,9 @@ describe("the saved examples", () => {
     expect(done.replies.flatMap((r) => r.paid)).toEqual([]);
   });
 
-  it("answers where the order is with no progress lines and no payment", () => {
+  it("answers where the order is with one progress line, that the message is being read, and no payment", () => {
     const e = named("where"), done = exampleChat(e, 99, 1);
-    expect(exampleChat(e, 99, 0).lines).toEqual([]);
+    expect(exampleChat(e, 99, 0).lines).toEqual(["Reading your message"]);
     expect(done.replies).toHaveLength(1);
     expect(done.replies[0].paid).toEqual([]);
   });

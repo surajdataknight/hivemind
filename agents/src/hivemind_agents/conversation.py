@@ -33,7 +33,13 @@ class Topic:
 
     @property
     def order_id(self) -> str | None:
-        return self.waiting.order_id if self.waiting else self.problem.order_id
+        return self.waiting.order_id if self.waiting else self.worked.order_id
+
+    @property
+    def worked(self) -> Problem:
+        """the problem already worked: what the topic is about when nothing waits on our question."""
+        assert self.problem is not None
+        return self.problem
 
 
 # reading the state
@@ -55,15 +61,15 @@ def topics(chat: ChatState, waiting: list[Issue]) -> list[Topic]:
 def shown(about: list[Topic], question: str | None = None) -> str:
     """the problems as intake's model reads them, one line each. the items a customer named in their own words are
     left out: the earlier turns have them."""
-    lines = []
+    lines: list[str] = []
     for t in about:
-        of = t.waiting or t.problem
+        of = t.waiting or t.worked
         what = [of.case_type.replace("_", " "), f"order {of.order_id}" if of.order_id else "no order named yet"]
         if of.coupon_code:
             what.append(f"coupon {of.coupon_code}")
         if t.waiting is None:
-            what += t.problem.items
-            how = _stands(t.problem)
+            what += t.worked.items
+            how = _stands(t.worked)
         else:
             how = "waiting for the customer's answer" + (f' to "{question}"' if question and not lines else "")
         lines.append(f"- {t.label}: {', '.join(what)}: {how}")
@@ -142,7 +148,9 @@ def asked_first(new: dict[str, Any], held: dict[str, Any] | None) -> dict[str, A
     """a person's question, asked before the ones that wait already. one they asked before about the same case is
     replaced by it."""
     others = [q for q in waiting_questions(held) if q["pending"].get("case_id") != new["case_id"]]
-    return in_turn([{"pending": new, "chips": []}] + others)["pending"]
+    first = in_turn([{"pending": new, "chips": []}] + others)
+    assert first is not None  # there is one at least
+    return first["pending"]
 
 
 # writing it

@@ -1,4 +1,4 @@
-"""c19 resolution planner: how the remedies the rules allow are paid, and the points the reply explains.
+"""the resolution planner: how the remedies the rules allow are paid, and the points the reply explains.
 
 the amounts are the rules' (each part at the most it may be). the way is chosen in code from the ways the rules
 allow for every part and what the customer asked for, which intake read: the wallet when they asked for it, a
@@ -45,13 +45,14 @@ def code_points(parts: list[ProposedPart], why_of: dict[str, str] | None = None)
 def choose(ways: list[str], money_to: str | None) -> tuple[str, str, str]:
     """(way, source, reason for the record)."""
     asked = {"card_or_bank": SOURCE, "wallet": WALLET}.get(money_to or "")
+    wanted = ASKED_WORDS.get(money_to or "", "")
     if len(ways) == 1:
         reason = f"only {WAY_WORDS[ways[0]]} is allowed"
         if asked and asked != ways[0]:
-            reason += f"; the customer asked for {ASKED_WORDS[money_to]}"
+            reason += f"; the customer asked for {wanted}"
         return ways[0], "no_choice", reason
     if asked in ways:
-        return asked, "asked", f"the customer asked for {ASKED_WORDS[money_to]}"
+        return asked, "asked", f"the customer asked for {wanted}"
     way = SOURCE if SOURCE in ways else ways[0]
     return way, "default", f"the customer did not say where; {WAY_WORDS[way]}"
 

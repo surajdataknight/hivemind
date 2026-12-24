@@ -4,7 +4,7 @@ this coupon have applied" never comes from a model."""
 from datetime import datetime
 from typing import Literal
 
-import psycopg
+from hivemind_backend.db import Conn
 
 FailedRule = Literal["unknown_code", "not_started", "expired", "first_order_only", "min_cart", "delivery_already_free"]
 
@@ -35,11 +35,11 @@ OFFER_COLUMNS = ("code, title, kind, value, max_discount_paise, min_cart_paise, 
                  "valid_to, terms")
 
 
-def fetch_offer(conn: psycopg.Connection, code: str) -> dict | None:
+def fetch_offer(conn: Conn, code: str) -> dict | None:
     return conn.execute(f"select {OFFER_COLUMNS} from promotions.offers where code = %s", (code,)).fetchone()
 
 
-def is_first_order(conn: psycopg.Connection, order: dict) -> bool:
+def is_first_order(conn: Conn, order: dict) -> bool:
     """no earlier order, on an account younger than the order history the business holds."""
     row = conn.execute(
         "select c.persona = 'new' and not exists (select 1 from orders.orders o where o.customer_id = c.customer_id "
@@ -49,7 +49,7 @@ def is_first_order(conn: psycopg.Connection, order: dict) -> bool:
     return bool(row and row["first"])
 
 
-def difference(conn: psycopg.Connection, order: dict, code: str) -> int:
+def difference(conn: Conn, order: dict, code: str) -> int:
     """what the order should have had off with this code, less what it got (0 when it got all it should)."""
     due, _ = evaluate(fetch_offer(conn, code), order["item_total_paise"], order["delivery_fee_paise"],
                       is_first_order(conn, order), order["placed_at"])

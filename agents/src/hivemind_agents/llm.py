@@ -1,21 +1,24 @@
 """the model router: every llm call goes through here, by job name. which model a job uses is in models.toml.
 
 a provider client only has to turn (model, system text, prompt) into text; the router adds the job lookup, the
-move to the job's next model when one is busy, full for this minute, resting or used up for the day, the typed-output
-check with one repair try, and the trace span. a job that looks at photos (the media analyst) sends them with the
-prompt; only google's client takes them, and the trace keeps how many, never the photos.
+move to the job's next model when one is busy, full for this minute, resting or used up for the day, the next model
+asked beside one that is slow to answer, the typed-output check with one repair try, and the trace span. a job
+that looks at photos (the media analyst) sends them with the prompt; only google's client takes them, and the trace
+keeps how many, never the photos.
 """
 
 import base64
 import json
+import queue
 import re
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from concurrent.futures import TimeoutError as Late
 from dataclasses import dataclass, replace
-from typing import Any
-from typing import Callable, Iterator, Protocol, TypeVar
+from functools import partial
+from typing import Any, NoReturn, Protocol, TypeVar
+from collections.abc import Callable, Generator, Iterator
 
 import httpx
 from pydantic import BaseModel, ValidationError
@@ -153,7 +156,9 @@ def loose_schema(schema: type[BaseModel]) -> dict[str, Any]:
     return fix(schema.model_json_schema())
 
 
-_WAITING = ThreadPoolExecutor(max_workers=16, thread_name_prefix="model-call")
+_WAITING = ThreadPoolExecutor(max_workers=32, thread_name_prefix="model-call")
+# the tries that may get a second model beside them; apart from _WAITING, which a try itself waits on
+_BESIDE = ThreadPoolExecutor(max_workers=32, thread_name_prefix="model-try")
 
 
 def within(seconds: float, call: Callable[[], Any]) -> Any:
@@ -171,6 +176,61 @@ class Completion:
     text: str
     input_tokens: int | None = None
     output_tokens: int | None = None
+
+
+@dataclass
+class _Came:
+    """what one model's stream gave: a piece of its answer, how it ended (the completion), or its error."""
+    place: int
+    what: str | Completion | BaseException
+
+
+class _Reader:
+    """reads one model's stream on a thread of its own, so another can be asked beside it."""
+
+    def __init__(self, place: int, came: queue.Queue, ask: Callable[[Callable[[Completion], None]], Iterator[str]]):
+        self._place, self._came, self._ask = place, came, ask
+        self._left: Callable[[BaseException], None] | None = None  # set once its answer is no longer wanted
+        threading.Thread(target=self._read, name="model-stream", daemon=True).start()
+
+    def leave(self, failed: Callable[[BaseException], None]) -> None:
+        """nobody reads its answer any more: it stops at the next piece; `failed` hears of an error."""
+        self._left = failed
+
+    def _read(self) -> None:
+        done = Completion("")
+
+        def on_done(completion: Completion) -> None:
+            nonlocal done
+            done = completion
+
+        try:
+            for piece in self._ask(on_done):
+                if self._left is not None:
+                    return
+                self._came.put(_Came(self._place, piece))
+            self._came.put(_Came(self._place, done))
+        except BaseException as exc:  # noqa: BLE001 - the reader waits for it; told apart by the router
+            if self._left is not None:
+                self._left(exc)
+            self._came.put(_Came(self._place, exc))
+
+
+def _pieces_of(writer: _Reader, first: _Came, came: queue.Queue, finished: Callable[[Completion], None]
+               ) -> Iterator[str]:
+    """the pieces of the answer that started first, until it ends."""
+    try:
+        got = first
+        while not isinstance(got.what, Completion):
+            if isinstance(got.what, BaseException):
+                raise got.what
+            yield got.what
+            got = came.get()
+            while got.place != first.place:  # from the model left behind
+                got = came.get()
+        finished(got.what)
+    finally:
+        writer.leave(lambda exc: None)
 
 
 Image = tuple[bytes, str]  # a photo's bytes and its media type (image/jpeg)
@@ -198,7 +258,8 @@ class GoogleClient:
     def _config(self, system: str, temperature: float, schema: type[BaseModel] | None, timeout_s: float):
         # the limit goes with each request, so each job keeps its own (google also gets it as its deadline, never
         # under its minimum; a shorter limit is kept on our side, in generate)
-        extra = {"response_mime_type": "application/json", "response_json_schema": loose_schema(schema)} if schema else {}
+        extra = ({"response_mime_type": "application/json", "response_json_schema": loose_schema(schema)} if schema
+                 else {})
         seconds = max(timeout_s, GOOGLE_MIN_DEADLINE_S)
         return self._types.GenerateContentConfig(
             system_instruction=system, temperature=temperature,
@@ -395,11 +456,11 @@ class OpenAIClient(GroqClient):
 
     def __init__(self, provider: Provider, key: str, http: httpx.Client | None = None):
         super().__init__(key, http)
-        self.NAME, self.URL = provider.name, provider.base_url.rstrip("/") + "/chat/completions"
+        self.NAME, self.URL = provider.name, (provider.base_url or "").rstrip("/") + "/chat/completions"
         self.answers, self.max_tokens = provider.answers, provider.max_tokens
 
-    def body(self, model: str, system: str, prompt: str, temperature: float, schema: type[BaseModel] | None,
-             images: list[Image] | None = None) -> dict[str, Any]:
+    def body(self, model: str, system: str, prompt: str, temperature: float,  # type: ignore[override]
+             schema: type[BaseModel] | None, images: list[Image] | None = None) -> dict[str, Any]:
         if schema is not None and self.answers != "json_schema":
             system = f"{system}\n\n{shape_words(schema)}"
         user: Any = prompt if not images else [{"type": "text", "text": prompt}] + [
@@ -454,7 +515,7 @@ class ModelRouter:
         self._sleep = sleep
         self._clock = clock
         self.calls = 0  # counted for tests and for the reply's own record; retries are not extra calls
-        self.tokens = 0  # input plus output tokens, as the provider reports them (the case budget, c6)
+        self.tokens = 0  # input plus output tokens, as the provider reports them (the case budget)
         self.retries = 0
         self.fallbacks = 0  # calls that went on to another model than the job's own
         self._count = threading.Lock()  # checks run side by side, and each may call a model
@@ -520,13 +581,16 @@ class ModelRouter:
     def _failed(self, pair: tuple[str, str], span) -> None:
         """a busy or late answer: one more in the model's run of failed tries, and a rest once the run is long
         enough (a run that goes on after a rest sends it back at once)."""
+        if self._one_more_fail(pair):
+            span.set_attribute("hivemind.resting_model", pair[1])
+
+    def _one_more_fail(self, pair: tuple[str, str]) -> bool:
         with self._count:
             self._fails[pair] = self._fails.get(pair, 0) + 1
             rests = self._fails[pair] >= FAILS_TO_REST
             if rests:
                 self._resting[pair] = self._clock() + REST_S
-        if rests:
-            span.set_attribute("hivemind.resting_model", pair[1])
+        return rests
 
     def _answered(self, pair: tuple[str, str]) -> None:
         with self._count:
@@ -535,7 +599,11 @@ class ModelRouter:
     def _next_free(self, order: list[tuple[str, str]], after: int) -> int | None:
         return next((i for i in range(after + 1, len(order)) if not self._skipped(order[i])), None)
 
-    def _none_left(self, job: Job, order: list[tuple[str, str]], span, cause: Exception | None = None):
+    def _other_free(self, order: list[tuple[str, str]], at: int) -> int | None:
+        """another model of the job that may be asked now, beside the one at `at`."""
+        return next((i for i in range(len(order)) if i != at and not self._skipped(order[i])), None)
+
+    def _none_left(self, job: Job, order: list[tuple[str, str]], span, cause: Exception | None = None) -> NoReturn:
         """no model of the job may be asked now. AllUsedUp only when every one has used up its daily quota: a model
         that is busy or resting may answer a minute later."""
         if all(self._skipped(pair) == USED_UP for pair in order):
@@ -617,9 +685,8 @@ class ModelRouter:
         """after a model said its per-minute limit is reached (no rest count): pass it over until the time it
         states and ask the job's next model at once; none left: wait for the first to have room again, when the
         job's time allows. with no time stated, it is asked again after a wait, as when busy."""
+        self._note(order[at], exc)
         if exc.retry_s is not None:
-            with self._count:
-                self._full[order[at]] = self._clock() + min(exc.retry_s, FULL_MAX_S)
             span.set_attribute("hivemind.full_model", order[at][1])
         moved = self._next_when_busy(job, order, at, span, exc, deadline)
         if moved is not None:
@@ -633,9 +700,7 @@ class ModelRouter:
     def _past_used_up(self, job: Job, order: list[tuple[str, str]], at: int, span, exc: QuotaUsedUp) -> int:
         """after a model said its daily quota is used up: skip it until its time, and go on to the next model that
         may be asked, at once; none left: no answer."""
-        rest = max(exc.retry_s, MIN_REST_S) if exc.retry_s is not None else DAY_REST_S
-        with self._count:
-            self._used_up[order[at]] = self._clock() + rest
+        self._note(order[at], exc)
         span.set_attribute("hivemind.used_up_model", order[at][1])
         nxt = self._next_free(order, at)
         if nxt is None:
@@ -707,38 +772,37 @@ class ModelRouter:
             with self._tracer.chat(job_name, job.provider, job.model, job.temperature, ask) as span:
                 if at is None:
                     at = self._start(job, order, span, deadline)
-                client, model = self._client(order[at][0]), order[at][1]
+                self._client(order[at][0])  # a missing key ends the call here
                 self._counted_call()
                 if images:
                     span.set_attribute("hivemind.images", len(images))
+                asked = partial(self._generate, job, system, ask, schema, images)
                 tries = 0
                 while True:
                     tries += 1
                     seconds = self._try_seconds(job, span, deadline)
                     try:
-                        done = client.generate(model, system, ask, job.temperature, schema, seconds,
-                                               **({"images": images} if images else {}))
+                        done, at = self._first_answer(job, order, at, span, seconds, asked)
+                        if isinstance(done, BaseException):
+                            raise done
                         self._answered(order[at])
                         break
                     except QuotaUsedUp as exc:  # asked again today is no use: the next model, at once
                         at = self._past_used_up(job, order, at, span, exc)
-                        client, model = self._client(order[at][0]), order[at][1]
                         tries = 0  # the next model gets its own tries
                     except MinuteFull as exc:  # our own use, not the model's health: no rest count
                         at = self._past_full(job, order, at, span, exc, tries, deadline)
-                        client, model = self._client(order[at][0]), order[at][1]
                     except ProviderBusy as exc:
                         self._failed(order[at], span)
                         moved = self._next_when_busy(job, order, at, span, exc, deadline)
                         if moved is not None:  # asked at once; the tries go on counting: no more in all
                             at = moved
-                            client, model = self._client(order[at][0]), order[at][1]
                             continue
                         self._wait_or_fail(job, span, tries, exc, order[at], deadline)
                     except Exception as exc:
                         raise LLMUnavailable(f"{job_name}: {short_error(exc)}") from exc
-                self._local.answered = (order[at][0], model, self._local.why)
-                span.set_attribute("hivemind.answered_model", model)
+                self._local.answered = (*order[at], self._local.why)
+                span.set_attribute("hivemind.answered_model", order[at][1])
                 set_usage(span, done.input_tokens, done.output_tokens)
                 self._counted_tokens(done)
                 set_output(span, done.text)
@@ -752,12 +816,108 @@ class ModelRouter:
                        "Answer again with JSON that fits the schema exactly.")
         raise LLMUnavailable(f"{job_name}: the output stayed invalid after one repair try")
 
+    def _generate(self, job: Job, system: str, prompt: str, schema: type[BaseModel], images: list[Image] | None,
+                  pair: tuple[str, str], limit: float) -> Completion:
+        more = {"images": images} if images else {}
+        return self._client(pair[0]).generate(pair[1], system, prompt, job.temperature, schema, limit, **more)
+
+    def _first_answer(self, job: Job, order: list[tuple[str, str]], at: int, span, seconds: float,
+                      ask: Callable[[tuple[str, str], float], Completion]) -> tuple[Completion | BaseException, int]:
+        """one try: (the answer or the error, the place in the order of the model it came from). a job with
+        `next_after_s` does not wait out a slow model: past that time its next free model is asked beside it, and the
+        first good answer counts. the request left behind ends on its own, and still tells how that model is doing."""
+        beside = job.next_after_s
+        if beside is None or seconds <= beside:
+            try:
+                return ask(order[at], seconds), at
+            except Exception as exc:  # noqa: BLE001 - told apart by the caller
+                return exc, at
+        tries: dict[Future, int] = {_BESIDE.submit(ask, order[at], seconds): at}
+        if not wait(tries, timeout=beside).done:
+            second = self._other_free(order, at)
+            if second is not None:
+                span.set_attribute("hivemind.asked_beside", order[second][1])
+                tries[_BESIDE.submit(ask, order[second], seconds - beside)] = second
+        while True:
+            for ended in wait(tries, return_when=FIRST_COMPLETED).done:
+                place, failed = tries.pop(ended), ended.exception()
+                if failed is None:
+                    for late, slow in tries.items():
+                        late.add_done_callback(partial(self._ended_late, order[slow]))
+                    if place != at:
+                        self._move(span, order[place], "slow", f"no answer within {beside:g} s", order[at][1])
+                    return ended.result(), place
+                if not tries:
+                    return failed, place
+                self._note(order[place], failed)
+
+    def _first_to_write(self, job: Job, order: list[tuple[str, str]], at: int, span, seconds: float,
+                        finished: Callable[[Completion], None],
+                        ask: Callable[[tuple[str, str], Callable[[Completion], None], float], Iterator[str]]
+                        ) -> tuple[Iterator[str] | BaseException, int]:
+        """`_first_answer` for an answer that comes in pieces: the model whose first piece comes first writes it all,
+        so the customer never sees two answers mixed."""
+        beside = job.next_after_s
+        if beside is None or seconds <= beside:
+            return ask(order[at], finished, seconds), at
+        came: queue.Queue = queue.Queue()
+        readers = {at: _Reader(at, came, lambda on_done: ask(order[at], on_done, seconds))}
+        try:
+            first = came.get(timeout=beside)
+        except queue.Empty:
+            second = self._other_free(order, at)
+            if second is not None:
+                span.set_attribute("hivemind.asked_beside", order[second][1])
+                readers[second] = _Reader(second, came, lambda on_done: ask(order[second], on_done, seconds - beside))
+            first = self._first_came(came, at, seconds - beside)
+        while isinstance(first.what, BaseException) and first.place in readers and len(readers) > 1:
+            del readers[first.place]
+            self._note(order[first.place], first.what)
+            first = self._first_came(came, at, seconds - beside)
+        writer = readers.pop(first.place, None)
+        for place, slow in readers.items():
+            slow.leave(partial(self._note, order[place]))
+        if writer is None or isinstance(first.what, BaseException):
+            return first.what, first.place
+        if first.place != at:
+            self._move(span, order[first.place], "slow", f"no answer within {beside:g} s", order[at][1])
+        return _pieces_of(writer, first, came, finished), first.place
+
+    @staticmethod
+    def _first_came(came: queue.Queue, at: int, seconds: float) -> _Came:
+        try:
+            return came.get(timeout=max(seconds, 0.0))
+        except queue.Empty:
+            return _Came(at, ProviderTimeout(f"no first words within {seconds:g} s"))
+
+    def _ended_late(self, pair: tuple[str, str], late: Future) -> None:
+        """how the model left behind did in the end, for its run of failed tries."""
+        exc = late.exception()
+        if exc is None:
+            self._answered(pair)
+        else:
+            self._note(pair, exc)
+
+    def _note(self, pair: tuple[str, str], exc: BaseException) -> None:
+        """what the next calls have to know of a failed try: the model is used up, full, or one try nearer a rest."""
+        if isinstance(exc, QuotaUsedUp):
+            with self._count:
+                rest = max(exc.retry_s, MIN_REST_S) if exc.retry_s is not None else DAY_REST_S
+                self._used_up[pair] = self._clock() + rest
+        elif isinstance(exc, MinuteFull):
+            if exc.retry_s is not None:
+                with self._count:
+                    self._full[pair] = self._clock() + min(exc.retry_s, FULL_MAX_S)
+        elif isinstance(exc, ProviderBusy):
+            self._one_more_fail(pair)
+
     def deadline(self, job_name: str) -> float | None:
         """when the job's shared limit, started now, runs out (none: the job has none). a caller that asks the job
         more than once for one answer passes it to each call, so all of them share the limit."""
         return self._deadline(self.models.job(job_name))
 
-    def stream(self, job_name: str, system: str, prompt: str, deadline: float | None = None) -> Iterator[str]:
+    def stream(self, job_name: str, system: str, prompt: str, deadline: float | None = None
+               ) -> Generator[str, None, None]:
         """the model's answer as text pieces. the span closes when the stream ends or the reader stops. `deadline`
         (from `deadline()`): a limit shared with an earlier call; none: the job's own, from now."""
         job = self.models.job(job_name)
@@ -767,22 +927,28 @@ class ModelRouter:
         self._local.why = ""
         with self._tracer.chat(job_name, job.provider, job.model, job.temperature, prompt) as span:
             at = self._start(job, order, span, deadline)
-            client, model = self._client(order[at][0]), order[at][1]
+            self._client(order[at][0])  # a missing key ends the call here
             self._counted_call()
 
             def finished(done: Completion) -> None:
-                self._local.answered = (order[at][0], model, self._local.why)
-                span.set_attribute("hivemind.answered_model", model)
+                self._local.answered = (*order[at], self._local.why)
+                span.set_attribute("hivemind.answered_model", order[at][1])
                 set_usage(span, done.input_tokens, done.output_tokens)
                 self._counted_tokens(done)
                 set_output(span, done.text)
+
+            def write(pair: tuple[str, str], on_done: Callable[[Completion], None], limit: float) -> Iterator[str]:
+                return self._client(pair[0]).stream(pair[1], system, prompt, job.temperature, on_done, limit)
 
             tries, sent = 0, False
             while True:
                 tries += 1
                 seconds = self._try_seconds(job, span, deadline)
                 try:
-                    for piece in client.stream(model, system, prompt, job.temperature, finished, seconds):
+                    pieces, at = self._first_to_write(job, order, at, span, seconds, finished, write)
+                    if isinstance(pieces, BaseException):
+                        raise pieces
+                    for piece in pieces:
                         sent = True
                         yield piece
                     self._answered(order[at])
@@ -797,17 +963,14 @@ class ModelRouter:
                         raise LLMUnavailable(f"{job_name}: {exc}") from exc
                     if isinstance(exc, QuotaUsedUp):  # asked again today is no use: the next model, at once
                         at = self._past_used_up(job, order, at, span, exc)
-                        client, model = self._client(order[at][0]), order[at][1]
                         tries = 0
                         continue
                     if isinstance(exc, MinuteFull):
                         at = self._past_full(job, order, at, span, exc, tries, deadline)
-                        client, model = self._client(order[at][0]), order[at][1]
                         continue
                     moved = self._next_when_busy(job, order, at, span, exc, deadline)
                     if moved is not None:
                         at = moved
-                        client, model = self._client(order[at][0]), order[at][1]
                         continue
                     self._wait_or_fail(job, span, tries, exc, order[at], deadline)
                 except Exception as exc:

@@ -15,7 +15,7 @@ import threading
 
 from hivemind_agents import replies
 from hivemind_agents.backend_client import BackendClient, BackendError
-from hivemind_agents.ticket_graph import Tickets
+from hivemind_agents.ticket_graph import Tickets, TicketState
 
 INTERVAL_S = 2.0
 BATCH = 50
@@ -56,7 +56,7 @@ class Relay:
         chat = self.ctx.store.chat_of(data["case_id"]) if data.get("case_id") else None
         if chat is None or self.ctx.store.told(chat["conversation_id"], event["id"]):
             return  # a refund no chat is waiting on, or told already
-        state = {"case_id": data["case_id"], "conversation_id": chat["conversation_id"], "event": event}
+        state: TicketState = {"case_id": data["case_id"], "conversation_id": chat["conversation_id"], "event": event}
         self.ctx.tell(state, replies.refund_settled(data["order_id"], data["amount_paise"]), "refund_settled",
                       {"settled": True}, {"refund_id": data["refund_id"]})
 

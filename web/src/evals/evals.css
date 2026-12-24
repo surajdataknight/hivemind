@@ -665,7 +665,7 @@ button {
     font-size: clamp(46px, 8vh, 62px);
   }
 }
-/* live: the same paper and comb; the 25 parts, and the numbers so far */
+/* live: the same paper and comb; the parts, and the numbers so far */
 #mode {
   margin: -2px 0 -2px auto;
   display: flex;

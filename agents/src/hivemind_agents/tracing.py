@@ -6,7 +6,8 @@ shows its kind, model and token counts there. content in spans is the token form
 
 import json
 from contextlib import contextmanager
-from typing import Any, Iterator
+from typing import Any
+from collections.abc import Iterator
 
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
@@ -54,7 +55,8 @@ class Tracer:
                 if value is not None:
                     span.set_attribute(key, value)
             yield span
-            if span.status.status_code is StatusCode.UNSET:
+            status = getattr(span, "status", None)  # a span nobody records has none
+            if status is not None and status.status_code is StatusCode.UNSET:
                 span.set_status(Status(StatusCode.OK))
 
     @contextmanager

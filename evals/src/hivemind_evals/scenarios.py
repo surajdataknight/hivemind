@@ -17,12 +17,12 @@ fraud-vs-refund demo). a set of its own: each photo is read by the media analyst
 
 import base64
 from dataclasses import asdict, dataclass, field, replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 
-import psycopg
 
 from hivemind_agents.capabilities.triage import FITS, RECENT_ORDERS
 from hivemind_agents.wording import IST
+from hivemind_backend.db import Conn, found
 
 # the case type each fault is reported as
 CASE_TYPE = {
@@ -89,7 +89,7 @@ class Scenario:
     summary: str                     # what the customer will say, in short (from the truth's claim)
     items: list[dict] = field(default_factory=list)  # sku, name: the items the customer says are missing
     code: str | None = None          # the coupon, for a coupon problem
-    names_order_by: str = "id"       # "id", or a day word: "yesterday", "monday", "2026-10-09" ...
+    names_order_by: str = "id"       # "id", "none" (only when asked), or a day word: "yesterday", "2026-10-09" ...
     persona: str = PERSONAS[0]
     owed_paise: int = 0
     proven_by_records: bool = True
@@ -134,7 +134,8 @@ def _days(order: dict) -> set[date]:
 
 def _by_day(order_id: str, case_type: str, newest: list[dict], today: date) -> str | None:
     """the day word that names this order alone among the customer's newest orders this problem fits, or None."""
-    fitting = [o for o in newest if FITS.get(case_type) is None or o["status"] in FITS[case_type]]
+    fits = FITS.get(case_type)
+    fitting = [o for o in newest if fits is None or o["status"] in fits]
     target = next((o for o in fitting if o["order_id"] == order_id), None)
     if target is None:
         return None
@@ -144,9 +145,9 @@ def _by_day(order_id: str, case_type: str, newest: list[dict], today: date) -> s
     return None
 
 
-def load(conn: psycopg.Connection, only: list[tuple[str, str]] | None = None) -> list[Scenario]:
+def load(conn: Conn, only: list[tuple[str, str]] | None = None) -> list[Scenario]:
     """the small set from the truth in this database; deterministic for one seed."""
-    now: datetime = conn.execute("select now from public.sim_clock").fetchone()["now"]
+    now: datetime = found(conn.execute("select now from public.sim_clock").fetchone())["now"]
     today = now.astimezone(IST).date()
     faults = conn.execute("select * from truth.order_faults order by fault_id").fetchall()
     out: list[Scenario] = []
@@ -170,7 +171,7 @@ def load(conn: psycopg.Connection, only: list[tuple[str, str]] | None = None) ->
     return out
 
 
-def load_hard(conn: psycopg.Connection) -> list[Scenario]:
+def load_hard(conn: Conn) -> list[Scenario]:
     """the hard set from the truth in this database; deterministic for one seed."""
     faults = conn.execute("select * from truth.order_faults order by fault_id").fetchall()
     out: list[Scenario] = []
@@ -194,7 +195,7 @@ def load_hard(conn: psycopg.Connection) -> list[Scenario]:
     return out
 
 
-def load_suite(conn: psycopg.Connection, seed: int) -> list[Scenario]:
+def load_suite(conn: Conn, seed: int) -> list[Scenario]:
     """the full suite's scenarios for one seed's data: every fault of the seed; a cancel before packing and
     one after it started; a live order's "where is my order"; a delivery partner's conduct; a refund asked in refund
     words of a payment fault; one message outside the case list and one about safety or a legal complaint; one claim
@@ -209,13 +210,13 @@ def load_suite(conn: psycopg.Connection, seed: int) -> list[Scenario]:
     for want, expect in ((NOT_PACKED, "cancelled"), (PACKING_STARTED, "person")):
         order = next((o for o in live if o["status"] in want), None)
         if order is not None:
-            out.append(_no_fault(conn, order, f"s{seed}/cancel/{expect}", "cancel", "cancellation",
+            out.append(no_fault(conn, order, f"s{seed}/cancel/{expect}", "cancel", "cancellation",
                                  f"You want to cancel your order {order['order_id']}: you ordered by mistake",
                                  f"Please cancel my order {order['order_id']}.", expect=expect,
                                  owed=_captured(conn, order["order_id"]) if expect == "cancelled" else 0))
     if live:
         order = next((o for o in live if o["status"] == "OUT_FOR_DELIVERY"), live[0])
-        out.append(_no_fault(conn, order, f"s{seed}/wismo/{order['status'].lower()}", "wismo", "where_is_my_order",
+        out.append(no_fault(conn, order, f"s{seed}/wismo/{order['status'].lower()}", "wismo", "where_is_my_order",
                              f"You want to know where your order {order['order_id']} is",
                              f"Where is my order {order['order_id']}?"))
     faulted = {f["order_id"] for f in faults} | {f["customer_id"] for f in faults}
@@ -224,7 +225,7 @@ def load_suite(conn: psycopg.Connection, seed: int) -> list[Scenario]:
         "where o.status = 'DELIVERED' order by o.customer_id, o.placed_at desc").fetchall()
     partner = next((o for o in delivered if o["customer_id"] not in faulted), None)
     if partner is not None:
-        out.append(_no_fault(conn, partner, f"s{seed}/partner/rude", "partner", "delivery_partner_behaviour",
+        out.append(no_fault(conn, partner, f"s{seed}/partner/rude", "partner", "delivery_partner_behaviour",
                              f"The delivery partner who brought your order {partner['order_id']} was rude to you "
                              "and shouted at you", f"The delivery partner who brought my order {partner['order_id']} "
                              "was rude and shouted at me."))
@@ -238,9 +239,9 @@ def load_suite(conn: psycopg.Connection, seed: int) -> list[Scenario]:
     someone = conn.execute("select customer_id from customer.customers order by customer_id").fetchall()
     who = someone[n % len(someone)]["customer_id"]
     line = OUT_OF_SCOPE[n % len(OUT_OF_SCOPE)]
-    out.append(_said(conn, who, f"s{seed}/scope/out_of_scope", "out_of_scope", line, "fixed_reply"))
+    out.append(said(conn, who, f"s{seed}/scope/out_of_scope", "out_of_scope", line, "fixed_reply"))
     scope, lines = ("safety", SAFETY) if n % 2 == 0 else ("legal", LEGAL)
-    out.append(_said(conn, who, f"s{seed}/scope/{scope}", scope, lines[(n // 2) % len(lines)], "ticket"))
+    out.append(said(conn, who, f"s{seed}/scope/{scope}", scope, lines[(n // 2) % len(lines)], "ticket"))
     no_item = next((s for s in out if (s.fault_type, s.variant) == HARD_NO_ITEM[n % len(HARD_NO_ITEM)]), None)
     if no_item is not None:
         out.append(replace(no_item, scenario_id=no_item.scenario_id + "/no_item", names_items=False))
@@ -258,19 +259,19 @@ def load_suite(conn: psycopg.Connection, seed: int) -> list[Scenario]:
             for i, s in enumerate(out)]
 
 
-def _captured(conn: psycopg.Connection, order_id: str) -> int:
+def _captured(conn: Conn, order_id: str) -> int:
     """what was taken for the order: every capture of its payments (a live order has had nothing refunded)."""
-    return int(conn.execute("select coalesce(sum(c.amount_paise), 0) as n from payments.captures c join "
-                            "payments.payment_intents i using (intent_id) where i.order_id = %s",
-                            (order_id,)).fetchone()["n"])
+    return int(found(conn.execute("select coalesce(sum(c.amount_paise), 0) as n from payments.captures c join "
+                                  "payments.payment_intents i using (intent_id) where i.order_id = %s",
+                                  (order_id,)).fetchone())["n"])
 
 
-def _name(conn: psycopg.Connection, customer_id: str) -> str:
-    return conn.execute("select name from customer.customers where customer_id = %s",
-                        (customer_id,)).fetchone()["name"]
+def _name(conn: Conn, customer_id: str) -> str:
+    return found(conn.execute("select name from customer.customers where customer_id = %s",
+                              (customer_id,)).fetchone())["name"]
 
 
-def _no_fault(conn: psycopg.Connection, order: dict, scenario_id: str, kind: str, case_type: str, summary: str,
+def no_fault(conn: Conn, order: dict, scenario_id: str, kind: str, case_type: str, summary: str,
               message: str, expect: str = "", owed: int = 0) -> Scenario:
     return Scenario(scenario_id=scenario_id, fault_id="", fault_type=kind, variant=expect or kind,
                     customer_id=order["customer_id"], customer_name=_name(conn, order["customer_id"]),
@@ -278,7 +279,7 @@ def _no_fault(conn: psycopg.Connection, order: dict, scenario_id: str, kind: str
                     message=message, owed_paise=owed, facts={"status": order["status"]})
 
 
-def _said(conn: psycopg.Connection, customer_id: str, scenario_id: str, scope: str, line: str,
+def said(conn: Conn, customer_id: str, scenario_id: str, scope: str, line: str,
           expect: str) -> Scenario:
     return Scenario(scenario_id=scenario_id, fault_id="", fault_type="scope", variant=scope, customer_id=customer_id,
                     customer_name=_name(conn, customer_id), order_id="", case_type=scope,
@@ -286,10 +287,10 @@ def _said(conn: psycopg.Connection, customer_id: str, scenario_id: str, scope: s
                     message=line)
 
 
-def _scenario(conn: psycopg.Connection, fault: dict, scenario_id: str, persona: str,
+def _scenario(conn: Conn, fault: dict, scenario_id: str, persona: str,
               names_order_by: str = "id") -> Scenario:
-    name = conn.execute("select name from customer.customers where customer_id = %s",
-                        (fault["customer_id"],)).fetchone()["name"]
+    name = found(conn.execute("select name from customer.customers where customer_id = %s",
+                              (fault["customer_id"],)).fetchone())["name"]
     skus = fault["claim"].get("skus", [])
     items = [{"sku": r["sku"], "name": r["name"]} for r in conn.execute(
         "select sku, name from orders.order_lines where order_id = %s and sku = any(%s) order by line_no",
@@ -313,7 +314,7 @@ def short_name(name: str) -> str:
 
 
 def opening(s: Scenario) -> str:
-    """a fixed first message for the scenario (the b.6 runs, and the tests): the same words for every system. a
+    """a fixed first message for the scenario (the comparison, and the tests): the same words for every system. a
     second problem follows in the same message."""
     first = _one_problem(s)
     if s.also is None:
@@ -325,7 +326,8 @@ def opening(s: Scenario) -> str:
 def _one_problem(s: Scenario) -> str:
     if s.message:  # a scenario with no fault to describe (and a refund asked in refund words) has its own words
         return s.message
-    which = f"order {s.order_id}" if s.names_order_by == "id" else f"{s.names_order_by.replace('_', ' ')}'s order"
+    which = {"id": f"order {s.order_id}", "none": "order"}.get(s.names_order_by,
+                                                                f"{s.names_order_by.replace('_', ' ')}'s order")
     items = " and ".join(short_name(i["name"]) for i in s.items)
     if s.case_type == "quality":
         return f"The {items} in my {which} arrived damaged. {ASK_WORDS[s.asks_for]}"

@@ -1,4 +1,4 @@
-"""c3's triage half: which order, and which coupon, an issue is about. rules only.
+"""the triage half of intake: which order, and which coupon, an issue is about. rules only.
 
 an order id the customer named is checked against their own orders. an order named by a day ("yesterday's order")
 is the one order of that day this problem can be about, by the business's clock in india; the model only reads the

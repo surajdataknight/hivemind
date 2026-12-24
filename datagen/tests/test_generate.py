@@ -313,7 +313,7 @@ def test_past_claims_are_closed_legal_and_never_on_a_faulty_order(t, idx):
         assert case["state"] == "CLOSED" and order["delivered_at"] < case["created_at"] <= case["updated_at"]
         history = sorted(events[case["case_id"]], key=lambda e: e["seq"])
         assert history[0]["type"] == "opened" and history[-1]["to_state"] == "CLOSED"
-        for before, after in zip(history, history[1:]):
+        for before, after in zip(history, history[1:], strict=False):
             assert can_move(before["to_state"], after["to_state"]) and before["at"] <= after["at"]
             assert after["from_state"] == before["to_state"]
     claim_refunds = [r for r in t["refunds_wallet.refunds"] if r["case_id"]]

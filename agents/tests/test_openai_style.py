@@ -7,13 +7,9 @@ import httpx
 import pytest
 
 from hivemind_agents import settings, tracing
-from hivemind_agents.contracts import PlanV1
 from hivemind_agents.llm import (MinuteFull, ModelRouter, OpenAIClient, ProviderBusy, QuotaUsedUp, json_part,
                                  provider_clients)
-
-PLAN = {"tasks": [{"task_id": "t1", "capability": "bags", "params": {"order_id": None, "code": None},
-                   "depends_on": [], "reason": "count the bags", "expects": "one bag short"}],
-        "stop_condition": "two sources agree", "rationale_summary": "short"}
+from router_shapes import STEPS, Steps
 
 
 def models(provider: str = "", job: str = "") -> settings.ModelSettings:
@@ -24,7 +20,7 @@ key_env = "ACME_API_KEY"
 base_url = "https://api.acme.example/v1/"
 {provider}
 
-[jobs.case_lead]
+[jobs.big_job]
 provider = "acme"
 model = "acme-large"
 {job}
@@ -90,17 +86,17 @@ def test_the_client_is_made_from_the_settings_with_its_key(monkeypatch):
 
 
 def test_a_strict_shape_goes_as_a_json_schema():
-    body = client(answering("{}")).body("m", "the rules", "the case", 0.0, PlanV1)
+    body = client(answering("{}")).body("m", "the rules", "the case", 0.0, Steps)
     assert body["response_format"]["type"] == "json_schema" and body["response_format"]["json_schema"]["strict"]
     assert body["messages"][0]["content"] == "the rules" and "max_tokens" not in body
 
 
 @pytest.mark.parametrize("answers, format_", [("json_object", {"type": "json_object"}), ("plain", None)])
 def test_without_a_schema_the_shape_goes_in_the_instructions(answers, format_):
-    body = client(answering("{}"), answers, max_tokens=2048).body("m", "the rules", "the case", 0.0, PlanV1)
+    body = client(answering("{}"), answers, max_tokens=2048).body("m", "the rules", "the case", 0.0, Steps)
     assert body.get("response_format") == format_ and body["max_tokens"] == 2048
     system = body["messages"][0]["content"]
-    assert system.startswith("the rules\n\nAnswer with one JSON object") and '"stop_condition"' in system
+    assert system.startswith("the rules\n\nAnswer with one JSON object") and '"summary"' in system
     assert "maxLength" not in system  # the limits the router checks itself stay out
 
 
@@ -120,29 +116,29 @@ def test_a_photo_goes_as_an_image_part():
 
 
 @pytest.mark.parametrize("said", [
-    json.dumps(PLAN),
-    "```json\n" + json.dumps(PLAN) + "\n```",
-    "<think>the bags first</think>\n" + json.dumps(PLAN),
-    "Here is the plan: " + json.dumps(PLAN) + " Hope it helps.",
+    json.dumps(STEPS),
+    "```json\n" + json.dumps(STEPS) + "\n```",
+    "<think>the bags first</think>\n" + json.dumps(STEPS),
+    "Here it is: " + json.dumps(STEPS) + " Hope it helps.",
 ])
 def test_the_json_is_taken_out_of_a_wrapped_answer(said):
-    assert json.loads(json_part(said)) == PLAN
+    assert json.loads(json_part(said)) == STEPS
 
 
-def test_a_plain_answer_reaches_the_router_as_a_checked_plan():
+def test_a_plain_answer_reaches_the_router_as_a_checked_shape():
     seen: list = []
-    acme = client(answering("```json\n" + json.dumps(PLAN) + "\n```", seen=seen), "plain")
+    acme = client(answering("```json\n" + json.dumps(STEPS) + "\n```", seen=seen), "plain")
     router = ModelRouter(models(), tracing.Tracer(tracing.make_provider(None)), {"acme": lambda: acme},
                          sleep=lambda s: None)
-    plan = router.structured("case_lead", "s", "p", PlanV1)
-    assert plan.tasks[0].capability == "bags" and router.tokens == 150
+    answer = router.structured("big_job", "s", "p", Steps)
+    assert answer.steps[0].name == "bags" and router.tokens == 150
     assert str(seen[0].url) == "https://api.acme.example/v1/chat/completions"
     assert seen[0].headers["Authorization"] == "Bearer k-test"
 
 
 def test_a_strict_answer_is_left_as_it_came():
-    done = client(answering("  " + json.dumps(PLAN))).generate("m", "s", "p", 0.0, PlanV1, 10.0)
-    assert done.text == "  " + json.dumps(PLAN) and (done.input_tokens, done.output_tokens) == (120, 30)
+    done = client(answering("  " + json.dumps(STEPS))).generate("m", "s", "p", 0.0, Steps, 10.0)
+    assert done.text == "  " + json.dumps(STEPS) and (done.input_tokens, done.output_tokens) == (120, 30)
 
 
 @pytest.mark.parametrize("status, text, raised", [
@@ -153,4 +149,4 @@ def test_a_strict_answer_is_left_as_it_came():
 ])
 def test_a_used_up_balance_is_not_today_and_a_full_minute_is_only_the_minute(status, text, raised):
     with pytest.raises(raised):
-        client(answering(text, status)).generate("m", "s", "p", 0.0, PlanV1, 10.0)
+        client(answering(text, status)).generate("m", "s", "p", 0.0, Steps, 10.0)

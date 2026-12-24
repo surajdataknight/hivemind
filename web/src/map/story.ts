@@ -66,7 +66,7 @@ function flowsOf(steps: Step[], i: number): Flow[] {
   }
   if (at[0] === "reconciler")
     return [go("board", "reconciler", 0, 0.42), go("reconciler", "board", 0.6, 0.95,
-      { r: 0.24, honey: s.ai.includes("reconciler") })];
+      { r: 0.24 })];
   const end = s.answers ? 0.34 : 0.82;
   const list = at.flatMap((to) => prev.map((f) => go(f, to, f === "chat" ? 0.08 : 0,
     f === "chat" ? 0.9 : s.person ? 0.34 : end, { honey: !!before?.ai.includes(f) })));

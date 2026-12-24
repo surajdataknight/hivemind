@@ -91,12 +91,13 @@ SORRY = "I'm sorry for the trouble."
 
 def waiting_for_person(case_type: str) -> str:
     return (f"{SORRY} I understand this is about {CASE_LABELS[case_type]}. I can't settle this kind of problem by "
-            "myself yet, so I've recorded it for a person in customer care to review. You'll get the update here in this "
+            "myself yet, so I've recorded it for a person in customer care to review. You'll get the update here in "
+            "this "
             "chat.")
 
 
 def partner_report() -> str:
-    """a report about a delivery partner (5.4): passed on with the trip's records; support does not judge it."""
+    """a report about a delivery partner: passed on with the trip's records; support does not judge it."""
     return ("Thank you for telling us, and I'm sorry about how this went. I've passed your report about the delivery "
             "partner to a person in customer care, together with the records of the delivery. You'll get their "
             "update here in this chat.")
@@ -217,7 +218,8 @@ def photo_waits(count: int) -> str:
 
 def photo_kept_for_later(count: int) -> str:
     """a photo we asked for, sent with a message a person answers first: its own problem goes on with the next one."""
-    return (f"I've kept the photo{'s' if count > 1 else ''} you sent for the other problem. When you'd like me to go on "
+    return (f"I've kept the photo{'s' if count > 1 else ''} you sent for the other problem. When you'd like me to go "
+            f"on "
             "with it, just write to me here.")
 
 
@@ -271,6 +273,10 @@ REJECT_WORDS = {
 }
 
 
+def _why_refused(reason: str | None) -> str:
+    return REJECT_WORDS.get(reason or "", REJECT_WORDS["cannot_be_confirmed"])
+
+
 def approved_refund(order_id: str | None, amount_paise: int, destination: str, settles: str) -> str:
     where = f"to your {BUSINESS_NAME} wallet" if destination == "wallet" else "to your original payment method"
     on = f" on order {order_id}" if order_id else ""
@@ -296,7 +302,7 @@ def taken_up(case_type: str) -> str:
 def rejected(case_type: str, order_id: str | None, reason: str) -> str:
     on = f" on order {order_id}" if order_id else ""
     return (f"A person in customer care has looked at your case{on}. I'm sorry, but we can't give a refund this "
-            f"time: {REJECT_WORDS.get(reason, REJECT_WORDS['cannot_be_confirmed'])}. If something else went wrong, "
+            f"time: {_why_refused(reason)}. If something else went wrong, "
             "tell me here.")
 
 
@@ -324,14 +330,14 @@ def refund_stands(order_id: str | None, amount_paise: int, paid_to: str | None, 
 
 def refund_because(order_id: str | None, amount_paise: int, reason: str | None) -> str:
     on = f" on order {order_id}" if order_id else ""
-    because = PAID_BECAUSE.get(reason, "the checks on the order allowed it")
+    because = PAID_BECAUSE.get(reason or "", "the checks on the order allowed it")
     return f"The {rupees(amount_paise)}{on} was paid back because {because}."
 
 
 def refusal_stands(order_id: str | None, reason: str | None) -> str:
     on = f" on order {order_id}" if order_id else ""
     return (f"A person in customer care looked at your case{on} and did not approve a refund, because "
-            f"{REJECT_WORDS.get(reason, REJECT_WORDS['cannot_be_confirmed'])}. If you think that's wrong, tell me and "
+            f"{_why_refused(reason)}. If you think that's wrong, tell me and "
             "it will be looked at again.")
 
 

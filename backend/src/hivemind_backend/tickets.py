@@ -13,14 +13,14 @@
 """
 
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from uuid import uuid4
 
-import psycopg
 from psycopg.types.json import Jsonb
 
 from hivemind_backend import eligibility, gateway, promotions
 from hivemind_backend.auth import Caller
+from hivemind_backend.db import Conn, found
 from hivemind_backend.gateway import CANCELLABLE_WITH_APPROVAL as CANCELLABLE
 
 # made-up customer care executives for the fake console sign-in (no password, like the customers')
@@ -45,20 +45,20 @@ class Refused(Exception):
         self.status, self.detail = status, detail
 
 
-def add_event(conn: psycopg.Connection, ticket_id: str, type_: str, payload: dict, by: str, now: datetime) -> None:
+def add_event(conn: Conn, ticket_id: str, type_: str, payload: dict, by: str, now: datetime) -> None:
     conn.execute("insert into support.ticket_events (event_id, ticket_id, type, payload, at, by_whom) "
                  "values (%s, %s, %s, %s, %s, %s)", ("TE-" + uuid4().hex[:12].upper(), ticket_id, type_,
                                                      Jsonb(payload), now, by))
 
 
-def outbox(conn: psycopg.Connection, module: str, type_: str, subject: str, data: dict, now: datetime) -> None:
+def outbox(conn: Conn, module: str, type_: str, subject: str, data: dict, now: datetime) -> None:
     gateway.outbox(conn, module, type_, subject, data, now, None)
 
 
 # hivemind's side: open the ticket, and add what the customer says to it
 
 
-def open_ticket(conn: psycopg.Connection, who: Caller, body, now: datetime) -> dict:
+def open_ticket(conn: Conn, who: Caller, body, now: datetime) -> dict:
     """the case's ticket, opened or updated. the case must be waiting for a person."""
     with conn.transaction():
         case = conn.execute("select case_id, state, issue_type from support.cases where case_id = %s and "
@@ -73,25 +73,43 @@ def open_ticket(conn: psycopg.Connection, who: Caller, body, now: datetime) -> d
                            (body.case_id,)).fetchone()
         fields = (body.summary, body.reason, Jsonb(body.handoff), body.risk_explanation, priority, now)
         if row is None:
-            row = conn.execute(
+            row = found(conn.execute(
                 "insert into support.tickets (ticket_id, case_id, status, summary, reason, handoff, risk_explanation, "
                 f"priority, created_at, updated_at) values (%s, %s, 'OPEN', %s, %s, %s, %s, %s, %s, %s) "
                 f"returning {TICKET_COLUMNS}", ("TKT-" + uuid4().hex[:10].upper(), body.case_id, *fields[:5], now,
-                                                now)).fetchone()
+                                                now)).fetchone())
             add_event(conn, row["ticket_id"], "opened", {"reason": body.reason}, "hivemind", now)
             return {**row, "opened": True}
         again = row["status"] not in OPEN
-        row = conn.execute(
+        row = found(conn.execute(
             "update support.tickets set summary = %s, reason = %s, handoff = %s, risk_explanation = %s, priority = %s, "
             "updated_at = %s, status = case when status in ('OPEN', 'INFO_REQUESTED') then status else 'OPEN' end, "
             "decision = case when status in ('OPEN', 'INFO_REQUESTED') then decision end, "
             f"decided_by = case when status in ('OPEN', 'INFO_REQUESTED') then decided_by end where ticket_id = %s "
-            f"returning {TICKET_COLUMNS}", (*fields, row["ticket_id"])).fetchone()
+            f"returning {TICKET_COLUMNS}", (*fields, row["ticket_id"])).fetchone())
         add_event(conn, row["ticket_id"], "reopened" if again else "updated", {"reason": body.reason}, "hivemind", now)
         return {**row, "opened": False}
 
 
-def customer_event(conn: psycopg.Connection, who: Caller, ticket_id: str, body, now: datetime) -> dict:
+def reword(conn: Conn, who: Caller, ticket_id: str, body) -> dict:
+    """other words for the summary and the risk explanation of a ticket no one has decided, and nothing else of it.
+    `instead_of` is the summary they replace: a ticket handed over again meanwhile has a new one, and keeps it."""
+    row = conn.execute(
+        f"update support.tickets t set summary = %s, risk_explanation = coalesce(%s, t.risk_explanation) "
+        "from support.cases c where c.case_id = t.case_id and t.ticket_id = %s and c.customer_id = %s "
+        "and t.status = any(%s) and t.summary = %s "
+        f"returning {', '.join('t.' + c for c in TICKET_COLUMNS.split(', '))}",
+        (body.summary, body.risk_explanation, ticket_id, who.customer_id, list(OPEN), body.instead_of)).fetchone()
+    if row is not None:
+        return row
+    mine = conn.execute("select 1 from support.tickets t join support.cases c using (case_id) where t.ticket_id = %s "
+                        "and c.customer_id = %s", (ticket_id, who.customer_id)).fetchone()
+    if mine is None:
+        raise Refused(404, f"ticket {ticket_id} does not exist")
+    raise Refused(409, f"ticket {ticket_id} was decided or handed over again meanwhile")
+
+
+def customer_event(conn: Conn, who: Caller, ticket_id: str, body, now: datetime) -> dict:
     """what happened on hivemind's side: the customer wrote again or answered the executive's question, the action
     the executive approved was refused by the gateway (the ticket opens again), or the case was told and closed."""
     with conn.transaction():
@@ -117,14 +135,14 @@ def customer_event(conn: psycopg.Connection, who: Caller, ticket_id: str, body, 
         payload = {k: v for k, v in (("text", body.text), ("detail", body.detail)) if v}
         add_event(conn, ticket_id, body.type, payload, "customer" if body.type.startswith("customer") else "hivemind",
                   now)
-        return conn.execute(f"update support.tickets set status = %s, updated_at = %s where ticket_id = %s "
-                            f"returning {TICKET_COLUMNS}", (status, now, ticket_id)).fetchone()
+        return found(conn.execute(f"update support.tickets set status = %s, updated_at = %s where ticket_id = %s "
+                                  f"returning {TICKET_COLUMNS}", (status, now, ticket_id)).fetchone())
 
 
 # the executive's side
 
 
-def claimable(conn: psycopg.Connection, case: dict, handoff: dict) -> list[dict]:
+def claimable(conn: Conn, case: dict, handoff: dict) -> list[dict]:
     """the parts of the claim an executive may approve, each with the most the business's records allow: an order
     line's value, an extra capture, a failed debit that kept money, an owed coupon difference. a case file that
     names no part (the checks did not get that far) leaves every part of that kind open. a part already refunded is
@@ -144,7 +162,7 @@ def claimable(conn: psycopg.Connection, case: dict, handoff: dict) -> list[dict]
             named += list(lines)
         if kind in ("payment_failed", "refund"):
             named += [f"capture:{c}" for c in extra] + [f"intent:{i}" for i in debits]
-    out = []
+    out: list[dict] = []
     for part in named:
         if part in paid or any(o["part"] == part for o in out):
             continue
@@ -157,15 +175,17 @@ def claimable(conn: psycopg.Connection, case: dict, handoff: dict) -> list[dict]
             out.append({"part": part, "name": "a failed payment that took money", "max_amount_paise": debits[part[7:]]})
     code = handoff.get("coupon_code")
     if case["issue_type"] == "offers_coupons" and code and "order" not in paid:
-        order = conn.execute("select order_id, customer_id, item_total_paise, delivery_fee_paise, discount_paise, "
-                             "coupon_code, placed_at from orders.orders where order_id = %s", (order_id,)).fetchone()
+        order = found(conn.execute("select order_id, customer_id, item_total_paise, delivery_fee_paise, "
+                                   "discount_paise, coupon_code, placed_at from orders.orders where order_id = %s",
+                                   (order_id,)).fetchone())
         owed = promotions.difference(conn, order, code)
         if owed > 0:
-            out.append({"part": "order", "name": f"the discount coupon {code} should have given", "max_amount_paise": owed})
+            out.append({"part": "order", "name": f"the discount coupon {code} should have given",
+                        "max_amount_paise": owed})
     return out
 
 
-def decide(conn: psycopg.Connection, executive_id: str, ticket_id: str, body, now: datetime) -> dict:
+def decide(conn: Conn, executive_id: str, ticket_id: str, body, now: datetime) -> dict:
     """the executive's decision on an open ticket, its approval if it pays or cancels, and the event hivemind reads."""
     with conn.transaction():
         row = conn.execute(f"select {TICKET_COLUMNS} from support.tickets where ticket_id = %s for update",
@@ -174,10 +194,10 @@ def decide(conn: psycopg.Connection, executive_id: str, ticket_id: str, body, no
             raise Refused(404, f"ticket {ticket_id} does not exist")
         if row["status"] != "OPEN":
             raise Refused(409, f"ticket {ticket_id} is {row['status']}; only an open ticket can be decided")
-        case = conn.execute("select case_id, customer_id, order_id, issue_type, state from support.cases where "
-                            "case_id = %s for update", (row["case_id"],)).fetchone()
+        case = found(conn.execute("select case_id, customer_id, order_id, issue_type, state from support.cases where "
+                                  "case_id = %s for update", (row["case_id"],)).fetchone())
         decision: dict = {"decision": body.decision, "by": executive_id,
-                          "at": now.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")}
+                          "at": now.astimezone(UTC).isoformat().replace("+00:00", "Z")}
         status = {"approve": "APPROVED", "reject": "REJECTED", "ask": "INFO_REQUESTED"}[body.decision]
         if body.decision == "approve":
             decision.update(_approve(conn, case, row, body, executive_id, now))
@@ -200,7 +220,7 @@ def decide(conn: psycopg.Connection, executive_id: str, ticket_id: str, body, no
         return {**row, "status": status, "decision": decision, "decided_by": executive_id, "updated_at": now}
 
 
-def _approve(conn: psycopg.Connection, case: dict, ticket: dict, body, executive_id: str, now: datetime) -> dict:
+def _approve(conn: Conn, case: dict, ticket: dict, body, executive_id: str, now: datetime) -> dict:
     if case["issue_type"] == "cancellation" and body.way == "cancel":
         if body.parts:
             raise Refused(422, "a cancellation names no parts: what was paid for the order goes back")
@@ -246,7 +266,7 @@ def _approve(conn: psycopg.Connection, case: dict, ticket: dict, body, executive
 # the simulated payment gateway, and the events hivemind reads
 
 
-def settle_refunds(conn: psycopg.Connection, now: datetime) -> list[dict]:
+def settle_refunds(conn: Conn, now: datetime) -> list[dict]:
     """the payment gateway confirms every refund support made that is still on its way to a card or bank (the
     made-up world's 3-5 days, at once): each is completed and its event written. the generated history stays as it
     was made."""
@@ -261,19 +281,19 @@ def settle_refunds(conn: psycopg.Connection, now: datetime) -> list[dict]:
     return settled
 
 
-def events(conn: psycopg.Connection, after: int, limit: int) -> list[dict]:
+def events(conn: Conn, after: int, limit: int) -> list[dict]:
     return conn.execute("select seq, id, type, subject, time, data from notifications.notifications_outbox "
                         "where seq > %s order by seq limit %s", (after, limit)).fetchall()
 
 
-def ticket_view(conn: psycopg.Connection, ticket_id: str) -> dict | None:
+def ticket_view(conn: Conn, ticket_id: str) -> dict | None:
     """everything the console shows on one ticket."""
     row = conn.execute(f"select {TICKET_COLUMNS} from support.tickets where ticket_id = %s", (ticket_id,)).fetchone()
     if row is None:
         return None
-    case = conn.execute("select c.case_id, c.customer_id, c.order_id, c.issue_type, c.state, c.created_at, "
-                        "c.updated_at, k.name as customer_name from support.cases c join customer.customers k "
-                        "using (customer_id) where c.case_id = %s", (row["case_id"],)).fetchone()
+    case = found(conn.execute("select c.case_id, c.customer_id, c.order_id, c.issue_type, c.state, c.created_at, "
+                              "c.updated_at, k.name as customer_name from support.cases c join customer.customers k "
+                              "using (customer_id) where c.case_id = %s", (row["case_id"],)).fetchone())
     history = conn.execute("select type, payload, at, by_whom from support.ticket_events where ticket_id = %s "
                            "order by seq", (ticket_id,)).fetchall()
     records = conn.execute("select decision_record_id, record ->> 'route' as route, record -> 'route_why' as "
@@ -284,7 +304,7 @@ def ticket_view(conn: psycopg.Connection, ticket_id: str) -> dict | None:
             "can_cancel": can_cancel(conn, case)}
 
 
-def can_cancel(conn: psycopg.Connection, case: dict) -> bool:
+def can_cancel(conn: Conn, case: dict) -> bool:
     """the console offers to cancel only an order the business would still cancel with a person's approval: once it
     has left the store the cancel would be refused."""
     if case["issue_type"] != "cancellation" or case["order_id"] is None:
@@ -293,7 +313,7 @@ def can_cancel(conn: psycopg.Connection, case: dict) -> bool:
     return order is not None and order["status"] in CANCELLABLE
 
 
-def ticket_list(conn: psycopg.Connection, which: str, limit: int) -> list[dict]:
+def ticket_list(conn: Conn, which: str, limit: int) -> list[dict]:
     where = "where t.status in ('OPEN', 'INFO_REQUESTED')" if which == "open" else ""
     return conn.execute(
         "select t.ticket_id, t.case_id, t.status, t.priority, t.reason, t.created_at, t.updated_at, c.issue_type, "

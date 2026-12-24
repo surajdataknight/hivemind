@@ -10,6 +10,8 @@ dev = [
     "pytest==9.2.0",
     "httpx2==2.16.0",
     "jsonschema==4.26.0",
+    "mypy==2.5.0",
+    "ruff==0.17.8",
 ]
 
 [tool.uv]
@@ -31,6 +33,26 @@ torch = { index = "pytorch-cpu" }
 name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
 explicit = true
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "UP", "C4"]
+ignore = [
+    "B008",  # fastapi's Depends(...) is a call in a default
+    "C408",  # dict(a=1) reads better than {"a": 1} in the test tables
+]
+
+[tool.ruff.lint.per-file-ignores]
+# tables of chat wordings read better on one line; a fixture imported from another test file looks redefined
+"*/tests/*" = ["E501", "E741", "F811"]
+
+[tool.mypy]
+files = ["agents/src", "backend/src", "datagen/src", "evals/src"]
+plugins = ["pydantic.mypy"]
+ignore_missing_imports = true  # a few packages ship no types
 
 [tool.pytest.ini_options]
 testpaths = ["datagen/tests", "backend/tests", "agents/tests", "evals/tests"]

@@ -40,18 +40,19 @@ CONTENTS = {
 }
 
 
-def _font(size: int) -> ImageFont.FreeTypeFont:
+def _font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     return ImageFont.load_default(size=size)
 
 
 def _surface(rng: random.Random) -> Image.Image:
     """what the pack lies on: a wooden table, a tiled floor, a checked cloth or a stone counter, in its own colours."""
-    base = tuple(rng.randint(90, 215) for _ in range(3))
-    img = Image.new("RGB", SIZE, base)
+    base = [rng.randint(90, 215) for _ in range(3)]
+    img = Image.new("RGB", SIZE, (base[0], base[1], base[2]))
     draw = ImageDraw.Draw(img)
 
     def shade(by: int) -> tuple[int, int, int]:
-        return tuple(max(0, min(255, c + by)) for c in base)
+        red, green, blue = (max(0, min(255, c + by)) for c in base)
+        return red, green, blue
 
     style = rng.choice(["wood", "tiles", "cloth", "stone"])
     if style == "wood":
@@ -318,9 +319,9 @@ def draw(name: str, category: str, kind: str, rng: random.Random) -> bytes:
 
 def near_copy(data: bytes, rng: random.Random) -> bytes:
     """the same picture sent again: made smaller, a little brighter, and saved once more."""
-    with Image.open(io.BytesIO(data)) as img:
+    with Image.open(io.BytesIO(data)) as sent:
         scale = rng.uniform(0.8, 0.95)
-        img = img.convert("RGB").resize((round(img.width * scale), round(img.height * scale)),
+        img = sent.convert("RGB").resize((round(sent.width * scale), round(sent.height * scale)),
                                         Image.Resampling.LANCZOS)
         img = ImageEnhance.Brightness(img).enhance(rng.uniform(1.02, 1.06))
         return _jpeg(img, quality=JPEG_QUALITY - 8)

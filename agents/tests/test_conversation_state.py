@@ -9,7 +9,7 @@ import pytest
 from hivemind_agents import replies
 from hivemind_agents.backend_client import BackendClient, BackendError
 from hivemind_agents.contracts import ChatState, Problem
-from scripted import NO_EXTRA_CHECKS, careful_sheet, draft, issue
+from scripted import draft, issue
 from test_sweep import (cut_off, death, leases_run_out, line_of, missing_item, restart, sweep,  # noqa: F401
                         words_of)
 
@@ -35,8 +35,7 @@ def paid_claim(chat_as, data, model):
 
 
 def read_as(model, *readings) -> None:
-    model.intakes[:] = [draft(issues=readings, sentiment="negative"), NO_EXTRA_CHECKS]
-    model.reconciles[:] = [careful_sheet] * 4
+    model.intakes[:] = [draft(issues=readings, sentiment="negative")]
 
 
 def test_the_state_kept_with_a_reply_is_codes_amounts_and_the_orders_own_names(chat_as, data, model):
@@ -123,7 +122,7 @@ def test_a_reply_about_trouble_on_our_side_keeps_the_question_and_what_the_chat_
         trouble = chat.say(asked["chips"][0]["text"])["message"]
     assert trouble["kind"] == "trouble" and trouble["chips"] == asked["chips"] and state(chat) == before
     read_as(model)
-    model.intakes[:] = [NO_EXTRA_CHECKS]  # the same answer again: read by code, the model is not asked
+    model.intakes[:] = []  # the same answer again: read by code, the model is not asked
     assert chat.say(asked["chips"][0]["text"])["message"]["kind"] != "clarify"
     assert state(chat)[0].order_id == second
 

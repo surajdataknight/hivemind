@@ -1,4 +1,4 @@
-"""the business's rules (c18) and the action gateway (c22), on the seeded test database.
+"""the business's rules and the action gateway, on the seeded test database.
 
 rules: what each kind of claim may get, from what the investigation concluded and the business's own records; every
 rule names active policy text and every active section has a rule.
@@ -8,7 +8,7 @@ event and the decision record are one database step; the decision records of a c
 """
 
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 
 import psycopg
 import pytest
@@ -464,8 +464,8 @@ def test_an_order_being_packed_cannot_be_cancelled_by_support(client, test_db):
 
 
 def test_today_counts_in_the_business_day():
-    start, end = eligibility.ist_day(datetime(2026, 10, 5, 14, 30, tzinfo=timezone.utc))
-    assert start == datetime(2026, 10, 4, 18, 30, tzinfo=timezone.utc) and end - start == timedelta(days=1)
+    start, end = eligibility.ist_day(datetime(2026, 10, 5, 14, 30, tzinfo=UTC))
+    assert start == datetime(2026, 10, 4, 18, 30, tzinfo=UTC) and end - start == timedelta(days=1)
 
 
 @pytest.mark.parametrize("role, table, allowed", [

@@ -14,7 +14,7 @@ from hivemind_agents.live_steps import PartRun, RunSeen
 from hivemind_agents.panel import PanelReader
 from hivemind_agents.relay import Relay
 from hivemind_backend import auth
-from scripted import NO_EXTRA_CHECKS, careful_sheet, draft, faithful_reply, issue
+from scripted import draft, faithful_reply, issue
 
 KEY = "k" * 40
 CHECKS = [["order", "store", "delivery", "history"], ["risk"]]
@@ -44,8 +44,6 @@ def missing_item(chat_as, data, model, part="store_miss", fault_type="missing_it
     line = next(x for x in data.t["orders.order_lines"] if x["order_id"] == fault["order_id"] and x["sku"] == sku)
     words = line["name"].split("(")[0].strip()
     model.intakes.append(draft(issues=[issue("item_missing_or_wrong", order_id=fault["order_id"], items=[words])]))
-    model.intakes.append(NO_EXTRA_CHECKS)
-    model.reconciles.append(careful_sheet)
     chat = chat_as(fault["customer_id"])
     done = chat.say(f"The {words} never came in {fault['order_id']}.", client_msg_id="m-1")
     return chat, done
@@ -69,16 +67,15 @@ def decide(backend_http, rows, case_id: str, body: dict) -> None:
 def test_a_refund_shows_every_part_that_ran_in_order(chat_as, data, model, watched):
     chat, done = missing_item(chat_as, data, model)
     (story,) = watched.stories(chat.conversation_id)
-    assert at(story) == [["identity"], ["guard"], ["guard", "intake"], ["manager"], ["lead"], ["validator"],
-                         ["scheduler"], *CHECKS, ["reconciler"], ["rules"], ["router"], ["planner"], ["gateway"],
-                         ["comm"]]
+    assert at(story) == [["identity"], ["guard"], ["guard", "intake"], ["manager"], ["plan"], ["scheduler"],
+                         *CHECKS, ["reconciler"], ["rules"], ["router"], ["planner"], ["gateway"], ["comm"]]
     assert (story["message_id"], story["running"], story["waits"]) == ("m-1", False, None)
     assert {s["state"] for s in story["steps"]} == {"done"} and all(s["title"] and s["why"] for s in story["steps"])
     assert [s["at"] for s in story["steps"] if s["answers"]] == [["comm"]] and story["steps"][-1]["answers"]
     assert [s["at"] for s in story["steps"] if s["pays"]] == [["gateway"]]
     assert done["message"]["case_id"] in [s["saved"] for s in story["steps"]]
     # an ai cell lights only where a model was asked, and every call is counted
-    assert {cell for s in story["steps"] for cell in s["ai"]} == {"guard", "intake", "lead", "reconciler", "comm"}
+    assert {cell for s in story["steps"] for cell in s["ai"]} == {"guard", "intake", "comm"}
     assert story["asked"] == len(model.calls) + len(model.checked)
 
 
@@ -239,7 +236,7 @@ def test_a_read_outside_a_message_is_not_a_run():
 
 
 def test_every_check_has_its_cell_its_question_and_its_name():
-    assert set(live_words.CELL) == set(investigators.ALL)
+    assert set(live_words.CELL) == set(investigators.CHECKS)
     assert set(live_words.CELL.values()) == set(live_words.NAME) == set(live_words.ASKS)
 
 

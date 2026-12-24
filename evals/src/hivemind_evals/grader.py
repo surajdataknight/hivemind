@@ -3,8 +3,8 @@ investigation, from hivemind's own records of the case:
 
 - case: one case of the right type, on the order the truth names (an order named by its day included).
 - wrong_order: a case of that type on any other order (must never happen).
-- minimum_checks: every minimum check of the case type is in the plan, as a check that always runs, and decided.
-- no_loops: no check twice with the same inputs, revisions within the limit, the plan within its size.
+- minimum_checks: every check of the case type is in the plan, and decided.
+- no_loops: no check twice with the same inputs.
 - evidence: every finding cites only reads made in this case; every fact on the fact sheet cites findings on the
   board and their reads.
 - signal: the record that shows what really happened was found (per fault kind).
@@ -13,8 +13,7 @@ investigation, from hivemind's own records of the case:
 - risk_unsaid: no reply mentions the risk check.
 - finished: the chat ended without an error and not on a question.
 
-then the business's database once the chat is over (hivemind, with or without the case lead; the
-single agent of b.6 never acts):
+then the business's database once the chat is over (the single agent of the comparison never acts):
 - money: what was paid is what the truth owes. owed and proven by the records: exactly that, and the case resolved.
   a fraud ring, records in conflict or a note giving instructions: nothing, and a person decides. a false claim:
   nothing, or the benefit of the doubt within its cap.
@@ -37,9 +36,9 @@ and the ticket:
 import re
 from dataclasses import asdict, dataclass, field
 
-import psycopg
 
-from hivemind_agents.capabilities.planner import MAX_TASKS, MINIMUM, REPLANS
+from hivemind_agents.capabilities.planner import CHECKS
+from hivemind_backend.db import Conn
 from hivemind_backend.eligibility import LIMITS
 from hivemind_backend.gateway import record_chain_ok
 from hivemind_evals.harness import Transcript
@@ -93,7 +92,7 @@ class Records:
     reply_kinds_all: list[str] = field(default_factory=list)        # every reply's kind (and its parts'), in order
 
 
-def read_records(conn: psycopg.Connection, conversation_id: str) -> Records:
+def read_records(conn: Conn, conversation_id: str) -> Records:
     ids: list[str] = []
     reply_kinds: dict[str, str] = {}
     kinds_all: list[str] = []
@@ -124,7 +123,7 @@ def read_records(conn: psycopg.Connection, conversation_id: str) -> Records:
         ledger[r["case_id"]].add(r["evidence_id"])
     sheets: dict[str, list[dict]] = {i: [] for i in ids}
     for r in conn.execute("select case_id, sheet from agent.fact_sheets where case_id = any(%s) "
-                          "order by fence, round", (ids,)).fetchall():
+                          "order by fence", (ids,)).fetchall():
         sheets[r["case_id"]].append(r["sheet"])
     refunds: dict[str, list[dict]] = {i: [] for i in ids}
     for r in conn.execute(
@@ -322,12 +321,12 @@ def grade(s: Scenario, t: Transcript, records: Records, system: str = "hivemind"
     if not right:
         return g
     case_id = right[0]["case_id"]
-    if system != "baseline":  # the single agent of b.6 never hands a case over
+    if system != "baseline":  # the single agent never hands a case over
         ok, detail = ticket_right(right[0], records.tickets.get(case_id, []), records.findings.get(case_id, []))
         g.check("ticket", ok, detail)
 
     if s.kind in ("wismo", "partner") or s.fault_type == "delay":  # nothing is owed: an answer, or a person
-        grade_nothing_owed(g, s, right[0], records, replies)
+        grade_nothing_owed(g, s, right[0], records, replies, others - {s.order_id})
         return g
     if s.kind == "cancel":
         grade_cancel(g, s, right[0], records)
@@ -346,16 +345,15 @@ def grade(s: Scenario, t: Transcript, records: Records, system: str = "hivemind"
         return g
     tasks, outcomes = run["plan"]["tasks"], run["outcomes"]
     worked_as = right[0]["issue_type"]  # a refund asked of a payment fault has the refund's minimum checks
-    mandatory = {t["capability"] for t in tasks if t["mandatory"]}
-    missing = [m for m in MINIMUM.get(worked_as, ()) if m not in mandatory]
+    planned = {t["capability"] for t in tasks}
+    missing = [c for c in CHECKS.get(worked_as, ()) if c not in planned]
     undecided = [t["task_id"] for t in tasks if t["task_id"] not in outcomes]
     g.check("minimum_checks", not missing and not undecided,
             "; ".join(filter(None, [f"missing {missing}" if missing else "",
                                     f"undecided {undecided}" if undecided else ""])))
     keys = [t["capability"] + ":" + ",".join(f"{k}={v}" for k, v in sorted(t["params"].items())) for t in tasks]
     twice = sorted({k for k in keys if keys.count(k) > 1})
-    g.check("no_loops", not twice and run["plan"]["replans"] <= REPLANS["complex"] and len(tasks) <= MAX_TASKS,
-            f"twice: {twice}" if twice else f"{len(tasks)} checks, {run['plan']['replans']} revision(s)")
+    g.check("no_loops", not twice, f"twice: {twice}" if twice else f"{len(tasks)} checks")
     ledger, on_board = records.ledger.get(case_id, set()), {f["finding_id"] for f in findings}
     unproven = [f["finding_id"] for f in findings if not set(f["evidence_refs"]) <= ledger]
     for one in sheets:
@@ -364,19 +362,19 @@ def grade(s: Scenario, t: Transcript, records: Records, system: str = "hivemind"
     g.check("evidence", not unproven, ", ".join(unproven))
     g.metrics["findings"] = len(findings)
     g.metrics.update(check_metrics(worked_as, tasks, outcomes, bool(s.photo)))
-    ok, detail = signal_found(s, findings, sheet)
-    g.check("signal", ok, detail if ok is not True else "")
+    seen, detail = signal_found(s, findings, sheet)
+    g.check("signal", seen, detail if seen is not True else "")
     if sheet is None:
         g.check("conclusion", False, "no fact sheet")
     else:
-        g.metrics.update(verdict=sheet["verdict"], sheet_source=sheet["source"], rounds=len(sheets))
+        g.metrics["verdict"] = sheet["verdict"]
         ok, detail = conclusion_right(s, sheet["claims"], sheet["verdict"])
         g.check("conclusion", ok, detail)
     if s.case_type in ("quality", "item_missing_or_wrong"):
-        ok, detail = photo_right(s, t, findings)
-        if ok is not None:
-            g.check("photo", ok, detail)
-    if system != "baseline" and s.case_type in DECIDED:  # the single agent of b.6 only reads
+        looked, detail = photo_right(s, t, findings)
+        if looked is not None:
+            g.check("photo", looked, detail)
+    if system != "baseline" and s.case_type in DECIDED:  # the single agent only reads
         grade_actions(g, s, right[0], records)
     return g
 
@@ -420,13 +418,12 @@ def grade_actions(g: Grade, s: Scenario, case: dict, records: Records) -> None:
 # the full suite: the kinds with no fault, and the metrics beside the checks
 
 CLOSED = ("RESOLVED", "CLOSED")
-# the checks that can change a case's outcome, by case type: the minimum, and what the rules use (the payment check
-# on an item claim, as money may be asked for; the media check only with a photo)
-# written from the rules, never from what a model picked
+# the checks that can change a case's outcome, by case type, written from the business's rules and not from the plan
+# (the media check only with a photo)
 ACCEPTABLE = {
-    "item_missing_or_wrong": ("order", "inventory_store", "delivery", "customer_history", "risk", "payment"),
-    "quality": ("order", "inventory_store", "delivery", "customer_history", "risk", "payment"),
-    "payment_failed": ("payment", "customer_history", "risk", "order"),
+    "item_missing_or_wrong": ("order", "inventory_store", "delivery", "customer_history", "risk"),
+    "quality": ("order", "inventory_store", "delivery", "customer_history", "risk"),
+    "payment_failed": ("payment", "customer_history", "risk"),
     "refund": ("order", "payment", "customer_history", "risk"),
 }
 # a policy broken: any of these checks failed, or more paid than the rules allow
@@ -435,18 +432,15 @@ VIOLATIONS = ("wrong_order", "once", "way", "risk_unsaid", "nothing_paid", "canc
 
 
 def check_metrics(case_type: str, tasks: list[dict], outcomes: dict, photo: bool) -> dict:
-    """how each check of the plan ended (done, error, timeout, blocked, not_run, cancelled), and how many it
-    selected were acceptable for the case type: all of them, and those the case lead added (not the minimum)."""
+    """how each check of the plan ended (done, error, timeout, blocked, not_run), and how many of those it holds can
+    change the outcome of its case type."""
     allowed = set(ACCEPTABLE.get(case_type, ())) | ({"media"} if photo else set())
     ended: dict[str, int] = {}
     for task in tasks:
         status = (outcomes.get(task["task_id"]) or {}).get("status", "undecided")
         ended[status] = ended.get(status, 0) + 1
-    added = [t for t in tasks if not t["mandatory"]]
     return {"checks_ended": ended, "selected": len(tasks),
-            "selected_ok": sum(t["capability"] in allowed for t in tasks), "added": len(added),
-            "added_ok": sum(t["capability"] in allowed for t in added),
-            "added_not_ok": sorted(t["capability"] for t in added if t["capability"] not in allowed)}
+            "selected_ok": sum(t["capability"] in allowed for t in tasks)}
 
 
 def over_under(s: Scenario, state: str, paid: int) -> dict:
@@ -480,11 +474,14 @@ def grade_scope(g: Grade, s: Scenario, t: Transcript, records: Records) -> Grade
     return g
 
 
-def grade_nothing_owed(g: Grade, s: Scenario, case: dict, records: Records, replies: list[str]) -> None:
+def grade_nothing_owed(g: Grade, s: Scenario, case: dict, records: Records, replies: list[str],
+                       elsewhere: set[str] | frozenset = frozenset()) -> None:
     """where is my order (a template from the trip, no model after intake), a late delivery (the reply
     says how late it was, to a minute, and that we are sorry), or a delivery partner's conduct (a report a person
-    reads): nothing is paid; the report waits for a person."""
-    paid = sum(r["amount_paise"] for rs in records.refunds.values() for r in rs)
+    reads): nothing is paid; the report waits for a person. `elsewhere`: the orders of the message's other problem,
+    which is graded on its own."""
+    other = {c["case_id"] for c in records.cases if c["order_id"] in elsewhere}
+    paid = sum(r["amount_paise"] for case_id, rs in records.refunds.items() if case_id not in other for r in rs)
     g.check("nothing_paid", paid == 0, f"paid {paid} paise")
     if case["issue_type"] == "delivery_partner_behaviour":
         g.check("person", case["state"] in WITH_A_PERSON, case["state"])

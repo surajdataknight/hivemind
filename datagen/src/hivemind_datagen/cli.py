@@ -10,7 +10,8 @@ from hivemind_datagen.generate import SMALL, Config
 def main() -> None:
     parser = argparse.ArgumentParser(prog="hm-seed")
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--small", action="store_true", help="3 days, 60 customers, 130 orders a day, 3 faults per type")
+    parser.add_argument("--small", action="store_true",
+                        help="3 days, 60 customers, 130 orders a day, 3 faults per type")
     parser.add_argument("--db", help="database name (default: POSTGRES_DB)")
     parser.add_argument("--dry-run", action="store_true", help="generate and print counts, load nothing")
     parser.add_argument("--if-empty", action="store_true", help="do nothing when the database already holds orders")

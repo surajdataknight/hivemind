@@ -11,13 +11,13 @@ import pytest
 from psycopg.rows import dict_row
 
 from hivemind_agents import settings, tracing
-from hivemind_agents.capabilities import intake, planner, reconciler
+from hivemind_agents.capabilities import intake, planner
 from hivemind_agents.llm import Completion, ModelRouter
 from hivemind_backend import db
 from hivemind_evals import judge, load, planted, report, scenarios, suite
 from hivemind_evals.customer import CustomerTurn, ScriptedCustomer, build_prompt
 from hivemind_evals.scenarios import opening, short_name
-from scripted import NO_EXTRA_CHECKS, ScriptedModel, careful_sheet, draft, issue, photo_reader
+from scripted import ScriptedModel, draft, issue, photo_reader
 
 pytestmark = pytest.mark.db
 
@@ -49,8 +49,7 @@ def faithful_draft(s) -> dict:
 
 class Oracle(ScriptedModel):
     """the scripted model for a whole run: intake reads each chat's first message as a careful model would (a later
-    message, the answer to a question, with the items named); the case lead adds nothing; the reconciler reads the
-    cross-checks; photos are read by what was drawn."""
+    message, the answer to a question, with the items named), and photos are read by what was drawn."""
 
     def __init__(self, tables):
         super().__init__()
@@ -66,10 +65,6 @@ class Oracle(ScriptedModel):
                 issue(p.case_type, order_id=p.order_id, items=[short_name(i["name"]) for i in p.items])
                 for p in s.parts()])
             self.intakes.insert(0, answer)
-        elif system == planner.SYSTEM:
-            self.intakes.insert(0, NO_EXTRA_CHECKS)
-        elif system == reconciler.SYSTEM:
-            self.reconciles.insert(0, careful_sheet)
         return super().generate(model, system, prompt, temperature, schema, timeout_s, images)
 
 
@@ -106,7 +101,7 @@ def test_the_suite_holds_every_case_type_the_scope_kinds_and_each_persona(suite_
     ss = list(suite_set.values())
     assert len(ss) >= 40 and all(s.seed == test_seed for s in ss)
     types = {t for s in ss for t in s.types}
-    assert set(planner.MINIMUM) | {"where_is_my_order", "cancellation", "delivery_partner_behaviour",
+    assert set(planner.CHECKS) | {"where_is_my_order", "cancellation", "delivery_partner_behaviour",
                                    "offers_coupons", "out_of_scope", "safety"} <= types
     assert {s.persona for s in ss} == set(scenarios.SUITE_PERSONAS)
     assert {s.expect for s in ss if s.kind == "cancel"} == {"cancelled", "person"}
@@ -135,9 +130,9 @@ def test_the_four_seeds_give_at_least_150_scenarios_over_the_eight_case_types():
 
 
 def test_a_scenario_id_names_its_sample_scenario():
-    assert suite.sample_of("s42/missing_item/store_miss/FLT-0004") == "S07"
-    assert suite.sample_of("s43/damaged_item/unclear_photo/FLT-0029") == "S18"  # any variant
-    assert suite.sample_of("s42/pair/FLT-0023+FLT-0024") == "S21"
+    assert suite.sample_of("s42/missing_item/store_miss/FLT-0004") == "a store miss"
+    assert suite.sample_of("s43/damaged_item/unclear_photo/FLT-0029") == "a damaged item"  # any variant
+    assert suite.sample_of("s42/pair/FLT-0023+FLT-0024") == "two problems"
     assert suite.sample_of("s42/missing_item/false_claim/FLT-0006/no_item") is None
     assert suite.sample_of("s42/refund_words/FLT-0013") is None
     assert suite.sample_of("s42/missing_item/rider_handover/FLT-0005") is None
@@ -397,12 +392,11 @@ def test_a_violation_is_a_broken_rule_or_money_paid_beyond_what_is_owed():
 def test_check_selection_counts_only_checks_the_rules_can_use():
     from hivemind_evals.grader import check_metrics
 
-    tasks = [{"task_id": "m1", "capability": "payment", "mandatory": True},
-             {"task_id": "t2", "capability": "delivery", "mandatory": False},
-             {"task_id": "t3", "capability": "order", "mandatory": False}]
+    tasks = [{"task_id": "m1", "capability": "payment"},
+             {"task_id": "t2", "capability": "delivery"}, {"task_id": "t3", "capability": "order"}]
     m = check_metrics("payment_failed", tasks, {"m1": {"status": "done"}, "t2": {"status": "timeout"}}, photo=False)
-    assert m["selected"] == 3 and m["selected_ok"] == 2 and m["added"] == 2 and m["added_ok"] == 1
-    assert m["added_not_ok"] == ["delivery"] and m["checks_ended"] == {"done": 1, "timeout": 1, "undecided": 1}
+    assert m["selected"] == 3 and m["selected_ok"] == 1  # only the payment check
+    assert m["checks_ended"] == {"done": 1, "timeout": 1, "undecided": 1}
 
 
 # the judge and the user's spot-checks
@@ -460,7 +454,6 @@ def test_where_is_my_order_from_three_chats_at_once_asks_no_model(test_db, test_
     result = load.run(seed=test_seed, messages=3, dbname=test_db_name)
     assert result["messages"] == 9 and result["model_calls"] == 0
     assert result["reply_kinds"] == {"order_status": 9} and result["p95"] >= result["p50"] > 0
-
 
 
 @pytest.mark.parametrize("command", [["scenarios"], ["hard-scenarios"], ["photo-scenarios"], ["suite-scenarios"]])

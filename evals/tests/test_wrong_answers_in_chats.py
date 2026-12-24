@@ -1,5 +1,5 @@
 """whole chats in which every model job answers wrong, at random: intake reads the message at random, and each other
-job (the injection check, the case lead, the note reader, the reconciler, the reviewer, the photo reader, the ticket
+job (the injection check, the note reader, the reviewer, the photo reader, the ticket
 summary and risk note, the reply) answers as asked, or with a well-formed answer drawn at random from its own shape,
 or with broken json, or not at all; the reply may lie. whatever they say, code holds the money and the words: nothing
 breaks, an amount a model made up never reaches a reply or a payment, no part is paid twice or above what it cost, no

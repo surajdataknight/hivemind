@@ -2986,6 +2986,118 @@
         }
       }
     },
+    "/v1/tickets/{ticket_id}/words": {
+      "patch": {
+        "tags": [
+          "support"
+        ],
+        "summary": "better words for an open ticket's summary and risk explanation",
+        "operationId": "rewordTicket",
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^TKT-[0-9A-F]{6,10}$",
+              "examples": [
+                "TKT-0123456789"
+              ],
+              "title": "Ticket Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TicketWords"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ticket"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        }
+      }
+    },
     "/v1/tickets/{ticket_id}/events": {
       "post": {
         "tags": [
@@ -7766,6 +7878,42 @@
           "can_cancel"
         ],
         "title": "TicketView"
+      },
+      "TicketWords": {
+        "properties": {
+          "instead_of": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Instead Of",
+            "description": "the summary the ticket has now; a ticket that has another one keeps it"
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Summary"
+          },
+          "risk_explanation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Risk Explanation",
+            "description": "for the executive only"
+          }
+        },
+        "type": "object",
+        "required": [
+          "instead_of",
+          "summary"
+        ],
+        "title": "TicketWords"
       },
       "TripResponse": {
         "properties": {

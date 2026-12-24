@@ -207,7 +207,8 @@ def finding_line(f: Finding, names: dict[str, str]) -> tuple[int, str] | None:
             if facts.get("text_gives_instructions") == "yes":
                 return 9, "Writing in the photo tries to give orders"
             if facts.get("shows") == "line":
-                damage = {"yes": "damage seen", "no": "no damage seen"}.get(facts.get("damage_visible"), "can't tell")
+                seen = facts.get("damage_visible") or ""
+                damage = {"yes": "damage seen", "no": "no damage seen"}.get(seen, "can't tell")
                 return 8, f"Photo: {item}, {damage}"
             return 7, "Photo: " + ("an item not on the order" if facts.get("shows") == "another_product" else "can't "
                                                                                                               "tell")

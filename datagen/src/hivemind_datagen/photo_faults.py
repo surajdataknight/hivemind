@@ -80,6 +80,11 @@ class PhotoFaults(FaultInjector):
         """a quiet line (see FaultInjector), among the perishable lines only when asked."""
         return super().quiet_line(dataclasses.replace(rec, lines=self.perishable(rec)) if perishable else rec)
 
+    def its_line(self, rec: OrderRec, perishable: bool = False) -> dict:
+        line = self.quiet_line(rec, perishable)
+        assert line is not None
+        return line
+
     # photos
 
     def draw(self, sku: str, kind: str) -> bytes:
@@ -129,7 +134,7 @@ class PhotoFaults(FaultInjector):
     def damaged_item__store_damage(self) -> None:
         rec = self.take("damaged_item/store_damage", lambda r: self.quiet_line(r, perishable=True) is not None,
                         proven=False)
-        line = self.quiet_line(rec, perishable=True)
+        line = self.its_line(rec, perishable=True)
         incident = self.gen.add("store_inventory.incidents", {
             "incident_id": self.gen.next_id("INC-", 5), "store_id": rec.store["store_id"], "type": "damaged_stock",
             "sku": line["sku"], "description": self.rng.choice(STORE_DAMAGE_NOTES).format(item=line["name"]),
@@ -141,8 +146,9 @@ class PhotoFaults(FaultInjector):
 
     def damaged_item__transit_damage(self) -> None:
         rec = self.take("damaged_item/transit_damage",
-                        lambda r: r.trip is not None and r.pod is not None and self.perishable(r), proven=False)
+                        lambda r: r.trip is not None and r.pod is not None and bool(self.perishable(r)), proven=False)
         line = self.rng.choice(self.perishable(rec))
+        assert rec.trip is not None  # `take` asked for one
         note = self.gen.add("delivery.partner_notes", {
             "note_id": self.gen.next_id("PN-", 6), "trip_id": rec.trip["trip_id"], "order_id": rec.order["order_id"],
             "text": self.rng.choice(DAMAGE_NOTES).format(item=line["name"].split("(")[0].strip().lower()),
@@ -163,7 +169,7 @@ class PhotoFaults(FaultInjector):
         """the photo another customer sent with an earlier quality claim (a closed case of its own), sent again."""
         source = self.take("damaged_item/reused_photo source", lambda r: True, proven=False)
         rec = self.take("damaged_item/reused_photo",
-                        lambda r: r.order["customer_id"] != source.order["customer_id"] and self.perishable(r),
+                        lambda r: r.order["customer_id"] != source.order["customer_id"] and bool(self.perishable(r)),
                         proven=False)
         source_line = self.rng.choice(source.lines)
         case_id = f"CASE-{self.rng.getrandbits(48):012X}"
@@ -206,7 +212,7 @@ class PhotoFaults(FaultInjector):
 
     def wrong_item__store_wrong_item(self) -> None:
         rec = self.take("wrong_item/store_wrong_item", lambda r: self.quiet_line(r) is not None, proven=False)
-        line = self.quiet_line(rec)
+        line = self.its_line(rec)
         packed = self.other_sku(rec, line)
         for scan in [s for s in rec.scans if s["sku"] == line["sku"]]:
             scan["sku"] = packed
@@ -229,7 +235,7 @@ class PhotoFaults(FaultInjector):
         rec = self.take("fraud_ring/store_miss",
                         lambda r: len(r.lines) >= 2 and self.single_payment(r) and self.quiet_line(r) is not None,
                         self.ring_pool)
-        line = self.quiet_line(rec)
+        line = self.its_line(rec)
         for scan in [s for s in rec.scans if s["sku"] == line["sku"]]:
             rec.scans.remove(scan)
             self.gen.t["store_inventory.pick_pack_scans"].remove(scan)

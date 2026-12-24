@@ -1,4 +1,4 @@
-"""c11 inventory & store investigator: what the dark store's records say about packing the order. plain code over
+"""the inventory & store investigator: what the dark store's records say about packing the order. plain code over
 the pick and pack scans, the stock events and the store's incident log; staff incident notes are free text, so a
 quarantined reader turns each into a label.
 
@@ -13,14 +13,14 @@ from datetime import timedelta
 from hivemind_agents.capabilities import items, quarantined_reader
 from hivemind_agents.capabilities.checking import at, finding, iso, minutes
 from hivemind_agents.capabilities.registry import Capability, CheckInput
-from hivemind_agents.contracts import CheckResult, Task
+from hivemind_agents.contracts import Finding, Task
 
 BEFORE = timedelta(hours=2)   # the window of stock events and incidents read around the order
 AFTER = timedelta(hours=1)
 MAX_SKUS = 6                  # stock events are read per item: the named and unscanned items, at most this many
 
 
-def run(task: Task, check: CheckInput) -> CheckResult:
+def run(task: Task, check: CheckInput) -> list[Finding]:
     order_id = task.params["order_id"]
     backend = check.backend
     order = backend.order(order_id)
@@ -37,7 +37,8 @@ def run(task: Task, check: CheckInput) -> CheckResult:
     missing = {m["sku"]: m for m in scans["missing_scans"]}
     for sku, gap in missing.items():
         found.append(finding(task, check, "store.item_not_scanned",
-                             f"{lines[sku]['name']} has no {gap['expected']} scan at the store.", [scans_ref, order_ref],
+                             f"{lines[sku]['name']} has no {gap['expected']} scan at the store.",
+                             [scans_ref, order_ref],
                              facts={"sku": sku, "line_no": gap["line_no"], "expected": gap["expected"]}))
     packed = {s["sku"]: s for s in scans["scans"] if s["event"] == "packed"}
     for line in named:
@@ -84,7 +85,7 @@ def run(task: Task, check: CheckInput) -> CheckResult:
             facts={"incident_id": incident["incident_id"], "type": incident["type"], "sku": incident["sku"],
                    "at": incident["at"], "note_label": label,
                    "minutes_from_pack": minutes(packed_at, at(incident["at"]))}))
-    return CheckResult(findings=found)
+    return found
 
 
 def _stock_out_before(events: list[dict], packed_at) -> dict | None:

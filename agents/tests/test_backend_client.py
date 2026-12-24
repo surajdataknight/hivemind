@@ -7,7 +7,7 @@ import pytest
 from hivemind_agents import backend_client, replies
 from hivemind_agents.backend_client import (CALL_S, REPEAT_S, WAITS, ActionRefused, BackendClient, BackendError,
                                             NotFound)
-from scripted import NO_EXTRA_CHECKS, careful_sheet, draft, issue
+from scripted import draft, issue
 
 ORDER = "ORD-100001"
 
@@ -192,8 +192,7 @@ def no_waits(monkeypatch):
 def claim(chat, data, model):
     fault = data.fault("missing_item", "store_miss")
     model.intakes += [draft(issues=[issue("item_missing_or_wrong", order_id=fault["order_id"], items=["coriander"])],
-                            sentiment="negative"), NO_EXTRA_CHECKS]
-    model.reconciles.append(careful_sheet)
+                            sentiment="negative")]
     return chat.say(f"The coriander was missing from my order {fault['order_id']}.")
 
 

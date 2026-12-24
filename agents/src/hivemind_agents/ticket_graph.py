@@ -1,4 +1,4 @@
-"""the paused case (c23): a case a person decides waits here, from its ticket to the executive's
+"""the paused case: a case a person decides waits here, from its ticket to the executive's
 decision, and then carries the decision back to the customer.
 
     write -> hand_over -> wait (interrupt) -> carry -> wait   (the executive asked the customer, or the action
@@ -7,12 +7,13 @@ decision, and then carries the decision back to the customer.
 
 one thread per case (thread id: the case id), checkpointed in postgres (the agent schema): after a restart, or in
 another process, the case is picked up where it waited. the state is plain json: ids, the case file, the last event.
-the hand-over is saved before its case goes to a person (`prepare`), and the summary before the ticket is asked for.
+the hand-over is saved before its case goes to a person (`prepare`). its ticket opens with the words code wrote; a
+model writes better ones once the customer has the reply (`reword`).
 a case cut off between two saves (its process died) is carried on from the last one by the sweep (`carry_on`); so is
 a hand-over whose ticket could not be opened, for a day. any other step that went wrong and raised is not.
 
 the executive's decision reaches it as a business event (`ticket.updated`), read by the relay: `resume`. an approval
-is acted on through the action gateway under its own key, with the business checking the records again (s33); a
+is acted on through the action gateway under its own key, with the business checking the records again; a
 refusal reopens the ticket. the executive never chats with the customer: hivemind tells them, in fixed
 words, and an executive's question waits for the customer's answer, which goes to the ticket with no model.
 """
@@ -20,10 +21,12 @@ words, and an executive's question waits for the customer's answer, which goes t
 import random
 import threading
 import time
-from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, TypedDict
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, UTC
+from typing import Any, cast, TypedDict
+from collections.abc import Callable
 
+import psycopg
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
@@ -40,6 +43,8 @@ from hivemind_agents.llm import ModelRouter
 from hivemind_agents.store import ChatStore
 from hivemind_agents.tracing import Tracer, set_output
 
+Pool = ConnectionPool[psycopg.Connection[dict[str, Any]]]  # its rows come as dicts
+
 SETTLES = {"source": "3-5 business days", "wallet": "right away"}
 OPEN_FOR = timedelta(days=1)  # how long a hand-over whose ticket would not open is tried again
 
@@ -55,10 +60,9 @@ class TicketState(TypedDict, total=False):
     reason: str
     case_file: dict
     risk: dict | None
-    ticket_id: str | None
+    ticket_id: str              # once its ticket is open
     summary: str
     explanation: str | None
-    summary_by: str
     event: dict | None          # the business event being carried
     seen: list[str]             # events carried, so one read twice is carried once
     outcome: str | None         # approved, cancelled, rejected, taken_up, asked, refused
@@ -71,7 +75,7 @@ class TicketContext:
     store: ChatStore
     tracer: Tracer
     verifier: IdentityVerifier
-    llm: ModelRouter | None     # none: code writes the summary and the risk explanation
+    llm: ModelRouter | None     # none: the summary and the risk explanation stay as code wrote them
     retry_sleep: Callable[[float], None] = time.sleep
     rng: random.Random = field(default_factory=random.Random)
     lock_for: Callable[[str], threading.Lock] | None = None  # the chat service's lock on a conversation
@@ -102,20 +106,18 @@ Run = Runtime[TicketContext]
 
 
 def write_node(state: TicketState, runtime: Run) -> dict:
-    """c23: the summary and the risk explanation, saved before the ticket is asked for, so a ticket tried again asks
-    no model."""
-    ctx = runtime.context
-    with ctx.tracer.capability("escalation_ticketing", uses_llm=ctx.llm is not None) as span:
+    """the summary and the risk explanation, from code: the customer waits for the ticket, and for no model
+    (`Tickets.reword` asks one once they have the reply)."""
+    risk = state.get("risk")
+    with runtime.context.tracer.capability("escalation_ticketing") as span:
         span.set_attribute("hivemind.case_id", state["case_id"])
-        text, by = escalation.summary(state["case_file"], ctx.llm)
-        explanation, risk_by = escalation.risk_explanation(state.get("risk"), ctx.llm)
-        span.set_attribute("hivemind.ticket.summary_by", by)
-        span.set_attribute("hivemind.ticket.risk_by", risk_by)
-    return {"summary": text, "explanation": explanation, "summary_by": by}
+        span.set_attribute("hivemind.ticket.summary_by", "code")
+        return {"summary": escalation.code_summary(state["case_file"]),
+                "explanation": escalation.code_explanation(risk) if risk is not None else None}
 
 
 def hand_over_node(state: TicketState, runtime: Run) -> dict:
-    """c23: the case with the person (already there: no change), then its ticket; the case's chat is kept for the
+    """the case with the person (already there: no change), then its ticket; the case's chat is kept for the
     answer."""
     ctx = runtime.context
     with ctx.tracer.capability("escalation_ticketing") as span:
@@ -149,6 +151,7 @@ def _record(state: TicketState, decision: dict) -> dict:
 
 def carry_node(state: TicketState, runtime: Run) -> dict:
     ctx, event = runtime.context, state["event"]
+    assert event is not None  # the case is resumed with one
     seen = list(state.get("seen") or [])
     if event["id"] in seen:
         return {"outcome": "seen_before"}
@@ -194,7 +197,7 @@ def _no_money(ctx: TicketContext, state: TicketState, backend: BackendClient, de
 
 
 def _act(ctx: TicketContext, state: TicketState, backend: BackendClient, decision: dict) -> dict:
-    """the approved action, under the approval's own key; the business checks the records again (s33)."""
+    """the approved action, under the approval's own key; the business checks the records again."""
     case_id, approval_id = state["case_id"], decision["approval_id"]
     key = f"{case_id}:approval:{approval_id}"
     backend.move_case(case_id, "ACTIONING", "person_approved")
@@ -243,7 +246,7 @@ def build_ticket_graph(checkpointer: PostgresSaver):
     return graph.compile(checkpointer=checkpointer)
 
 
-def checkpoint_pool(conninfo: str) -> ConnectionPool:
+def checkpoint_pool(conninfo: str) -> Pool:
     """connections for the checkpoints, in the agent schema (the saver names its tables without a schema)."""
     return ConnectionPool(make_conninfo(conninfo, options="-c TimeZone=UTC -c search_path=agent"),
                           kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
@@ -254,7 +257,7 @@ class Tickets:
     """the paused cases of one process: start one when its case goes to a person, resume one when the business says
     the executive decided."""
 
-    def __init__(self, ctx: TicketContext, pool: ConnectionPool):
+    def __init__(self, ctx: TicketContext, pool: Pool):
         self.ctx = ctx
         self.pool = pool
         self.saver = PostgresSaver(pool)
@@ -291,8 +294,8 @@ class Tickets:
             return snapshot.interrupts[0].value
         return None
 
-    def state(self, case_id: str) -> dict:
-        return dict(self.graph.get_state(self.config(case_id)).values)
+    def state(self, case_id: str) -> TicketState:
+        return cast(TicketState, dict(self.graph.get_state(self.config(case_id)).values))
 
     def prepare(self, state: TicketState) -> None:
         """saves the hand-over before its case goes to a person, so the sweep opens its ticket if this process dies
@@ -307,12 +310,10 @@ class Tickets:
         """a prepared case whose run went no further: the sweep may take it."""
         self._end(case_id)
 
-    def start(self, state: TicketState, prepared: bool = False, llm: ModelRouter | None = None) -> dict:
-        """hands the case over (c23) and leaves it waiting; a case already waiting is left as it is. a prepared
-        hand-over goes on from its save. `llm`: the router of the message that handed it over, so the summary's
-        model calls count with that message's."""
+    def start(self, state: TicketState, prepared: bool = False) -> dict:
+        """hands the case over and leaves it waiting; a case already waiting is left as it is. a prepared
+        hand-over goes on from its save."""
         case_id = state["case_id"]
-        ctx = self.ctx if llm is None or self.ctx.llm is None else replace(self.ctx, llm=llm)
         if not prepared:
             self._begin(case_id)
         try:
@@ -322,15 +323,40 @@ class Tickets:
             with self.ctx.tracer.run(state["conversation_id"], state["customer_id"], "") as span:
                 span.set_attribute("hivemind.case_id", case_id)
                 if prepared and self.graph.get_state(self.config(case_id)).next:
-                    self.graph.invoke(None, self.config(case_id), context=ctx)
+                    self.graph.invoke(None, self.config(case_id), context=self.ctx)
                 else:
                     self.graph.invoke({**state, "ticket_id": None, "event": None, "outcome": None},
-                                      self.config(case_id), context=ctx)
+                                      self.config(case_id), context=self.ctx)
         finally:
             self._end(case_id)
         return self.waiting(case_id) or {}
 
-    def resume(self, case_id: str, event: dict) -> dict[str, Any] | None:
+    def reword(self, case_id: str, llm: ModelRouter | None) -> list[dict]:
+        """the open ticket's summary and risk explanation in a model's words instead of code's, for the person who
+        decides. asked when nobody waits: whatever goes wrong, the ticket keeps the words it has. returns the notes of
+        the calls it made (`llm` counts them)."""
+        values = self.state(case_id)
+        if llm is None or not values.get("ticket_id") or not escalation.for_a_model(values["case_file"]):
+            return []
+        with self.ctx.tracer.run(values["conversation_id"], values["customer_id"], "") as run_span:
+            run_span.set_attribute("hivemind.case_id", case_id)
+            run_span.set_attribute("hivemind.ticket.rewords", True)
+            with self.ctx.tracer.capability("escalation_ticketing", uses_llm=True) as span:
+                span.set_attribute("hivemind.case_id", case_id)
+                risk = values.get("risk")
+                text = escalation.summary(values["case_file"], llm)
+                explanation = escalation.risk_explanation(risk, llm) if risk is not None else None
+                span.set_attribute("hivemind.ticket.summary_by", "model" if text else "code")
+                if text or explanation:
+                    try:
+                        self.ctx.backend(values).reword_ticket(values["ticket_id"], {
+                            "instead_of": values["summary"], "summary": text or values["summary"],
+                            "risk_explanation": explanation})
+                    except ActionRefused as exc:  # decided, or handed over again, meanwhile
+                        span.set_attribute("hivemind.ticket.refused", exc.detail[:200])
+            return (self.ctx.tracer.notes.current() or {}).get("calls", [])
+
+    def resume(self, case_id: str, event: dict) -> TicketState | None:
         """carries the executive's decision; none when the case was not waiting (or no longer is)."""
         if self.waiting(case_id) is None:
             return None
@@ -362,7 +388,7 @@ class Tickets:
         if not any(t.error for t in snapshot.tasks):
             return True
         saved = datetime.fromisoformat(snapshot.created_at)
-        return snapshot.next[0] in ("write", "hand_over") and datetime.now(timezone.utc) - saved < OPEN_FOR
+        return snapshot.next[0] in ("write", "hand_over") and datetime.now(UTC) - saved < OPEN_FOR
 
     def carry_on(self, case_id: str) -> bool:
         """carries a cut-off case on from its last save: the step it was in runs again (a ticket is opened once per
@@ -378,6 +404,8 @@ class Tickets:
                 span.set_attribute("hivemind.case_id", case_id)
                 span.set_attribute("hivemind.ticket.carried_on", True)
                 self.graph.invoke(None, self.config(case_id), context=self.ctx)
-            return True
         finally:
             self._end(case_id)
+        if not values.get("ticket_id"):  # its ticket was opened just now
+            self.reword(case_id, self.ctx.llm)
+        return True

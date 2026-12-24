@@ -157,7 +157,7 @@ def read_marks(path: Path) -> dict[int, dict]:
     """item number -> {"empathy": "yes"/"no", "clarity": ...}; a question left blank is left out."""
     marks: dict[int, dict] = {}
     parts = re.split(r"^=== chat (\d+) ===$", path.read_text(encoding="utf-8"), flags=re.M)
-    for number, body in zip(parts[1::2], parts[2::2]):
+    for number, body in zip(parts[1::2], parts[2::2], strict=True):
         got = {q.lower(): ("yes" if v.lower().startswith("y") else "no") for q, v in MARK.findall(body) if v}
         if got:
             marks[int(number)] = got

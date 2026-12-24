@@ -1,4 +1,4 @@
-"""c14 customer history analyst: the customer's support profile over 180 days, as the business counts it from its
+"""the customer history analyst: the customer's support profile over 180 days, as the business counts it from its
 own records: orders, earlier claims by type and how they ended, money refunded, account age.
 plain code. counts only: no transcript or free text of earlier cases reaches any model (data minimisation).
 
@@ -9,7 +9,7 @@ the account, reads as a contradiction.
 
 from hivemind_agents.capabilities.checking import finding, rupees
 from hivemind_agents.capabilities.registry import Capability, CheckInput
-from hivemind_agents.contracts import CheckResult, Task
+from hivemind_agents.contracts import Finding, Task
 
 WINDOW_DAYS = 180
 
@@ -20,7 +20,7 @@ def ratio(claims: int, delivered: int) -> float:
     return round(claims / delivered, 3)
 
 
-def run(task: Task, check: CheckInput) -> CheckResult:
+def run(task: Task, check: CheckInput) -> list[Finding]:
     profile = check.backend.support_profile(WINDOW_DAYS)
     age = profile["account_age_days"]
     facts = {k: v for k, v in profile.items() if k not in ("evidence_id", "customer_id", "since", "window_days")}
@@ -30,8 +30,7 @@ def run(task: Task, check: CheckInput) -> CheckResult:
     claim = (f"{span}: {profile['delivered_orders']} orders delivered, {profile['claims']} earlier "
              f"claims ({profile['claims_last_30_days']} in the last 30 days), {rupees(profile['refunded_paise'])} "
              f"refunded for them; the account is {age} days old.")
-    return CheckResult(findings=[finding(task, check, "history.profile", claim, [profile["evidence_id"]],
-                                         facts=facts)])
+    return [finding(task, check, "history.profile", claim, [profile["evidence_id"]], facts=facts)]
 
 
 CAPABILITY = Capability(

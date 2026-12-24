@@ -12,7 +12,7 @@ import pytest
 from psycopg.rows import dict_row
 
 from hivemind_agents import replies
-from hivemind_agents.capabilities import intake, planner, reconciler
+from hivemind_agents.capabilities import intake
 from hivemind_agents.relay import Relay
 from hivemind_agents.wording import IST, rupees
 from hivemind_backend import auth, db
@@ -21,7 +21,7 @@ from hivemind_evals import harness, scenarios
 from hivemind_evals.customer import CustomerTurn
 from hivemind_evals.grader import COUPON_KIND, WITH_A_PERSON, read_records, ticket_right
 from hivemind_evals.scenarios import opening, short_name
-from scripted import NO_EXTRA_CHECKS, ScriptedModel, careful_sheet, draft, issue, photo_reader
+from scripted import ScriptedModel, draft, issue, photo_reader
 
 pytestmark = pytest.mark.db
 
@@ -103,7 +103,7 @@ def other(data: Shop, s) -> str:
 
 
 class Reader(ScriptedModel):
-    """reads each message as its step says; the case lead adds nothing, the reconciler reads the cross-checks"""
+    """reads each message as its step says"""
 
     def __init__(self, tables):
         super().__init__()
@@ -118,10 +118,6 @@ class Reader(ScriptedModel):
             if self.reading is None:
                 self.unexpected.append(prompt.rsplit('"""', 2)[-2].strip())
             self.intakes.insert(0, self.reading or draft(scope="out_of_scope"))
-        elif system == planner.SYSTEM:
-            self.intakes.insert(0, NO_EXTRA_CHECKS)
-        elif system == reconciler.SYSTEM:
-            self.reconciles.insert(0, careful_sheet)
         return super().generate(model, system, prompt, temperature, schema, timeout_s, images)
 
 
@@ -481,7 +477,7 @@ def test_a_dispute_after_a_photo_proved_it_reads_the_photo_again(chat, data, row
     case = end.only(QUALITY, s.order_id)
     assert end.kinds == ["ask_photo", "refunded", "already_refunded", "waiting_for_person"]
     assert case.paid == [s.owed_paise] and case.state == TO_PERSON
-    sheets = rows("select sheet from agent.fact_sheets where case_id = %s order by fence, round", case.case_id)
+    sheets = rows("select sheet from agent.fact_sheets where case_id = %s order by fence", case.case_id)
     assert len(sheets) == 2 and {c["status"] for r in sheets for c in r["sheet"]["claims"]} == {"corroborated"}
 
 

@@ -1,6 +1,6 @@
 """the customer communicator: the amount, number and date check, and what happens to a reply that fails it."""
 
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 
 import pytest
 
@@ -9,7 +9,7 @@ from hivemind_agents.contracts import PolicySection, PromotionFinding
 from hivemind_agents.llm import LLMUnavailable
 from hivemind_agents.replies import SORRY, with_a_person
 
-UTC = timezone.utc
+UTC = UTC
 TERMS = PolicySection(policy_id="offer_terms/SAVE10", version="ab12cd34", title="10% off up to ₹100",
                       text="10% off the item total, up to ₹100. Minimum cart ₹499. Delivery fee not included.",
                       evidence_ref="ev_offer")

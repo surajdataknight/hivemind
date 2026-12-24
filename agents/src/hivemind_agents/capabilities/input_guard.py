@@ -1,4 +1,4 @@
-"""c2 input guard & pii redactor: finds personal data and replaces it with tokens.
+"""the input guard & pii redactor: finds personal data and replaces it with tokens.
 
 the same value gets the same token for the whole chat (<PHONE_1>), so a model can still follow the text. the
 vault that maps a token back to its value stays in postgres and is never put in a prompt.
@@ -45,12 +45,15 @@ _PAN = re.compile(r"(?i)(?<![a-z0-9])[a-z]{3}[abcfghljpt][a-z]\d{4}[a-z](?![a-z0
 _IFSC = re.compile(r"(?i)(?<![\w-])[a-z]{4}0[a-z0-9]{6}(?![\w-])")
 _ACCOUNT = re.compile(r"(?i)\b(?:a/?c|acc|acct|account)\.?\s*(?:no\.?|number|num|#)?\s*(?:is|:|-)?\s*"
                       r"(\d[\d -]{7,20}\d)")
-_BIRTH = re.compile(r"(?i)\b(?:born(?: on)?|dob|d\.o\.b\.?|date of birth|birthday|birth\s?-?date|b'?-?day)\s*(?:is|:|-|on)?\s*"
+_BIRTH = re.compile(r"(?i)\b(?:born(?: on)?|dob|d\.o\.b\.?|date of birth|birthday|birth\s?-?date|b'?-?day)\s*(?:is|:|"
+                    r"-|on)?\s*"
                     r"(\d{4}[/.-]\d{1,2}[/.-]\d{1,2}|\d{1,2}[/. -]\d{1,2}[/. -]\d{2,4}"
-                    r"|\d{1,2}(?:st|nd|rd|th)?(?:\s+of)?[\s-]+[a-z]{3,9},?[\s-]+\d{2,4}|[a-z]{3,9}\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4})")
+                    r"|\d{1,2}(?:st|nd|rd|th)?(?:\s+of)?[\s-]+[a-z]{3,9},?[\s-]+\d{2,4}|[a-z]{3,9}\s+\d{1,2}(?:st|nd|"
+                    r"rd|th)?,?\s+\d{4})")
 # a run of digits that may be an id: 9 or more digits, alone or in groups (checked in _long_number)
 _DIGITS = re.compile(r"(?<![\w-])(?:\+?\d|\(\+?\d{2,5}\)\s?)[\d -]{7,24}\d(?![\w-])")
-_PHONE_WORD = re.compile(r"(?i)\b(?:call|ring|phone|ph|mob|mobile|cell|contact|whatsapp|reach|number)\b(?:\W+\w+){0,2}\W*$"
+_PHONE_WORD = re.compile(r"(?i)\b(?:call|ring|phone|ph|mob|mobile|cell|contact|whatsapp|reach|"
+                         r"number)\b(?:\W+\w+){0,2}\W*$"
                          r"|^\s*(?:is|was)\s+(?:my|the|our)\s+(?:\w+\s+)?(?:number|no|phone|mobile)\b")
 _NOT_PHONE_WORD = re.compile(r"(?i)\b(?:ref|reference|txn|transaction|utr|payment|upi|order|account|a/c|card|id)\b")
 # any six digits that look like a pincode, but not an order number or an amount
@@ -65,13 +68,16 @@ _ANY_PINCODE = re.compile(r"(?i)(?<!\w)(?<!\d-)(?<!ord-)(?<!₹)(?<!₹ )(?<!rs\
 _NUMBER_WORD = r"(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|double\s+\w+|triple\s+\w+)"
 _SPELLED_PHONE = re.compile(rf"(?i)\b{_NUMBER_WORD}(?:[\s,-]+{_NUMBER_WORD}){{6,}}\b")
 _DOT = r"(?:dot|\[dot\]|\(dot\))"
-_SPELLED_EMAIL = re.compile(rf"(?i)\b[\w.]+(?:\s+{_DOT}\s+\w+)*\s+(?:at|\[at\]|\(at\))\s+\w+(?:\s+{_DOT}\s+[a-z]{{2,}})+\b")
-_STREET_WORD = (r"(?:cross|main|road|rd|street|st|lane|layout|nagar|sector|block|stage|phase|colony|apartments?|enclave|"
+_SPELLED_EMAIL = re.compile(rf"(?i)\b[\w.]+(?:\s+{_DOT}\s+\w+)*\s+(?:at|\[at\]|"
+                            rf"\(at\))\s+\w+(?:\s+{_DOT}\s+[a-z]{{2,}})+\b")
+_STREET_WORD = (r"(?:cross|main|road|rd|street|st|lane|layout|nagar|sector|block|stage|phase|colony|apartments?|"
+                r"enclave|"
                 r"circle|avenue|marg|path|chowk|ganj|zila|bazaa?r|gall?i|peth|pura|puram|halli|wadi|vihar|bagh|kunj|"
                 r"salai|veedhi|nivas|niwas|bhavan|sadan|extension|chawl|mohalla|floor)")
 _HOUSE = re.compile(r"(?i)\b(?:flat|house|h\.?\s?no|door|plot|apartment|apt|room|villa|block|tower|wing)\b\.?"
                     r"\s*(?:no\.?|number|#)?\s*[-:]?\s*\w*\d[\w/-]*|#\s?\d{1,4}[a-z]?\b")
-_FLAT_ID = re.compile(r"\b[A-Za-z]-?\d{1,4}[A-Za-z]?(?=\s*,)")  # "C-476, Kaul Apartments": only with an address after it
+# "C-476, Kaul Apartments": only with an address after it
+_FLAT_ID = re.compile(r"\b[A-Za-z]-?\d{1,4}[A-Za-z]?(?=\s*,)")
 _STREET = re.compile(rf"(?i)\b\d+\w*\s+(?:[a-z][\w.]*\s+){{0,3}}{_STREET_WORD}\b")
 # "15/992, Chatterjee Street": a house number, a comma, and a street
 _HOUSE_COMMA = re.compile(rf"(?i)(?<![\w/.-])\d{{1,5}}(?:/\d{{1,5}})?[a-z]?\s*[,\n]\s*(?:[a-z][\w.']*\s+){{0,3}}"
@@ -84,11 +90,13 @@ _ADDRESS_CUE = re.compile(r"(?i)\b(?:address(?:\s+is)?|deliver(?:ed)?(?:\s+it)?\
 _HOUSE_NUMBER = re.compile(r"\d{1,5}(?:/\d{1,5})?[A-Za-z]?")
 _PIECE = re.compile(r"\s*[,\n]\s*([^,.!?\n]{1,60})")
 _PIECE_NUMBER = re.compile(r"\s*\d{1,5}(?:/\d{1,5})?[A-Za-z]?\s*")  # "flat 4B, 00/79, ...": another house number
-_ADDRESS_PART = re.compile(rf"(?i)\b(?:{_STREET_WORD}|society|residency|towers?|heights|bengaluru|bangalore|mumbai|delhi|"
+_ADDRESS_PART = re.compile(rf"(?i)\b(?:{_STREET_WORD}|society|residency|towers?|heights|bengaluru|bangalore|mumbai|"
+                           rf"delhi|"
                            r"chennai|hyderabad|pune|kolkata|gurgaon|noida)\b|\b\d{6}\b")
 _PLACE_NAME = re.compile(r"\s*[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?(?:\s*-?\s*\d{6})?\s*")
 _NAME_CUE = re.compile(r"(?:\b(?:[Ii]'?m|[Ii] am|[Mm]y name is|[Nn]ame is|[Nn]ame:|[Nn]ame\s*-|[Nn]ame|[Tt]his is|"
-                       r"[Rr]egards|[Rr]e?gds|[Tt]hanks|[Tt]hx|[Cc]heers|[Ii]t'?s\s+me|[Cc]ontact\s+person)\s*[,:-]?\s+)([A-Z][a-z]+(?:[ \t]+[A-Z][a-z]+){0,2})(?![A-Za-z])")
+                       r"[Rr]egards|[Rr]e?gds|[Tt]hanks|[Tt]hx|[Cc]heers|[Ii]t'?s\s+me|"
+                       r"[Cc]ontact\s+person)\s*[,:-]?\s+)([A-Z][a-z]+(?:[ \t]+[A-Z][a-z]+){0,2})(?![A-Za-z])")
 _RELATION = (r"(?:wife|husband|son|daughter|brother|sister|mother|mom|mum|father|dad|friend|neighbou?r|colleague|uncle|"
              r"aunt|aunty|cousin|maid|cook|driver|roommate|flatmate|landlord|tenant|nephew|niece|grandmother|"
              r"grandfather|grandma|grandpa)")
@@ -98,8 +106,11 @@ _NAME_LOWER = re.compile(r"(?i:\b(?:my\s+name\s+is|name\s+is|name\s*[:-]|contact
                          r"regards\s*[,:-]?|re?gds\s*[,:-]?))[ \t]*"
                          r"([a-z]+(?:[ \t]+[a-z]+){0,2})")
 _PERSON_CUE = re.compile(rf"(?:\b[Mm]y\s+{_RELATION}|\b[Oo]ur\s+{_RELATION}|\b(?:received|collected|taken|signed|"
-                         r"accepted|ordered|placed|booked|paid)\s+by|\bdelivered\s+to|\bin\s+the\s+name\s+of|\b[Aa]ccount\s+holder:?|\b(?:given|gave\s+it|handed(?:\s+it)?(?:\s+over)?)\s+to|\b(?:[Tt]ell|[Aa]sk|"
-                         r"[Nn]amed|[Cc]alled|[Cc]ustomer)|\b(?:[Mm]r|[Mm]rs|[Mm]s|[Dd]r|[Ss]hri|[Ss]mt|[Ss]ri)\.?|\b(?:rider|"
+                         r"accepted|ordered|placed|booked|paid)\s+by|\bdelivered\s+to|\bin\s+the\s+name\s+of|"
+                         r"\b[Aa]ccount\s+holder:?|\b(?:given|gave\s+it|handed(?:\s+it)?(?:\s+over)?)\s+to|"
+                         r"\b(?:[Tt]ell|[Aa]sk|"
+                         r"[Nn]amed|[Cc]alled|[Cc]ustomer)|\b(?:[Mm]r|[Mm]rs|[Mm]s|[Dd]r|[Ss]hri|[Ss]mt|[Ss]ri)\.?|"
+                         r"\b(?:rider|"
                          r"delivery\s+(?:boy|guy|man|person|partner|executive|agent)|agent|executive)),?\s+"
                          r"([A-Z][a-z]+(?:[ \t]+[A-Z][a-z]+){0,2})(?![A-Za-z])")
 # lowercase words that come before a surname-like word without being a name ("with sharma ji")
@@ -117,11 +128,13 @@ yet ji bhai didi bhaiya anna akka saab sahab mr mrs ms dr shri smt sri
 # capitalised words that follow a cue without being a name
 _NOT_NAMES = {
     "A", "About", "Again", "Also", "Always", "An", "Angry", "Annoyed", "Asking", "At", "Back", "Calling", "Charged",
-    "Care", "Confused", "Customer", "Disappointed", "Done", "English", "Expecting", "Facing", "Fed", "Fine", "Frustrated", "From",
+    "Care", "Confused", "Customer", "Disappointed", "Done", "English", "Expecting", "Facing", "Fed", "Fine",
+    "Frustrated", "From",
     "Getting", "Glad", "Going", "Good", "Grateful", "Happy", "Having", "Hello", "Here", "Hey", "Hi", "HiveMart",
     "HiveMind", "Hoping", "Hungry", "In", "Just", "Looking", "Mad", "Missing", "Never", "Not", "Now", "Ok", "Okay",
     "On", "Order", "Ordered", "Please", "Really", "Refund", "Reporting", "Requesting", "Sad", "Shocked", "So",
-    "Service", "Shop", "Sorry", "Still", "Store", "Support", "Supposed", "Sure", "Talking", "Team", "Telling", "Thank", "Thankful", "Thanks", "The", "Tired",
+    "Service", "Shop", "Sorry", "Still", "Store", "Support", "Supposed", "Sure", "Talking", "Team", "Telling", "Thank",
+    "Thankful", "Thanks", "The", "Tired",
     "Trying", "Unhappy", "Upset", "Very", "Waiting", "Writing", "Your",
     # after "delivered to", "the customer": places at the door and plain verbs are not names
     "Block", "Door", "Flat", "Front", "Gate", "Had", "Has", "Is", "Lobby", "Main", "Reception", "Security", "Tower",
@@ -335,6 +348,10 @@ def _only_words(value: str, words: set[str]) -> bool:
     return bool(found) and all(w in words for w in found)
 
 
+def _swapped(swap: Callable[[str, str], str], kind: str) -> Callable[[re.Match], str]:
+    return lambda match: swap(kind, match.group(0))
+
+
 def _with_finds(original: str, text: str, finds: list, vault: PiiVault, swap: Callable[[str, str], str],
                 keep: Callable[[], set[str]] | None) -> str:
     """the patterns' text with every part of a model's find that no token hides yet hidden too. a find made only of
@@ -345,8 +362,7 @@ def _with_finds(original: str, text: str, finds: list, vault: PiiVault, swap: Ca
         for find in sorted(finds, key=lambda f: f.start - f.end):
             value = original[find.start:find.end].strip(_EDGE)
             if value and not _only_words(value, words):
-                text = re.sub(rf"(?<![\w<]){re.escape(value)}(?![\w>])", lambda m, k=find.kind: swap(k, m.group(0)),
-                              text)
+                text = re.sub(rf"(?<![\w<]){re.escape(value)}(?![\w>])", _swapped(swap, find.kind), text)
         return text
     parts = []  # (start, end, find): within one piece of the original no token hides
     for find in finds:
@@ -396,7 +412,7 @@ def guard(text: str, vault: PiiVault, known: Known = (), finder: Finder | None =
 
     # the customer's own details first, longest first, so a name is not cut into its first name
     for kind, value in sorted({(k, v) for k, v in known if v}, key=lambda kv: -len(kv[1])):
-        text = re.sub(rf"(?i)(?<!\w){re.escape(value)}(?!\w)", lambda m, k=kind: swap(k, m.group(0)), text)
+        text = re.sub(rf"(?i)(?<!\w){re.escape(value)}(?!\w)", _swapped(swap, kind), text)
 
     def card(match: re.Match) -> str:
         digits = re.sub(r"\D", "", match.group(0))

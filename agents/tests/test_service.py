@@ -56,15 +56,16 @@ def test_a_chat_over_the_api(api, backend_http, data, model):
     conversation_id = opened["conversation_id"]
 
     events = events_of(send(api, headers, conversation_id, "where is my order"))
-    assert [e["type"] for e in events] == ["done"]  # a template reply arrives whole
-    assert order["order_id"] in events[0]["message"]["text"] and events[0]["llm_calls"] == 0
+    assert [e["type"] for e in events] == ["progress", "done"]  # taken up at once; a template reply arrives whole
+    assert events[0]["text"] == "Reading your message"
+    assert order["order_id"] in events[1]["message"]["text"] and events[1]["llm_calls"] == 0
 
     attempt = data.sole_attempt("cart below minimum", code="SAVE10")
     headers = signed_in(backend_http, attempt["customer_id"])
     conversation_id = api.post("/v1/conversations", headers=headers).json()["conversation_id"]
     model.intakes.append(draft(issues=[issue("offers_coupons", coupon_code="SAVE10")]))
     events = events_of(send(api, headers, conversation_id, "SAVE10 did not apply to my order"))
-    assert [e["type"] for e in events][-1] == "done" and events[0]["type"] == "token" and len(events) >= 3
+    assert [e["type"] for e in events][-1] == "done" and events[1]["type"] == "token" and len(events) >= 4
     said = "".join(e["text"] for e in events if e["type"] == "token").strip()
     assert said == events[-1]["message"]["text"] and "₹499" in said
 
@@ -80,6 +81,7 @@ def test_a_button_press_over_the_api(api, backend_http, data):
     events = events_of(send(api, headers, conversation_id, "Where is my order?",
                             intent={"case_type": "where_is_my_order"}))
     assert events[-1]["message"]["kind"] == "order_status"
+    assert "Reading your message" not in {e.get("text") for e in events}  # a button has no words to read
 
 
 def test_the_api_refuses_before_any_work(api, backend_http, data):

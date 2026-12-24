@@ -10,13 +10,14 @@ together, and what a part found is known only when it ends.
 """
 
 import json
+from collections.abc import Set
 from dataclasses import dataclass, field, replace
 from typing import Any
 
 from pydantic import ValidationError
 
 from hivemind_agents import live_words as words
-from hivemind_agents.capabilities.planner import MINIMUM
+from hivemind_agents.capabilities.planner import CHECKS
 from hivemind_agents.capabilities.resolver import WALLET
 from hivemind_agents.contracts import Finding
 from hivemind_agents.live_words import CASE, CELL, NAME, listed, many, number, short
@@ -26,9 +27,12 @@ ALWAYS, WORDS, AI, FOUND, PERSON = ("Always goes this way", "The customer's word
                                     "The findings decided", "A person decides")
 WITH_A_PERSON = ("AWAITING_HUMAN", "ESCALATED")
 BOARD_LINES = 7
+TICKET = "Ticket"
+BY_CODE = "Code wrote the summary. "
+BY_AN_AI = "An AI wrote the summary from the case file, once the customer had their answer. "
 BUSY = {  # what a part is doing, shown until it is done
     "identity": "First, who is asking?", "guard": "Hiding private details", "intake": "Reading the message",
-    "manager": "Opening the case", "lead": "Planning the checks", "scheduler": "Starting the checks",
+    "manager": "Opening the case", "plan": "Listing the checks", "scheduler": "Starting the checks",
     "reconciler": "Adding up what was found", "rules": "Working out what the rules allow",
     "router": "Who may say yes?", "planner": "Choosing how to put it right", "reviewer": "Getting a second opinion",
     "gateway": "Making the change", "ticket": "Writing the case file", "comm": "Writing the answer",
@@ -72,9 +76,10 @@ class RunSeen:
     ticket_error: bool = False     # a ticket could not be opened; it is tried again
     failed: bool = False           # the run broke off with no reply
     case_id: str | None = None     # the first case its reply was about
+    rewords: bool = False          # it only puts an open ticket in better words, after the reply
 
 
-def tell(runs: list[RunSeen], moved_on: set[str] = frozenset()) -> tuple[list[dict], str | None]:
+def tell(runs: list[RunSeen], moved_on: Set[str] = frozenset()) -> tuple[list[dict], str | None]:
     """(the story's steps, who it waits for: person, customer or none). `moved_on`: cases that a later message of the
     chat carries on."""
     teller = _Teller(moved_on)
@@ -84,7 +89,7 @@ def tell(runs: list[RunSeen], moved_on: set[str] = frozenset()) -> tuple[list[di
 
 
 class _Teller:
-    def __init__(self, moved_on: set[str]):
+    def __init__(self, moved_on: Set[str]):
         self.moved_on = moved_on
         self.steps: list[dict] = []
         self.with_person: list[str] = []  # the cases a person has to decide now
@@ -101,10 +106,8 @@ class _Teller:
         self.ran: set[str] = set()         # the checks of this case that ran
         self.findings: list[Finding] = []
         self.names: dict[str, str] = {}    # sku -> the order line's name
-        self.sheet: dict = {}
         self.rules: dict = {}
         self.no_answer: list[str] = []     # checks that did not finish
-        self.stopped_early = False
 
     # a step
 
@@ -124,7 +127,7 @@ class _Teller:
         step = {"id": f"{self.prefix}.{self.count}", "at": at, "state": state, "title": title, "why": why,
                 "detail": detail, "by": by, "asks": [], "unused": [], "saved": "", "head": "", "board": [], "also": [],
                 "ai": [], "person": False, "pays": False, "answers": False,
-                "ms": ((max(p.ended for p in parts) - min(p.started for p in parts)) // 1_000_000
+                "ms": ((max(p.ended or 0 for p in parts) - min(p.started for p in parts)) // 1_000_000
                        if parts and ended else None),
                 **more}
         self.steps.append(step)
@@ -140,6 +143,9 @@ class _Teller:
     def run(self, n: int, run: RunSeen) -> None:
         self.prefix, self.count, first, self.run_case = f"r{n}", 0, len(self.steps), run.case_id
         self.problems = 0
+        if run.rewords:
+            self._reworded(run)
+            return
         self._new_problem({})
         groups = _grouped(run.parts)
         for i, group in enumerate(groups):
@@ -377,7 +383,7 @@ class _Teller:
         self.add(["promo"], parts, title,
                  "A coupon has fixed terms, so code can compare them with the order. No AI judges it.",
                  detail, head=code, board=board if outcome else [],
-                 unused=[["lead", "a coupon always takes the same two looks, so there is nothing to plan"]])
+                 unused=[["plan", "a coupon always takes the same two looks"]])
 
     def _policy(self, parts: list[PartRun], settled: bool, after: list) -> None:
         refs = parts[0].output() or []
@@ -387,65 +393,29 @@ class _Teller:
                  f"Used: {listed([str(r).split('@')[0].replace('_', ' ') for r in refs])}." if refs else "",
                  saved=", ".join(map(str, refs)))
 
-    # the full path: plan, checks, what they add up to
+    # the full path: the checks, and what they add up to
 
     def _plan(self, parts: list[PartRun], settled: bool, after: list) -> None:
-        part, before = parts[0], self.plan
-        plan = part.output()
-        again = bool(before)
-        if plan:
-            self.plan, self.scheduled = plan, False
-        tasks = plan.get("tasks") or []
-        refused = [(d[0], d[1]) for d in plan.get("dropped") or [] if d not in (before.get("dropped") or [])]
-        known = {t["task_id"] for t in before.get("tasks") or []}
-        added = [t for t in tasks if not t["mandatory"] and t["task_id"] not in known]
-        names = listed([_check(t) for t in added])
-        must = [t for t in tasks if t["mandatory"]]
+        plan = parts[0].output()
+        self.plan, self.scheduled = plan, False
         what = CASE.get(self.issue.get("case_type", ""), "this problem")
-        quoted = next((t["reason"].strip().rstrip(".") for t in added if t.get("reason")), "")
+        if plan.get("missing"):
+            self.add(["plan"], parts, "The checks can't all run",
+                     "Without them, HiveMind would be guessing, so a person takes the case.",
+                     saved="; ".join(plan["missing"]))
+            return
+        tasks = plan.get("tasks") or []
         planned = {CELL.get(t["capability"]) for t in tasks}
-        unused = [[cell, why] for cell, why in (("media", "no photo was sent"), ("payment",
-                                                                                 "the AI did not ask for it"),
-                                                ("promo", "no coupon in this problem")) if cell not in planned]
-        if again:
-            asked = listed([_check({"capability": a.partition(": ")[0]}) for a in self.sheet.get("follow_ups") or []])
-            title = f"One more round: {names}" if added else "The plan stays as it was"
-            why = ("The findings did not settle it yet, and this may." if added else
-                   f"{words.first_up(asked or 'one more check')} was asked for, but " +
-                   (f"code refused it: {refused[0][1]}." if refused else
-                    "the AI added none." if part.answered else "no new plan came back."))
-            detail = f"The AI adds {names} to the plan." if added else "HiveMind goes on with what it has."
-            by, unused = AI, []
-        elif plan and plan.get("missing"):
-            title, by = "The must-run checks can't all run", ALWAYS
-            why, detail, unused = "Without them, HiveMind would be guessing, so a person takes the case.", "", []
-        elif part.answered and plan.get("source") == "planner":
-            title, by = "An AI plans the checks, and only plans", AI
-            detail = f"{number(len(must))} checks always run for {what}. " + (f"The AI adds {names}." if added else
-                                                                                  "The AI adds none.")
-            why = (f"It added {names}: \u201c{quoted}\u201d." if quoted else f"It added {names} to the {len(must)} "
-                                                                             f"must-run checks."
-                   if added else f"The {len(must)} must-run checks already cover {what}, so it added none.")
-        else:
-            title, by = "The must-run checks run on their own", ALWAYS
-            why = "No usable plan came from the AI, and these checks never depend on it."
-            detail = f"{number(len(must))} checks always run for {what}."
-        self.add(["lead"], parts, title, why, detail, by, ai=self.ai("lead", part), unused=unused)
-        if part.ended and not part.failed and not (again and not added):
-            self.add(["validator"], [], "Code checks the plan before anything runs",
-                     "An AI wrote this plan, and an AI can be wrong." if part.answered else "Every plan is checked, "
-                                                                                            "the "
-                     "must-run checks included.",
-                     (f"Accepted: {many(len(tasks), 'check')}, no loops." if not plan.get("missing") else "Not "
-                                                                                                          "accepted.")
-                     + (f" Refused: {many(len(refused), 'check')} ({refused[0][1]})." if refused else ""),
-                     unused=[["ticket", "if a must-run check could not run, a person would take the case"]]
-                     if not plan.get("missing") else [], saved="; ".join(f"{a}: {b}" for a, b in refused))
+        self.add(["plan"], parts, f"{number(len(tasks))} checks for {what}",
+                 "Every case of this kind gets the same checks, so no AI can leave one out.",
+                 f"They are {listed([_check(t) for t in tasks])}." if tasks else "",
+                 unused=[[cell, why] for cell, why in (("media", "no photo was sent"),
+                                                       ("payment", "the problem is not about a payment"),
+                                                       ("store", "no item is in question"),
+                                                       ("promo", "no coupon in this problem")) if cell not in planned])
 
     def _schedule(self, parts: list[PartRun], settled: bool, after: list) -> None:
         """the scheduler runs after every wave; it is a step of its own when it starts a plan, or stops one."""
-        part = parts[-1]
-        self.stopped_early = self.stopped_early or bool(part.get("plan.stop_condition_met"))
         stopped = next((p.get("plan.stopped") for p in parts if p.get("plan.stopped")), None)
         if stopped:
             self.add(["scheduler"], parts, "The checks stop here",
@@ -455,9 +425,8 @@ class _Teller:
         if self.scheduled or not self.plan:
             return
         self.scheduled = True
-        tasks = [t for t in self.plan.get("tasks") or [] if t["capability"] not in self.ran]
-        ids = {t["task_id"] for t in tasks}
-        wait = [t for t in tasks if set(t["depends_on"]) & ids]
+        tasks = self.plan.get("tasks") or []
+        wait = [t for t in tasks if t["depends_on"]]
         ready = [t for t in tasks if t not in wait]
         if not ready:
             return
@@ -474,7 +443,10 @@ class _Teller:
 
     def _wave(self, parts: list[PartRun], settled: bool, after: list) -> None:
         tasks = {t["task_id"]: t for t in self.plan.get("tasks") or []}
-        at, failed, ai, rows = [], [], [], []
+        at: list[str] = []
+        failed: list[str] = []
+        ai: list[str] = []
+        out_rows: list[dict] = []
         for part in parts:
             check = part.name.removeprefix("check ")
             cell = CELL.get(check, check)
@@ -484,24 +456,20 @@ class _Teller:
             out = part.output()
             if part.ended and out.get("status", "done") != "done":
                 failed.append(cell)
-            rows += out.get("findings") or []
+            out_rows += out.get("findings") or []
         self.no_answer += failed
-        new = [f for f in map(_finding, rows) if f is not None]
+        new = [f for f in map(_finding, out_rows) if f is not None]
         for f in new:
             if f.type == "order.status":
                 self.names.update({line["sku"]: line["name"] for line in f.facts.get("lines", [])})
         self.findings += new
         mine = [t for t in tasks.values() if CELL.get(t["capability"]) in at]
-        extra = [t for t in mine if not t["mandatory"]]
-        by = (ALWAYS if not extra else AI if len(extra) == len(mine) else
-              f"The rules chose {len(mine) - len(extra)}, the AI added {listed([_check(t) for t in extra])}")
         claim = listed([short(x["name"]) for f in self.findings if f.type == "order.claimed_lines"
                         for x in f.facts.get("lines", [])]) or CASE.get(self.issue.get("case_type", ""), "this problem")
         risk = next((f for f in new if f.type == "risk.assessment"), None)
         silent = f" No answer from {listed([NAME.get(c, c) for c in failed])}." if failed else ""
-        unused: list = []
         if at == ["risk"]:
-            band = {"elevated": "raised"}.get(risk.facts.get("band"), risk.facts.get("band")) if risk else None
+            band = {"elevated": "raised"}.get(risk.facts["band"], risk.facts["band"]) if risk else None
             title = "Now the risk check can run"
             before = {d for t in mine for d in t["depends_on"]}
             needed = [what for check, what in (("customer_history", "the past claims"), ("order",
@@ -521,7 +489,7 @@ class _Teller:
             title = f"{number(len(at))} parts look at the same moment"
             why = f"Each one answers a different question about {claim}, and none has to wait for another."
             detail = "Each one only reads, and posts what it found on the case board with its proof."
-        self.add(at, parts, title, why, detail + silent, by, ai=ai, also=["progress"], unused=unused,
+        self.add(at, parts, title, why, detail + silent, ai=ai, also=["progress"],
                  asks=[[c, words.ASKS[c]] for c in at if c in words.ASKS] if len(at) > 1 else [],
                  head="Case board", board=self._board())
 
@@ -543,46 +511,32 @@ class _Teller:
         return [r[2] for r in kept]
 
     def _reconcile(self, parts: list[PartRun], settled: bool, after: list) -> None:
-        part, sheet = parts[0], parts[0].output()
-        if sheet:
-            self.sheet = sheet
+        sheet = parts[0].output()
         claims = sheet.get("claims") or []
         kind = next((f.facts.get("claim") for f in self.findings if f.type == "order.claimed_lines"), "missing")
-        proven = {"damaged": "damaged, proven", "wrong_item": "wrong item, proven"}.get(kind, "missing, proven")
+        proven = {"damaged": "damaged, proven", "wrong_item": "wrong item, proven"}.get(kind or "", "missing, proven")
         state = {"corroborated": proven, "contradicted": "the records say otherwise",
                  "uncorroborated": "can't be proven either way"}
         rows = [(short(c["about"]) if c.get("sku") else "The claim",
                  state.get(c["status"], c["status"]) if c.get("sku") or c["status"] != "corroborated" else "proven")
                 for c in claims]
-        unused = [[CELL.get(t["capability"], t["capability"]), "no longer needed: the findings already agreed"]
-                  for t in self.plan.get("tasks") or [] if self.stopped_early and t["capability"] not in self.ran]
-        asks = sheet.get("follow_ups") or []
         conflict = next((c.get("why") for c in sheet.get("contradictions") or []), None)
-        by = AI if sheet.get("source") == "reconciler" else ALWAYS
-        done = len(self.ran)
-        if sheet and by == ALWAYS:
-            title = "The findings are only listed, not judged"
-            why = "No AI answered here, and HiveMind does not guess, so a person will decide."
-        elif asks:
-            title = "The records disagree" if conflict else "Something is still open"
-            check = _check({"capability": asks[0].partition(": ")[0]})
-            why = f"{words.first_up(check)} might settle it, so it is asked for."
+        if self.no_answer:
+            title = "Not every check gave an answer"
+            why = "HiveMind does not guess at what is missing, so a person will decide."
         elif conflict:
             title, why = "The records disagree", f"{words.first_up(words.conflict(str(conflict))).rstrip('.')}."
         else:
             title = "What do the findings add up to?"
-            why = f"{number(done)} checks have answered, but nothing has said yet what the answers add up to."
-            if not (sheet.get("gaps") or []):
-                unused.append(["lead", "would plan one more round, if something were still open"])
-            else:
-                unused.append(["lead", "would plan one more round, if another check could settle it. None can"])
+            why = (f"{number(len(self.ran))} checks have answered. Fixed rules put the answers side by side; no AI "
+                   "judges them.")
         detail = " ".join(f"{name}: {what}." for name, what in rows[:4]) or (
             "No finding settles the claim." if sheet else "")
         board = [x for name, what in rows[:3] for x in (_line(name, strong=True), _line(what))]
         if len(rows) > 3:
             board.append(_line(f"and {len(rows) - 3} more"))
-        self.add(["reconciler"], parts, title, why, detail, by, ai=self.ai("reconciler", part), head="Fact sheet",
-                 board=board, unused=unused, saved=sheet.get("note") or "")
+        self.add(["reconciler"], parts, title, why, detail, FOUND, head="Fact sheet", board=board,
+                 saved=sheet.get("note") or "")
 
     # deciding and acting
 
@@ -629,10 +583,10 @@ class _Teller:
             "auto": ("HiveMind may settle this one alone", "No second look and no person is needed.",
                      [["reviewer", "only if the risk is raised or the records disagree"],
                       ["ticket", "only if a rule asks for a person"]], "HiveMind may act alone"),
-            "review": ("A second AI has to agree first", "Nothing is paid until it has looked.",
+            "review": ("An independent AI has to agree first", "Nothing is paid until it has looked.",
                        [["ticket", "only if the second look says no"]], "A second look first"),
             "person": ("So it goes to a person", "The customer is told so in neutral words.",
-                       [["reviewer", "a second AI can't overrule this"], ["gateway", "nothing may be paid yet"]],
+                       [["reviewer", "it can't overrule this"], ["gateway", "nothing may be paid yet"]],
                        "A person must decide"),
             "nothing_owed": ("There is nothing to pay or change", "The decision is kept with its reason.",
                              [["gateway", "there is nothing to pay"]], "Nothing to do"),
@@ -666,13 +620,13 @@ class _Teller:
     def _review(self, parts: list[PartRun], settled: bool, after: list) -> None:
         part, review = parts[0], parts[0].output()
         outcome = review.get("outcome")
-        title = {"approved": "The second AI agrees",
-                 "revised_then_approved": "The second AI agrees, after one correction",
-                 "to_a_person": "The second AI does not agree, so a person decides"}.get(outcome or "", "")
+        title = {"approved": "The independent AI agrees",
+                 "revised_then_approved": "The independent AI agrees, after one correction",
+                 "to_a_person": "The independent AI does not agree, so a person decides"}.get(outcome or "", "")
         gate = list(dict.fromkeys(words.route_reason(str(g)) for g in review.get("gate") or []))
         self.add(["reviewer"], parts, title,
                  f"It was asked because {listed(gate)}." if gate else "Risky cases get a second look.",
-                 "It saw the facts and the plan, not the first AI's thinking. "
+                 "It saw the facts, the rules and the payment, not the customer's words. "
                  f"{many(len(review.get('rounds') or []), 'look')}.",
                  AI, ai=self.ai("reviewer", part), saved=review.get("why") or "", head="Second look",
                  board=[_line("Agreed" if outcome != "to_a_person" else "A person must decide",
@@ -728,7 +682,6 @@ class _Teller:
         case_id = next((p.get("case_id") for p in parts if p.get("case_id")), None)
         reason = next((p.get("ticket.reason") for p in parts if p.get("ticket.reason")), None)
         kind = next((p.get("reply.kind") for p in parts if p.get("reply.kind")), None)
-        ai = self.ai("ticket", *parts)
         summarised = any(p.get("ticket.summary_by") for p in parts)
         if reason is None and kind is None and all(p.ended for p in parts) and not summarised:
             if parts[0].get("case.not_waiting"):
@@ -759,13 +712,22 @@ class _Teller:
         opened = any(p.get("ticket_id") for p in parts)
         unread = (reason or kind) in ("safety", "legal", "unread")
         self.add(["ticket"], parts, "The whole case file goes to a person", _handed(reason or kind),
-                 ("An AI wrote the summary from the case file. " if ai else "Code wrote the summary. ") +
+                 BY_CODE +
                  ("The customer's own words go with it." if unread else "The facts, the reason and a suggested next "
                                                                         "step are on "
                   "one ticket, so the customer never has to explain it again."),
-                 FOUND, ai=ai, head="Ticket", saved=str(reason or kind or ""), done=opened or settled,
+                 FOUND, head=TICKET, saved=str(reason or kind or ""), done=opened or settled,
                  board=[_line("The customer's words")] + ([] if unread else [_line("What the records show")]) +
                  [_line("A suggested next step")])
+
+    def _reworded(self, run: RunSeen) -> None:
+        """an open ticket put in better words once the customer had the reply: told in the step that opened it."""
+        opened = next((s for s in reversed(self.steps) if s["at"] == ["ticket"] and s["head"] == TICKET), None)
+        if opened is None or not any(p.asked for p in run.parts):
+            return
+        opened["ai"] = ["ticket"]
+        if any(p.get("ticket.summary_by") == "model" for p in run.parts):
+            opened["detail"] = opened["detail"].replace(BY_CODE, BY_AN_AI)
 
     def _decided(self, part: PartRun) -> None:
         """a person's decision, carried back: the decision, the action it allows, and what the customer is told."""
@@ -914,7 +876,7 @@ def _grouped(parts: list[PartRun]) -> list[tuple[str, list[PartRun]]]:
 
 _KIND = {"session_identity_verifier": "identity", "input_guard": "guard", "case_manager": "case",
          "order_status": "status",
-         "promotions_investigator": "coupon", "policy_knowledge_provider": "policy", "case_lead": "plan",
+         "promotions_investigator": "coupon", "policy_knowledge_provider": "policy", "check_planner": "plan",
          "scheduler": "schedule", "evidence_reconciler": "reconcile", "policy_eligibility_engine": "rules",
          "approval_router": "route", "resolution_planner": "propose", "independent_reviewer": "review",
          "action_gateway": "act", "escalation_ticketing": "ticket", "customer_communicator": "write",
@@ -971,17 +933,17 @@ def _path(kind: str) -> tuple[str, list]:
     short_path = ["The short path", "only for simple questions, such as \u201cwhere is my order?\u201d"]
     if kind == "where_is_my_order":
         return ("It is a question, not a claim: nothing to prove and nothing to pay.",
-                [["lead", "there is nothing to plan"], ["rules", "no money is involved"]])
+                [["plan", "there is nothing to check"], ["rules", "no money is involved"]])
     if kind == "offers_coupons":
         return ("A coupon has written terms, so it only needs two looks: the order and the terms.",
-                [["lead", "there is nothing to plan"]])
+                [["plan", "the two looks are always the same"]])
     if kind == "cancellation":
         return ("Only one thing matters: has the store started packing? So no checks are planned.",
-                [["lead", "there is nothing to investigate"]])
+                [["plan", "there is nothing to investigate"]])
     if kind == "delivery_partner_behaviour":
         return ("How someone behaved is for a person to judge, so it goes to a person.",
-                [["lead", "no record could settle it"], ["gateway", "no money comes from a report"]])
-    if kind in MINIMUM:
+                [["plan", "no record could settle it"], ["gateway", "no money comes from a report"]])
+    if kind in CHECKS:
         return {"item_missing_or_wrong": "A missing item needs proof, so it takes the full path.",
                 "quality": "A damaged item needs proof, so it takes the full path.",
                 "refund": "Money back needs proof that it is owed, so it takes the full path.",

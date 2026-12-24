@@ -1,5 +1,5 @@
-"""the dag scheduler's limits on one check (c7): its own time limit within the case's clock, a timeout retried for
-reads, the stop signal that cancels a check, a check's info requests, and a check given up on adding no proof."""
+"""the dag scheduler's limits on one check: its own time limit within the case's clock, a timeout retried for
+reads, and a check given up on adding no proof."""
 
 import random
 import threading
@@ -10,15 +10,14 @@ import pytest
 from hivemind_agents import scheduler
 from hivemind_agents.backend_client import BackendClient, BackendError
 from hivemind_agents.capabilities.registry import Capability, CheckInput
-from hivemind_agents.contracts import CaseRef, CheckResult, Finding, InfoRequest, Task
+from hivemind_agents.contracts import CaseRef, Finding, Task
 
 CASE = CaseRef(case_id="CASE-1", case_type="item_missing_or_wrong", order_id="ORD-100001", state="INVESTIGATING",
                opened=False)
 
 
 def task(i: int = 1) -> Task:
-    return Task(task_id=f"t{i}", capability="order", params={"order_id": "ORD-100001"}, depends_on=[],
-                mandatory=False)
+    return Task(task_id=f"t{i}", capability="order", params={"order_id": "ORD-100001"}, depends_on=[])
 
 
 def capability(run, read_only=True) -> Capability:
@@ -35,10 +34,10 @@ def check_input() -> CheckInput:
     return CheckInput(case=CASE, backend=None)
 
 
-def run(run_fn, *, read_only=True, seconds=0.2, stop=None, waits=None):
+def run(run_fn, *, read_only=True, seconds=0.2, waits=None):
     return scheduler.run_task(task(), capability(run_fn, read_only), check_input(),
                               (waits if waits is not None else []).append, random.Random(0),
-                              deadline=lambda: seconds, stop=stop)
+                              deadline=lambda: seconds)
 
 
 def hang(t, check):
@@ -110,50 +109,7 @@ def test_the_default_time_limit_is_eight_seconds():
     assert scheduler.TASK_SECONDS == 8.0
 
 
-# the stop signal
-
-
-def test_the_stop_signal_cancels_a_check_that_is_running():
-    stop = threading.Event()
-    threading.Timer(0.1, stop.set).start()
-    began = time.monotonic()
-    outcome = run(hang, seconds=5, stop=stop)
-    assert outcome.status == "cancelled" and outcome.error == "the stop condition was met"
-    assert time.monotonic() - began < 1
-
-
-def test_a_check_cancelled_before_it_starts_is_never_run():
-    stop = threading.Event()
-    stop.set()
-    calls = []
-    outcome = run(lambda t, c: calls.append(1) or [], stop=stop)
-    assert (outcome.status, outcome.attempts, calls) == ("cancelled", 0, [])
-
-
-def test_a_cancelled_check_is_not_tried_again():
-    stop = threading.Event()
-    threading.Timer(0.05, stop.set).start()
-    waits = []
-    outcome = run(hang, seconds=5, stop=stop, waits=waits)
-    assert outcome.status == "cancelled" and outcome.attempts == 1 and waits == []
-
-
-# what a check returns
-
-
-def test_a_check_may_ask_for_another_check():
-    def asks(t, check):
-        return CheckResult(findings=[finding(t)], info_requests=[InfoRequest(capability="delivery",
-                                                                             reason="bags at handover")])
-
-    outcome = run(asks)
-    assert outcome.status == "done" and len(outcome.findings) == 1
-    assert [r.capability for r in outcome.info_requests] == ["delivery"]
-
-
-def test_a_check_may_still_return_only_its_findings():
-    outcome = run(lambda t, c: [finding(t)])
-    assert outcome.status == "done" and outcome.info_requests == []
+# what a check raises
 
 
 def test_a_bug_inside_the_checks_thread_is_raised_in_the_scheduler():

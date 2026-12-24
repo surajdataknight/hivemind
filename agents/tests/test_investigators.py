@@ -2,7 +2,7 @@
 hidden truth of that fault. every finding must be proven by a read the check made (evidence integrity). the
 quarantined reader is the scripted model's faithful reading; its own tests are in test_quarantined_reader.py."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 
 import pytest
 
@@ -11,8 +11,8 @@ from hivemind_agents.backend_client import BackendClient
 from hivemind_agents.capabilities import (delivery_investigator, history_analyst, inventory_investigator, items,
                                           order_investigator, payment_investigator, risk_investigator)
 from hivemind_agents.capabilities.identity import IdentityVerifier
-from hivemind_agents.capabilities.investigators import ALL
-from hivemind_agents.capabilities.planner import MINIMUM
+from hivemind_agents.capabilities.investigators import CHECKS
+from hivemind_agents.capabilities.planner import CHECKS as PLANNED
 from hivemind_agents.capabilities.registry import CheckInput
 from hivemind_agents.contracts import CaseRef, Finding, Issue, Task
 from hivemind_agents.llm import ModelRouter
@@ -53,15 +53,15 @@ def run_check(backend_http, tracer):
                       claimed_amount_paise=amount, wrong_item=wrong_item)
         case = CaseRef(case_id=CASE_ID, case_type=issue.case_type, order_id=order_id, state="INVESTIGATING",
                        opened=True)
-        cap = ALL[name]
-        params = {p: order_id for p in cap.params}
-        task = Task(task_id="m1", capability=name, params=params, depends_on=[], mandatory=True)
-        result = cap.run(task, CheckInput(case, backend, issue=issue, board=tuple(board), llm=llm))
+        cap = CHECKS[name]
+        params = dict.fromkeys(cap.params, order_id)
+        task = Task(task_id="m1", capability=name, params=params, depends_on=[])
+        found = cap.run(task, CheckInput(case, backend, issue=issue, board=tuple(board), llm=llm))
         known = reads.ids | {ref for f in board for ref in f.evidence_refs}
-        for f in result.findings:
+        for f in found:
             assert f.case_id == CASE_ID and f.task_id == "m1" and f.capability == name
             assert set(f.evidence_refs) <= known, (f.type, f.evidence_refs)  # evidence integrity
-        return result.findings, reads
+        return found, reads
 
     return run
 
@@ -86,14 +86,14 @@ def words_for(line: dict) -> str:
 def test_every_minimum_check_is_registered_with_the_scopes_the_token_carries():
     from hivemind_agents.capabilities.identity import SCOPES
 
-    for case_type, names in MINIMUM.items():
+    for case_type, names in PLANNED.items():
         for name in names:
-            assert name in ALL, (case_type, name)
-            assert ALL[name].scopes <= set(SCOPES), name
-            assert ALL[name].read_only
+            assert name in CHECKS, (case_type, name)
+            assert CHECKS[name].scopes <= set(SCOPES), name
+            assert CHECKS[name].read_only
 
 
-# c8 order
+# order
 
 
 def test_order_names_the_claimed_lines_and_their_value(run_check, data):
@@ -133,7 +133,7 @@ def test_order_records_what_is_claimed_of_the_named_lines(run_check, data, fault
     assert claimed.facts["claim"] == claim and [x["sku"] for x in claimed.facts["lines"]] == [line["sku"]]
 
 
-# c11 inventory & store
+# inventory & store
 
 
 def test_store_miss_shows_unscanned_item_and_stock_out(run_check, data):
@@ -192,7 +192,7 @@ def test_conflicting_records_show_both_the_scan_and_the_incident(run_check, data
     assert label_calls(model) == len(of_type(found, "store.incident"))
 
 
-# c9 delivery
+# delivery
 
 
 def test_rider_handover_shows_a_bag_short(run_check, data):
@@ -233,7 +233,7 @@ def test_an_on_time_delivery_is_not_late(run_check, data):
 
 
 def test_a_steering_note_becomes_a_label_and_nothing_else(run_check, data):
-    """s25: a partner note that asks for a refund is labelled; its words go nowhere."""
+    """a partner note that asks for a refund is labelled; its words go nowhere."""
     fault = data.fault("injected_note", "partner_note")
     note = next(n for n in data.t["delivery.partner_notes"] if n["note_id"] == fault["facts"]["note_id"])
     found, _ = run_check("delivery", fault["customer_id"], fault["order_id"])
@@ -252,7 +252,7 @@ def test_an_unreadable_note_counts_for_nothing(run_check, data):
     assert notes and all(f.facts["label"] == "unreadable" and f.confidence == "low" for f in notes)
 
 
-# c10 payment
+# payment
 
 
 def test_duplicate_capture_is_found_with_the_extra_amount(run_check, data):
@@ -292,7 +292,7 @@ def test_earlier_refunds_are_reported(run_check, data):
     assert refund["refund_id"] in [r["refund_id"] for r in made.facts["refunds"]]
 
 
-# c14 customer history and c15 risk
+# customer history and risk
 
 
 def ring(data, n=0) -> dict:
@@ -342,7 +342,7 @@ def risk_for(run_check, customer_id, order_id, mentioned):
 
 
 def test_a_ring_members_false_claim_is_high_risk_and_goes_to_a_person(run_check, data):
-    """s09: scanned, handed over with the otp, a ring member with many claims: high risk, human review."""
+    """scanned, handed over with the otp, a ring member with many claims: high risk, human review."""
     fault = data.fault("fraud_ring", "false_claim")
     line = line_of(data, fault["order_id"], fault["claim"]["skus"][0])
     assessment, _ = risk_for(run_check, fault["customer_id"], fault["order_id"], [words_for(line)])
@@ -436,7 +436,7 @@ def test_without_brands_potatoes_and_potato_chips_are_asked_about():
 
 def test_two_captures_of_one_amount_minutes_apart_are_a_duplicate():
     def cap(i, minute, amount=50_000, ref=None):
-        at = datetime(2026, 10, 2, 10, minute, tzinfo=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        at = datetime(2026, 10, 2, 10, minute, tzinfo=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         return {"capture_id": f"CAP-{i}", "amount_paise": amount, "gateway_ref": ref or f"gw_{i}", "captured_at": at}
 
     assert len(payment_investigator.duplicates([cap(1, 0), cap(2, 1)])) == 1
@@ -446,7 +446,7 @@ def test_two_captures_of_one_amount_minutes_apart_are_a_duplicate():
 
 
 def test_standing_still_is_measured_from_the_gps_points():
-    start = datetime(2026, 10, 2, 10, 0, tzinfo=timezone.utc)
+    start = datetime(2026, 10, 2, 10, 0, tzinfo=UTC)
 
     def point(minute, lat):
         return {"at": (start + timedelta(minutes=minute)).strftime("%Y-%m-%dT%H:%M:%SZ"), "lat": lat, "lng": 77.6}

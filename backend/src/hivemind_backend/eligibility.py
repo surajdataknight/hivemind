@@ -15,7 +15,7 @@ import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-import psycopg
+from hivemind_backend.db import Conn, found
 
 IST = timezone(timedelta(hours=5, minutes=30))
 WINDOW_DAYS = 180
@@ -88,34 +88,34 @@ def ist_day(now: datetime) -> tuple[datetime, datetime]:
 # what the records hold
 
 
-def claims_profile(conn: psycopg.Connection, customer_id: str, now: datetime) -> dict:
+def claims_profile(conn: Conn, customer_id: str, now: datetime) -> dict:
     """earlier claims and delivered orders in 180 days, counted as the support profile counts them."""
     since = now - timedelta(days=WINDOW_DAYS)
-    delivered = conn.execute(
+    delivered = found(conn.execute(
         "select count(*) filter (where status = 'DELIVERED') as n from orders.orders where customer_id = %s "
-        "and placed_at >= %s", (customer_id, since)).fetchone()["n"]
-    claims = conn.execute(
+        "and placed_at >= %s", (customer_id, since)).fetchone())["n"]
+    claims = found(conn.execute(
         "select count(*) as n from support.cases where customer_id = %s and issue_type = any(%s) and created_at >= %s "
-        "and state in ('RESOLVED', 'CLOSED')", (customer_id, list(CLAIM_TYPES), since)).fetchone()["n"]
+        "and state in ('RESOLVED', 'CLOSED')", (customer_id, list(CLAIM_TYPES), since)).fetchone())["n"]
     ratio = (claims / delivered) if delivered else (1.0 if claims else 0.0)
     return {"earlier_claims": claims, "delivered_orders": delivered, "claim_ratio": round(ratio, 3)}
 
 
-def usage_today(conn: psycopg.Connection, customer_id: str, now: datetime) -> dict:
+def usage_today(conn: Conn, customer_id: str, now: datetime) -> dict:
     """money refunded today (the business's day, ist): benefit of doubt and claim refunds made alone for this
     customer, and every refund made alone for anyone."""
     start, end = ist_day(now)
-    row = conn.execute(
+    row = found(conn.execute(
         "select coalesce(sum(p.amount_paise) filter (where r.customer_id = %(c)s and p.basis = 'benefit_of_doubt'), 0) "
         "as bod, coalesce(sum(p.amount_paise) filter (where r.customer_id = %(c)s and r.route = 'auto' and p.basis in "
         "('proven', 'benefit_of_doubt')), 0) as mine, coalesce(sum(p.amount_paise) filter (where r.route = 'auto'), 0) "
         "as everyone from refunds_wallet.refunds r join refunds_wallet.refund_parts p using (refund_id) "
-        "where r.created_at >= %(s)s and r.created_at < %(e)s", {"c": customer_id, "s": start, "e": end}).fetchone()
+        "where r.created_at >= %(s)s and r.created_at < %(e)s", {"c": customer_id, "s": start, "e": end}).fetchone())
     return {"bod_today_paise": int(row["bod"]), "auto_today_paise": int(row["mine"]),
             "global_auto_today_paise": int(row["everyone"])}
 
 
-def refunded_parts(conn: psycopg.Connection, order_id: str) -> dict[str, dict]:
+def refunded_parts(conn: Conn, order_id: str) -> dict[str, dict]:
     rows = conn.execute(
         "select p.part, p.amount_paise, r.refund_id, r.case_id, r.destination, r.created_at "
         "from refunds_wallet.refund_parts p join refunds_wallet.refunds r using (refund_id) where p.order_id = %s",
@@ -123,17 +123,17 @@ def refunded_parts(conn: psycopg.Connection, order_id: str) -> dict[str, dict]:
     return {r["part"]: r for r in rows}
 
 
-def paid_for_order(conn: psycopg.Connection, order_id: str) -> int:
+def paid_for_order(conn: Conn, order_id: str) -> int:
     """what the customer paid for the order and has not had back: captures less refunds already made."""
-    captured = conn.execute(
+    captured = found(conn.execute(
         "select coalesce(sum(c.amount_paise), 0) as n from payments.captures c join payments.payment_intents i "
-        "using (intent_id) where i.order_id = %s", (order_id,)).fetchone()["n"]
-    refunded = conn.execute("select coalesce(sum(amount_paise), 0) as n from refunds_wallet.refunds "
-                            "where order_id = %s", (order_id,)).fetchone()["n"]
+        "using (intent_id) where i.order_id = %s", (order_id,)).fetchone())["n"]
+    refunded = found(conn.execute("select coalesce(sum(amount_paise), 0) as n from refunds_wallet.refunds "
+                                  "where order_id = %s", (order_id,)).fetchone())["n"]
     return int(captured) - int(refunded)
 
 
-def extra_captures(conn: psycopg.Connection, order_id: str) -> dict[str, int]:
+def extra_captures(conn: Conn, order_id: str) -> dict[str, int]:
     """capture id -> amount, for each capture that repeats an earlier one: the same amount within minutes, under
     another gateway reference (the business's own rule for a duplicate)."""
     captures = conn.execute(
@@ -154,7 +154,7 @@ def extra_captures(conn: psycopg.Connection, order_id: str) -> dict[str, int]:
     return extra
 
 
-def failed_debits(conn: psycopg.Connection, order_id: str) -> dict[str, int]:
+def failed_debits(conn: Conn, order_id: str) -> dict[str, int]:
     """intent id -> amount, for each failed attempt the bank debited and never gave back."""
     rows = conn.execute(
         "select i.intent_id, "
@@ -166,7 +166,7 @@ def failed_debits(conn: psycopg.Connection, order_id: str) -> dict[str, int]:
     return {r["intent_id"]: int(r["debited"]) for r in rows if r["debited"] and not r["reversed"]}
 
 
-def policy_versions(conn: psycopg.Connection) -> dict[str, str]:
+def policy_versions(conn: Conn) -> dict[str, str]:
     return {r["policy_id"]: f"{r['policy_id']}@{r['version']}" for r in conn.execute(
         "select policy_id, version from policy.sections where active").fetchall()}
 
@@ -175,7 +175,7 @@ def policy_versions(conn: psycopg.Connection) -> dict[str, str]:
 
 
 class Decider:
-    def __init__(self, conn: psycopg.Connection, case: dict, now: datetime):
+    def __init__(self, conn: Conn, case: dict, now: datetime):
         self.conn, self.case, self.now = conn, case, now
         self.versions = policy_versions(conn)
         self.parts: list[dict] = []
@@ -190,7 +190,7 @@ class Decider:
         return row
 
 
-def evaluate(conn: psycopg.Connection, case: dict, claims: list[Claim], risk_band: str | None,
+def evaluate(conn: Conn, case: dict, claims: list[Claim], risk_band: str | None,
              records_conflict: bool, verdict: str | None, now: datetime) -> dict:
     """the eligibility of one case: a row per part with its outcome (remedy, person or nothing_owed), and for a
     remedy its kind, allowed types, the most it may be, its basis and whether support may make it alone."""
@@ -206,6 +206,7 @@ def evaluate(conn: psycopg.Connection, case: dict, claims: list[Claim], risk_ban
     if order is None and issue != "where_is_my_order":
         d.add("order", "person", "item.records_unclear", "no_order_on_the_case")
     elif issue == "cancellation":
+        assert order is not None  # said above
         _cancellation(d, order["status"], paid)
     elif issue == "quality":
         _items(d, claims, risk_band, unclear, profile, usage, paid, rules="quality")

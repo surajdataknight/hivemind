@@ -1,8 +1,11 @@
 """the chat service: takes one customer message, runs the case graph, stores both sides, and reports events.
 
-events, in order: `progress` (a check started or finished, in fixed words, c25), `token` (a checked piece of the
-reply), `replace` (the reply so far is replaced by this text), then exactly one `done` with the stored reply. the text in events is for the customer's eyes, with their own
-personal data put back; what is stored and traced keeps the tokens.
+events, in order: `progress` (the message is being read, or a check started or finished, in fixed words), `token`
+(a checked piece of the reply), `replace` (the reply so far is replaced by this text), then exactly one `done` with the
+stored reply. the text in events is for the customer's eyes, with their own personal data put back; what is stored and
+traced keeps the tokens.
+
+a ticket the message opened gets a model's words after `done`, when the chat is free again: nobody waits for them.
 
 a message whose run was cut off (its process died) is run again by the sweep (sweep.py, `run_again`), and so is one
 case of a message whose kept action the business later refused (`work_case_again`); nobody waits on their events,
@@ -10,9 +13,11 @@ and the chat screen finds the reply when it looks for new messages.
 """
 
 import copy
+import logging
 import threading
-from dataclasses import dataclass
-from typing import Any, Callable
+from dataclasses import dataclass, field
+from typing import cast
+from collections.abc import Callable, Set
 from uuid import uuid4
 
 from hivemind_agents import conversation, replies
@@ -21,16 +26,17 @@ from hivemind_agents.capabilities.identity import IdentityVerifier, NotSignedIn
 from hivemind_agents.capabilities.input_guard import MAX_MESSAGE_CHARS, Finder, PiiVault, guard, known_details
 from hivemind_agents.capabilities.intake import HISTORY_TURNS, PHOTO_TYPES, photo_sent
 from hivemind_agents.case_store import CaseStore
-from hivemind_agents.contracts import Chip, IntentHint, Reply
-from hivemind_agents.capabilities import reconciler
-from hivemind_agents.graph import (NO_TICKET, RECURSION_LIMIT, TO_A_PERSON, RunContext, StopJudge, build_graph,
-                                   photos_left)
+from hivemind_agents.contracts import Chip, IntentHint, Reply, RunState
+from hivemind_agents.graph import RECURSION_LIMIT, build_graph
 from hivemind_agents.llm import LLMUnavailable, ModelRouter
+from hivemind_agents.nodes.run import RunContext, photos_left
+from hivemind_agents.nodes.special_cases import NO_TICKET, TO_A_PERSON
 from hivemind_agents.store import ChatStore
-from hivemind_agents.ticket_graph import Tickets
+from hivemind_agents.ticket_graph import Tickets, TicketState
 from hivemind_agents.tracing import Tracer, set_output
 
 Emit = Callable[[dict], None]
+log = logging.getLogger("hivemind_agents")
 
 
 class NotYours(Exception):
@@ -48,11 +54,19 @@ class Deps:
     store: ChatStore
     tracer: Tracer
     verifier: IdentityVerifier
-    stop_judge: StopJudge | None = reconciler.stop_judge  # c17's stop judge; none: every planned check runs
-    case_lead: bool = True  # false: the minimum plan only (an evaluation run)
     reviewer: bool = True  # false: gated cases are acted on without the reviewer (an evaluation run)
-    tickets: Tickets | None = None  # the paused cases (c23, 5.3); none: a case for a person gets no ticket
+    tickets: Tickets | None = None  # the paused cases (ticket_graph.py); none: a case for a person gets no ticket
     finder: Finder | None = None  # the guard's local models (pii_finder); none: the patterns alone
+
+
+@dataclass
+class Ran:
+    """a message's run once its reply is out: the `done` event, and what its tickets' better words need."""
+
+    done: dict
+    conversation_id: str = ""
+    llm: ModelRouter | None = None
+    opened: list[str] = field(default_factory=list)  # the cases whose ticket the run opened
 
 
 def _paid(meta: dict) -> list[dict]:
@@ -125,9 +139,30 @@ class ChatService:
         if not lock.acquire(blocking=False):
             raise Busy(conversation_id)
         try:
-            return self._handle(session_token, conversation_id, text, client_msg_id, hint, emit, photos or [])
+            ran = self._handle(session_token, conversation_id, text, client_msg_id, hint, emit, photos or [])
         finally:
             lock.release()
+        return self._word_tickets(ran)
+
+    def _word_tickets(self, ran: Ran) -> dict:
+        """the tickets the run opened, put in better words by a model now that the customer has the reply. the calls
+        count with the message's own; whatever goes wrong here, a ticket keeps the words code wrote."""
+        if self.deps.tickets is None or ran.llm is None or not ran.opened:
+            return ran.done
+        before, made = (ran.llm.calls, ran.llm.tokens), []
+        for case_id in ran.opened:
+            try:
+                made += self.deps.tickets.reword(case_id, ran.llm)
+            except Exception:  # noqa: BLE001
+                log.exception("the ticket of case %s keeps the words code wrote", case_id)
+        if ran.llm.calls == before[0]:
+            return ran.done
+        try:
+            self.deps.store.add_calls(ran.conversation_id, ran.done["message"]["seq"], ran.llm.calls - before[0],
+                                      ran.llm.tokens - before[1], made)
+        except Exception:  # noqa: BLE001
+            log.exception("the calls of the tickets of chat %s are not in its saved counts", ran.conversation_id)
+        return {**ran.done, "llm_calls": ran.llm.calls, "llm_tokens": ran.llm.tokens}
 
     def run_again(self, conversation_id: str, seq: int) -> dict | None:
         """runs a customer's message again from the start, when its first run was cut off (its process died) and it
@@ -149,10 +184,11 @@ class ChatService:
             vault = store.load_vault(conversation_id)
             meta = sent["meta"]
             hint = IntentHint(**meta["hint"]) if meta.get("hint") else None
-            return self._run(conversation_id, customer_id, session_id, vault, vault.restore(sent["text"]),
-                             sent["client_msg_id"], hint, lambda event: None, meta.get("photo_ids", []), kept=seq)
+            ran = self._run(conversation_id, customer_id, session_id, vault, vault.restore(sent["text"]),
+                            sent["client_msg_id"], hint, lambda event: None, meta.get("photo_ids", []), kept=seq)
         finally:
             lock.release()
+        return self._word_tickets(ran)
 
     def work_case_again(self, conversation_id: str, seq: int, hint: IntentHint) -> dict:
         """works one case again from the start for the customer's message `seq`, as a button press for it would (no
@@ -160,11 +196,13 @@ class ChatService:
         message's photos come along only for a problem they are looked at for: the customer heard of them already."""
         store = self.deps.store
         sent = store.message(conversation_id, seq)
+        assert sent is not None  # the caller read it from this chat
         customer_id, session_id = store.started_by(conversation_id)
         vault = store.load_vault(conversation_id)
         photos = sent["meta"].get("photo_ids", []) if hint.case_type in PHOTO_TYPES else []
-        return self._run(conversation_id, customer_id, session_id, vault, vault.restore(sent["text"]),
-                         sent["client_msg_id"], hint, lambda event: None, photos, kept=seq)
+        return self._word_tickets(self._run(conversation_id, customer_id, session_id, vault,
+                                            vault.restore(sent["text"]), sent["client_msg_id"], hint,
+                                            lambda event: None, photos, kept=seq))
 
     def upload_photo(self, session_token: str, conversation_id: str, content_type: str, data_base64: str) -> dict:
         """a photo the customer sends: the business keeps it (cleaned to its pixels) and gives its id, which goes
@@ -182,18 +220,17 @@ class ChatService:
 
     lock_for = _lock
 
-    def _hand_over(self, handovers: list[dict], span, prepared: set[str] = frozenset(), llm: ModelRouter | None = None
+    def _hand_over(self, handovers: list[dict], span, prepared: Set[str] = frozenset()
                    ) -> tuple[dict[str, str], list[str]]:
         """opens the ticket of each case the run handed to a person, outside the run (ticket_graph); (the tickets by
-        case, the cases whose ticket could not be opened). `prepared`: the cases whose hand-over the run saved.
-        `llm`: the run's router: the tickets' model calls are the message's."""
+        case, the cases whose ticket could not be opened). `prepared`: the cases whose hand-over the run saved."""
         opened, failed = {}, []
         for handover in handovers:
             if self.deps.tickets is None:
                 failed.append(handover["case_id"])
                 continue
             try:
-                waiting = self.deps.tickets.start(handover, prepared=handover["case_id"] in prepared, llm=llm)
+                waiting = self.deps.tickets.start(cast(TicketState, handover), prepared=handover["case_id"] in prepared)
                 opened[handover["case_id"]] = waiting["ticket_id"]
             except Exception as exc:  # the reply still goes out; the sweep tries the saved hand-over again
                 span.set_attribute("hivemind.ticket.error", f"{handover['case_id']}: {type(exc).__name__}: {exc}"[:300])
@@ -201,7 +238,7 @@ class ChatService:
         return opened, failed
 
     def _handle(self, session_token: str, conversation_id: str, text: str, client_msg_id: str,
-                hint: IntentHint | None, emit: Emit, photos: list[str]) -> dict:
+                hint: IntentHint | None, emit: Emit, photos: list[str]) -> Ran:
         store = self.deps.store
         customer_id, session_id = self.who(session_token)
         vault = store.load_vault(conversation_id)
@@ -213,12 +250,12 @@ class ChatService:
                 raise Busy(conversation_id)
             done = {"type": "done", "message": self._shown(reply_row, vault), "repeat": True}
             emit(done)
-            return done
+            return Ran(done)
         return self._run(conversation_id, customer_id, session_id, vault, text, client_msg_id, hint, emit, photos)
 
     def _run(self, conversation_id: str, customer_id: str, session_id: str, vault: PiiVault, text: str,
              client_msg_id: str | None, hint: IntentHint | None, emit: Emit, photos: list[str],
-             kept: int | None = None) -> dict:
+             kept: int | None = None) -> Ran:
         """one run of the case graph to the reply. `kept`: the customer's message is already kept (its seq), and is
         run again."""
         deps, store = self.deps, self.deps.store
@@ -226,7 +263,7 @@ class ChatService:
         llm.calls = 0
         llm.tokens = 0
         with deps.tracer.run(conversation_id, customer_id, "") as run_span:
-            state: dict[str, Any] = {}
+            state: RunState = {}
             sent_seq: int | None = kept
             if client_msg_id:
                 run_span.set_attribute("hivemind.client_msg_id", client_msg_id)
@@ -250,8 +287,11 @@ class ChatService:
             prepared: dict[str, dict] = {}  # the hand-overs this run saved, by case
             known: tuple[tuple[str, str], ...] = ()
 
+            tickets = deps.tickets
+
             def hand_over(handover: dict) -> None:
-                deps.tickets.prepare(handover)
+                assert tickets is not None  # the run gets this only with them
+                tickets.prepare(cast(TicketState, handover))
                 prepared[handover["case_id"]] = handover
 
             try:
@@ -273,16 +313,15 @@ class ChatService:
                          "pending": photo_sent(asked.get("pending"), photos),
                          "pending_chips": asked.get("chips", []) if asked.get("pending") else []}
                 context = RunContext(backend=backend, llm=llm, vault=vault, tracer=deps.tracer, cases=cases,
-                                     known=known, finder=deps.finder, stop_judge=deps.stop_judge,
-                                     case_lead=deps.case_lead,
+                                     known=known, finder=deps.finder,
                                      reviewer=deps.reviewer, again=kept is not None, message_seq=kept,
-                                     hand_over=hand_over if deps.tickets is not None else None)
+                                     hand_over=hand_over if tickets is not None else None)
                 for mode, chunk in self.graph.stream(state, {"recursion_limit": RECURSION_LIMIT}, context=context,
                                                      stream_mode=["custom", "values"]):
                     if mode == "custom":
                         show(chunk)
                         continue
-                    state = chunk
+                    state = cast(RunState, chunk)
                     if sent_seq is None and "guard" in state:
                         sent_seq = context.message_seq = keep_customer_message(state["guard"])
                 reply: Reply = state["reply"]
@@ -295,15 +334,17 @@ class ChatService:
                 waiting = list(dict.fromkeys(photos + store.chat_state(conversation_id, before=kept).photos))[:3]
                 if photos:
                     reply.text += f" {replies.photo_waits(len(photos))}"
-                if state.get("pending") and not state.get("worked"):  # our question still waits for its answer
+                open_question = state.get("pending")
+                if open_question and not state.get("worked"):  # our question still waits for its answer
                     reply.chips = [Chip(**chip) for chip in state.get("pending_chips") or []]
-                    reply.meta = {"pending": state["pending"]}
-                    if state["pending"].get("asks") == "photo":  # the photo waits with the question it answers
-                        waiting = [p for p in waiting if p not in (state["pending"].get("photo_ids") or [])]
+                    reply.meta = {"pending": open_question}
+                    if open_question.get("asks") == "photo":  # the photo waits with the question it answers
+                        waiting = [p for p in waiting if p not in (open_question.get("photo_ids") or [])]
                 emit({"type": "replace", "text": reply.text})
             except Exception:
                 for case_id in prepared:
-                    deps.tickets.let_go(case_id)
+                    assert tickets is not None  # they prepared it
+                    tickets.let_go(case_id)
                 raise
             finally:
                 cases.close()  # lets go of every case this run still holds
@@ -312,12 +353,12 @@ class ChatService:
                     {reply.case_id} if reply.case_id else set()):
                 store.link_case(case_id, conversation_id)  # what the business says later about it comes here
             handovers = {h["case_id"]: h for h in state.get("handovers", [])} | prepared
-            tickets, no_ticket = self._hand_over(list(handovers.values()), run_span, set(prepared), llm)
+            opened, no_ticket = self._hand_over(list(handovers.values()), run_span, set(prepared))
             if no_ticket and reply.kind in NO_TICKET:
                 reply = reply.model_copy(update={"text": reply.text.replace(TO_A_PERSON[reply.kind],
                                                                             NO_TICKET[reply.kind])})
-            if tickets:
-                reply.meta = {**reply.meta, "tickets": list(tickets.values())}
+            if opened:
+                reply.meta = {**reply.meta, "tickets": list(opened.values())}
             if no_ticket:
                 reply.meta = {**reply.meta, "no_ticket": no_ticket}
             reply.llm_calls = llm.calls
@@ -333,8 +374,8 @@ class ChatService:
                 waiting = list(dict.fromkeys(waiting + [p for p in before.photos if p not in photos]))[:3]
             chat = chat.model_copy(update={"photos": waiting})
             for problem in state.get("worked", []):
-                if problem.case_id in tickets:
-                    problem = problem.model_copy(update={"ticket_id": tickets[problem.case_id]})
+                if problem.case_id in opened:
+                    problem = problem.model_copy(update={"ticket_id": opened[problem.case_id]})
                 chat = conversation.add(chat, problem)
             if chat.problems or chat != before:
                 meta["state"] = chat.model_dump(mode="json", exclude_defaults=True)
@@ -349,4 +390,4 @@ class ChatService:
         done = {"type": "done", "message": self._shown(stored, vault), "repeat": False,
                 "case_state": reply.case_state, "llm_calls": llm.calls, "llm_tokens": llm.tokens}
         emit(done)
-        return done
+        return Ran(done, conversation_id, llm, list(opened))

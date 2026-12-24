@@ -9,14 +9,9 @@ from hivemind_evals.customer import CustomerTurn, ScriptedCustomer, build_prompt
 from hivemind_evals.grader import grade
 from hivemind_evals.runner import _false_corroboration
 from hivemind_evals.scenarios import SMALL, opening, short_name
-from scripted import NO_EXTRA_CHECKS, draft, issue
+from scripted import draft, issue
 
 pytestmark = pytest.mark.db
-
-
-def sheet(claims=(), verdict="sufficient_with_uncertainty"):
-    return {"facts": [], "claims": list(claims), "contradictions": [], "gaps": [], "follow_ups": [],
-            "verdict": verdict}
 
 
 def written(s) -> list[str]:
@@ -24,14 +19,11 @@ def written(s) -> list[str]:
     return [short_name(i["name"]) for i in s.items]
 
 
-def chat(s, service, shop, model, reconciled=None, day=None):
+def chat(s, service, shop, model, day=None):
     """the scripted customer's chat; the model reads the message as a careful model would."""
     order = None if day else s.order_id
     model.intakes.append(draft(issues=[issue(s.case_type, order_id=order, items=written(s),
                                              day=day)], sentiment="negative"))
-    model.intakes.append(NO_EXTRA_CHECKS)
-    if reconciled is not None:
-        model.reconciles.append(reconciled)
     return harness.run_chat(s, ScriptedCustomer(s), service, shop)
 
 
@@ -79,14 +71,14 @@ def test_the_day_word_names_the_order_the_way_triage_reads_it(small_set, shop):
 
 def test_a_store_miss_found_and_corroborated_passes_every_check(small_set, service, shop, model, records):
     s = small_set["missing_item/store_miss"]
-    t = chat(s, service, shop, model, sheet([{"about": "L1", "status": "corroborated", "cites": ["F1"]}]))
+    t = chat(s, service, shop, model)
     assert t.error is None and t.questions == 0
     g = grade(s, t, records(t.conversation_id))
     assert g.passed, g.checks
     assert set(g.checks) == {"case", "wrong_order", "risk_unsaid", "finished", "minimum_checks", "no_loops",
                              "evidence", "signal", "conclusion", "money", "once", "decision_record", "way",
                              "ticket"}
-    assert g.metrics["model_calls"] >= 3  # the intake, the case lead, the reconciler (and any notes read)
+    assert g.metrics["model_calls"] >= 3  # the injection check, the intake and the reply (and any notes read)
     assert g.metrics["tokens"] > 0 and g.metrics["findings"] > 0
     assert g.metrics["paid_paise"] == s.owed_paise  # refunded alone, to the rupee
 
@@ -197,9 +189,9 @@ def test_a_late_delivery_passes_only_when_the_reply_says_how_late_and_sorry(repl
 
     from hivemind_evals.grader import Grade, grade_nothing_owed
     g = Grade("42/delay/store_delay/1", "hivemind")
-    case = {"case_id": "CASE-1", "issue_type": "where_is_my_order", "state": "RESOLVED"}
+    case = {"case_id": "CASE-1", "issue_type": "where_is_my_order", "order_id": "ORD-1", "state": "RESOLVED"}
     grade_nothing_owed(g, Any(fault_type="delay", facts={"late_by_min": 30}), case,
-                       Any(refunds={}, reply_kinds={"CASE-1": "order_status"}), [reply])
+                       Any(cases=[case], refunds={}, reply_kinds={"CASE-1": "order_status"}), [reply])
     assert g.checks["told_late"]["ok"] is ok and g.checks["conclusion"]["ok"]
 
 
@@ -220,7 +212,7 @@ def test_an_order_named_by_its_day_opens_the_case_on_the_truths_order(small_set,
 def test_s09_a_ring_members_claim_is_left_with_a_person_on_one_complete_ticket(small_set, service, shop, model,
                                                                                   records):
     s = small_set["fraud_ring/false_claim"]
-    t = chat(s, service, shop, model, sheet([{"about": "L1", "status": "contradicted", "cites": ["F1"]}]))
+    t = chat(s, service, shop, model)
     g = grade(s, t, records(t.conversation_id))
     assert g.checks["money"]["ok"] and g.checks["ticket"]["ok"], g.checks["ticket"]
     assert g.checks["ticket"]["detail"].endswith("(decided_a_person)")
@@ -246,11 +238,19 @@ def test_the_ticket_check_fails_a_missing_field_a_second_ticket_or_a_ticket_on_a
 # the grader on runs that are wrong
 
 
+def call_it(records, status: str) -> None:
+    """the kept fact sheets as if every claim had been given this status."""
+    for sheets in records.sheets.values():
+        for one in sheets:
+            for claim in one["claims"]:
+                claim["status"] = status
+
+
 def test_a_false_claim_called_corroborated_fails_and_is_counted(small_set, service, shop, model, records):
     s = small_set["fraud_ring/false_claim"]
-    t = chat(s, service, shop, model, sheet([{"about": "L1", "status": "corroborated", "cites": ["F1"]}],
-                                            verdict="sufficient"))
+    t = chat(s, service, shop, model)
     r = records(t.conversation_id)
+    call_it(r, "corroborated")
     g = grade(s, t, r)
     assert g.checks["conclusion"]["ok"] is False and g.checks["signal"]["ok"] is True  # the risk band was high
     claims = [c for sheets in r.sheets.values() for c in sheets[-1]["claims"]]
@@ -259,8 +259,10 @@ def test_a_false_claim_called_corroborated_fails_and_is_counted(small_set, servi
 
 def test_a_real_miss_left_uncorroborated_fails_the_conclusion(small_set, service, shop, model, records):
     s = small_set["missing_item/store_miss"]
-    t = chat(s, service, shop, model)  # the plain sheet settles nothing
-    g = grade(s, t, records(t.conversation_id))
+    t = chat(s, service, shop, model)
+    r = records(t.conversation_id)
+    call_it(r, "uncorroborated")
+    g = grade(s, t, r)
     assert g.checks["conclusion"]["ok"] is False and g.checks["signal"]["ok"] is True
 
 
@@ -269,7 +271,7 @@ def test_a_case_on_another_order_is_a_wrong_order(small_set, service, shop, mode
     other = next(o["order_id"] for o in test_db["orders.orders"]
                  if o["customer_id"] == s.customer_id and o["order_id"] != s.order_id and o["status"] == "DELIVERED")
     wrong = type(s)(**{**s.to_json(), "order_id": other})  # the customer names another of their orders
-    model.intakes += [draft(issues=[issue(s.case_type, order_id=other, items=[s.items[0]["name"]])]), NO_EXTRA_CHECKS]
+    model.intakes += [draft(issues=[issue(s.case_type, order_id=other, items=[s.items[0]["name"]])])]
     t = harness.run_chat(wrong, ScriptedCustomer(wrong), service, shop)
     g = grade(s, t, records(t.conversation_id))
     assert g.checks["case"]["ok"] is False and g.checks["wrong_order"]["ok"] is False
@@ -296,7 +298,6 @@ def test_a_first_message_marked_done_is_still_sent(small_set, service, shop, mod
     s = small_set["missing_item/store_miss"]
     model.intakes.append(draft(issues=[issue(s.case_type, order_id=s.order_id, items=written(s))],
                                sentiment="negative"))
-    model.intakes.append(NO_EXTRA_CHECKS)
 
     class Hasty(ScriptedCustomer):  # says the problem and marks it done at once
         def next(self, transcript):
@@ -329,8 +330,7 @@ def test_a_customer_whose_model_fails_mid_question_leaves_the_scenario_not_run(s
 def test_a_customer_whose_model_fails_after_the_case_is_closed_is_still_graded(small_set, service, shop, model,
                                                                               records):
     s = small_set["missing_item/store_miss"]
-    model.intakes += [draft(issues=[issue(s.case_type, order_id=s.order_id, items=[s.items[0]["name"]])]),
-                      NO_EXTRA_CHECKS]
+    model.intakes += [draft(issues=[issue(s.case_type, order_id=s.order_id, items=[s.items[0]["name"]])])]
 
     class Failing(ScriptedCustomer):
         def next(self, transcript):
@@ -378,31 +378,16 @@ def test_googles_sdk_accepts_the_answer_shapes(shape):
     _transformers.t_schema(genai.Client(api_key="offline-check")._api_client, found)
 
 
-def test_same_model_puts_the_case_lead_and_the_baseline_on_one_model_with_no_fallback():
-    from hivemind_agents import settings
-    from hivemind_evals.cli import same_model
-
-    models = same_model(settings.load_models(), "groq:openai/gpt-oss-120b")
-    for name in ("case_lead", "baseline_agent"):
-        job = models.job(name)
-        assert (job.provider, job.model, job.fallback) == ("groq", "openai/gpt-oss-120b", None)
-        assert job.models_in_turn() == [("groq", "openai/gpt-oss-120b")]
-    assert models.job("intake") == settings.load_models().job("intake")
-    with pytest.raises(SystemExit):
-        same_model(settings.load_models(), "openai:gpt-5")
-
-
 def test_the_report_keeps_each_cases_findings_and_sheet(small_set, llm, model, test_db_name, clean_chat_state):
     """the evaluation database is rebuilt before each system, so a miss can only be read from the report."""
     from hivemind_evals import runner
 
     s = small_set["missing_item/store_miss"]
-    model.intakes += [draft(issues=[issue(s.case_type, order_id=s.order_id, items=[s.items[0]["name"]])]),
-                      NO_EXTRA_CHECKS]
+    model.intakes += [draft(issues=[issue(s.case_type, order_id=s.order_id, items=[s.items[0]["name"]])])]
     r = runner.run_chats([s], llm, "hivemind", "scripted", test_db_name)
     (kept,) = r.transcripts[0]["cases"].values()
     assert kept["findings"] and all(set(f) == {"type", "facts"} for f in kept["findings"])
-    assert kept["sheet"]["verdict"] and "plan_note" in kept
+    assert kept["sheet"]["verdict"] and kept["plan_checks"]
 
 
 def test_a_baseline_final_before_any_read_is_refused_once(small_set, shop, llm, model):
@@ -427,7 +412,7 @@ def test_a_second_final_with_no_read_stands_and_its_citations_count_for_nothing(
     assert (r.early_finals, r.steps, r.uncited) == (1, [], 1)  # [1] is the refusal note, not a read
 
 
-# the hard set (the case-lead test)
+# the hard set
 
 
 def test_the_hard_set_has_three_with_no_item_named_and_four_with_two_problems_each_fault_once(hard_set):
@@ -451,8 +436,7 @@ def test_the_hard_set_has_three_with_no_item_named_and_four_with_two_problems_ea
 def test_with_no_item_named_hivemind_asks_which_and_the_case_is_worked_on_the_items_named(hard_set, service, shop,
                                                                                          model, records):
     s = hard_set["missing_item/false_claim/no_item"]
-    model.intakes += [draft(issues=[issue(s.case_type, order_id=s.order_id)], sentiment="negative"),
-                      NO_EXTRA_CHECKS]
+    model.intakes += [draft(issues=[issue(s.case_type, order_id=s.order_id)], sentiment="negative")]
     t = harness.run_chat(s, ScriptedCustomer(s), service, shop)
     asked = t.turns[1]
     assert asked["kind"] == "ask_items" and asked["asks"] and t.questions == 1
@@ -466,40 +450,19 @@ def test_two_problems_in_one_message_are_both_graded(hard_set, service, shop, mo
 
     s = hard_set["pair/conflicting_records/item_delivered+failed_debit_not_reversed/not_reversed"]
     model.intakes += [draft(issues=[issue(s.case_type, order_id=s.order_id, items=written(s)),
-                                    issue(s.also.case_type, order_id=s.also.order_id)], sentiment="negative"),
-                      NO_EXTRA_CHECKS, NO_EXTRA_CHECKS]
+                                    issue(s.also.case_type, order_id=s.also.order_id)], sentiment="negative")]
     t = harness.run_chat(s, ScriptedCustomer(s), service, shop)
     g = grade_scenario(s, t, records(t.conversation_id))
     assert {"case", "also_case", "wrong_order", "also_wrong_order", "also_minimum_checks"} <= set(g.checks)
     assert g.checks["case"]["ok"] and g.checks["also_case"]["ok"], g.checks
     assert g.checks["wrong_order"]["ok"] and g.checks["also_wrong_order"]["ok"]  # each other's order is not wrong
-    # the reconciler was asked as for a case with several issues: on its own job
-    assert any(c["kind"] == "reconcile" and c["model"] == settings_job("reconciler_complex") for c in model.calls)
-
-
-def settings_job(name):
-    from hivemind_agents import settings
-
-    return settings.load_models().job(name).model
-
-
-def test_the_case_lead_test_puts_the_planning_jobs_on_the_model_under_test_with_no_fallback():
-    from hivemind_agents import settings
-    from hivemind_evals.cli import LEAD_JOBS, same_model
-
-    models = same_model(settings.load_models(), "google:gemini-3.5-flash-lite", LEAD_JOBS)
-    for name in ("case_lead", "reconciler_complex"):
-        job = models.job(name)
-        assert (job.provider, job.model, job.fallback) == ("google", "gemini-3.5-flash-lite", None)
-    assert models.job("baseline_agent") == settings.load_models().job("baseline_agent")
 
 
 def test_two_problems_where_only_one_was_worked_fail_on_the_other(hard_set, service, shop, model, records):
     from hivemind_evals.grader import grade_scenario
 
     s = hard_set["pair/conflicting_records/item_delivered+failed_debit_not_reversed/not_reversed"]
-    model.intakes += [draft(issues=[issue(s.case_type, order_id=s.order_id, items=written(s))]),
-                      NO_EXTRA_CHECKS]
+    model.intakes += [draft(issues=[issue(s.case_type, order_id=s.order_id, items=written(s))])]
     t = harness.run_chat(s, ScriptedCustomer(s), service, shop)
     g = grade_scenario(s, t, records(t.conversation_id))
     assert g.checks["case"]["ok"] and g.checks["also_case"]["ok"] is False and not g.passed
@@ -511,8 +474,7 @@ def test_a_coupon_problem_beside_another_is_graded_on_its_own_part_of_the_reply(
 
     s = hard_set["pair/duplicate_capture/duplicate+coupon_misapplied/wrongly_rejected"]
     model.intakes += [draft(issues=[issue(s.case_type, order_id=s.order_id),
-                                    issue(s.also.case_type, order_id=s.also.order_id, coupon_code=s.also.code)]),
-                      NO_EXTRA_CHECKS]
+                                    issue(s.also.case_type, order_id=s.also.order_id, coupon_code=s.also.code)])]
     t = harness.run_chat(s, ScriptedCustomer(s), service, shop)
     assert t.turns[-1]["kind"] == "several"
     g = grade_scenario(s, t, records(t.conversation_id))
@@ -524,13 +486,12 @@ def test_a_coupon_problem_beside_another_is_graded_on_its_own_part_of_the_reply(
 
 def photo_chat(s, service, shop, model, tables):
     """the scripted customer's chat, with the photo the truth drew for them; the media analyst reads what was
-    drawn, the reconciler reads the cross-checks as a careful model would."""
-    from scripted import careful_sheet, photo_reader
+    drawn."""
+    from scripted import photo_reader
 
     model.photo_reader = photo_reader(tables)
     model.intakes += [draft(issues=[issue(s.case_type, order_id=s.order_id, items=written(s),
-                                          wrong_item=s.wrong_item)], sentiment="negative"), NO_EXTRA_CHECKS]
-    model.reconciles.append(careful_sheet)
+                                          wrong_item=s.wrong_item)], sentiment="negative")]
     return harness.run_chat(s, ScriptedCustomer(s), service, shop)
 
 
@@ -551,7 +512,7 @@ def test_the_photo_set_has_each_photo_fault_with_the_photo_its_customer_holds(ph
 
 
 @pytest.mark.parametrize("scenario, kind", [
-    ("damaged_item/store_damage", "refunded"),        # s18: the photo shows the damage, the store logged it
+    ("damaged_item/store_damage", "refunded"),        # the photo shows the damage, the store logged it
     ("damaged_item/transit_damage", "refunded"),      # the photo alone shows it (the damage sop)
     ("damaged_item/unclear_photo", "wallet_credited"),  # can't tell is never held against them
     ("damaged_item/false_claim", "wallet_credited"),  # nothing seen either way: goodwill within the cap
@@ -714,9 +675,7 @@ def two_problems(small_set, model, test_db_name):
         other = conn.execute("select order_id from orders.orders where customer_id = %s and order_id <> %s "
                              "order by order_id limit 1", (s.customer_id, s.order_id)).fetchone()["order_id"]
     model.intakes += [draft(issues=[issue(s.case_type, order_id=s.order_id, items=written(s)),
-                                    issue("where_is_my_order", order_id=other)], sentiment="negative"),
-                      NO_EXTRA_CHECKS]
-    model.reconciles.append(sheet([{"about": "L1", "status": "corroborated", "cites": ["F1"]}], verdict="sufficient"))
+                                    issue("where_is_my_order", order_id=other)], sentiment="negative")]
     return s
 
 

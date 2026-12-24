@@ -1,8 +1,7 @@
 """every answer shape hivemind asks a model for must be one the provider accepts. gemini's sdk turns the pydantic
 model into its answer schema before anything is sent, and refuses some shapes (a free map, for one); a scripted model
 never sees the schema, so only this test catches that. offline: the sdk's own conversion, no request is made.
-google's own limit on how complex a shape may be is checked only on its side (the reconciler's full shape was refused
-there, 2026-11-13): google gets each shape without its length limits (llm.loose_schema), built here too."""
+google's own limit on how complex a shape may be is checked only on its side: google gets each shape without its length limits (llm.loose_schema), built here too."""
 
 import ast
 from importlib import resources
@@ -16,12 +15,10 @@ from hivemind_agents.capabilities.injection_check import InjectionLabel
 from hivemind_agents.capabilities.intake import IntakeDraft
 from hivemind_agents.capabilities.media_analyst import PhotoReading
 from hivemind_agents.capabilities.quarantined_reader import PartnerNoteLabel, StoreNoteLabel
-from hivemind_agents.capabilities.reconciler import ReconcilerAnswer
 from hivemind_agents.capabilities.reviewer import ReviewAnswer
-from hivemind_agents.contracts import PlanV1
 
-SHAPES = {"IntakeDraft": IntakeDraft, "PlanV1": PlanV1, "PartnerNoteLabel": PartnerNoteLabel,
-          "StoreNoteLabel": StoreNoteLabel, "ReconcilerAnswer": ReconcilerAnswer, "ReviewAnswer": ReviewAnswer,
+SHAPES = {"IntakeDraft": IntakeDraft, "PartnerNoteLabel": PartnerNoteLabel,
+          "StoreNoteLabel": StoreNoteLabel, "ReviewAnswer": ReviewAnswer,
           "PhotoReading": PhotoReading, "HandoffSummary": HandoffSummary, "RiskNote": RiskNote,
           "InjectionLabel": InjectionLabel}
 

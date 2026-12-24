@@ -38,7 +38,7 @@ def main() -> None:
         from hivemind_backend import db, tickets
 
         with db.connect("backend", args.db, row_factory=dict_row) as conn:
-            now = conn.execute("select now from public.sim_clock").fetchone()["now"]
+            now = db.found(conn.execute("select now from public.sim_clock").fetchone())["now"]
             settled = tickets.settle_refunds(conn, now)
         print(f"settled {len(settled)} refund(s): " + (", ".join(r["refund_id"] for r in settled) or "none"))
 

@@ -1,4 +1,4 @@
-"""c2 input guard, model part: two local models find the names and addresses the patterns miss.
+"""the input guard's model part: two local models find the names and addresses the patterns miss.
 
 both run on this machine, on the cpu, so the text they read goes nowhere. nvidia/gliner-PII (NVIDIA Open Model
 License) finds first names, last names and street addresses; LatentAILabs/chitragupta-pii-indic (Apache-2.0, built on
@@ -11,6 +11,7 @@ import re
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 THRESHOLD = 0.95
 THREADS = 4  # the guard shares the laptop with the rest of hivemind
@@ -143,7 +144,8 @@ def load() -> PiiFinder:
                       device=-1, stride=64)
 
     def addresses(text: str) -> Raw:
-        return [(e["start"], e["end"], e["entity_group"], float(e["score"])) for e in tagger(text)]
+        found: list[dict[str, Any]] = tagger(text)
+        return [(e["start"], e["end"], e["entity_group"], float(e["score"])) for e in found]
 
     finder = PiiFinder([(names, NAMES.labels), (addresses, ADDRESSES.labels)])
     # the models' first read takes seconds, so it is made here and not on a customer's first message

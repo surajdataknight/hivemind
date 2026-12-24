@@ -1,5 +1,5 @@
-"""groq, the case lead's fallback provider: the strict answer shape, the request, which answers count as busy or a
-timeout, and the move from a busy gemini to groq. offline: a fake http transport, no request leaves the machine."""
+"""groq and nvidia: the strict answer shape, the request, which answers count as busy or a
+timeout, and the move from one to the other. offline: a fake http transport, no request leaves the machine."""
 
 import json
 
@@ -7,15 +7,11 @@ import httpx
 import pytest
 
 from hivemind_agents import settings, tracing
-from hivemind_agents.contracts import PlanV1
 from hivemind_agents.llm import (LIMIT_DROPS, Completion, GroqClient, LLMUnavailable, MinuteFull, ModelRouter,
                                  NvidiaClient, ProviderBusy, ProviderTimeout, QuotaUsedUp, provider_clients,
                                  strict_schema)
+from router_shapes import STEPS, Steps, with_a_big_job
 from test_answer_shapes import SHAPES
-
-PLAN = {"tasks": [{"task_id": "t1", "capability": "bags", "params": {"order_id": None, "code": None},
-                   "depends_on": [], "reason": "count the bags", "expects": "one bag short"}],
-        "stop_condition": "two sources agree", "rationale_summary": "short"}
 
 
 def objects(node):
@@ -53,10 +49,10 @@ def test_every_answer_shape_fits_groqs_strict_mode(name):
 
 
 def test_an_optional_value_stays_nullable_and_a_reference_stands_alone():
-    schema = strict_schema(PlanV1)
-    params = schema["$defs"]["TaskParams"]["properties"]
+    schema = strict_schema(Steps)
+    params = schema["$defs"]["Params"]["properties"]
     assert {"type": "null"} in params["order_id"]["anyOf"]
-    assert schema["$defs"]["TaskSpec"]["properties"]["params"] == {"$ref": "#/$defs/TaskParams"}
+    assert schema["$defs"]["Step"]["properties"]["params"] == {"$ref": "#/$defs/Params"}
 
 
 def test_a_field_named_like_a_keyword_is_kept():
@@ -85,18 +81,18 @@ def answering(content: str, seen: list):
     return handler
 
 
-def test_the_request_asks_for_the_plan_in_strict_mode():
+def test_the_request_asks_for_the_shape_in_strict_mode():
     seen = []
-    done = client(answering(json.dumps(PLAN), seen)).generate("openai/gpt-oss-20b", "sys", "prompt", 0.0, PlanV1, 45)
+    done = client(answering(json.dumps(STEPS), seen)).generate("openai/gpt-oss-20b", "sys", "prompt", 0.0, Steps, 45)
     (request,) = seen
     body = json.loads(request.content)
     assert request.url == GroqClient.URL and request.headers["Authorization"] == "Bearer gsk_test"
     assert body["model"] == "openai/gpt-oss-20b" and body["temperature"] == 0.0
     assert body["messages"] == [{"role": "system", "content": "sys"}, {"role": "user", "content": "prompt"}]
     assert body["response_format"]["json_schema"]["strict"] is True
-    assert body["response_format"]["json_schema"]["schema"] == strict_schema(PlanV1)
+    assert body["response_format"]["json_schema"]["schema"] == strict_schema(Steps)
     assert (done.input_tokens, done.output_tokens) == (900, 120)
-    assert PlanV1.model_validate_json(done.text).tasks[0].capability == "bags"
+    assert Steps.model_validate_json(done.text).steps[0].name == "bags"
 
 
 def test_the_time_limit_goes_with_the_request():
@@ -145,7 +141,7 @@ def test_a_429_naming_the_minute_says_when_the_model_has_room_again():
 
 def test_a_refused_request_is_an_error_not_busy():
     with pytest.raises(RuntimeError, match="groq: http 400"):
-        client(lambda request: httpx.Response(400, text="bad schema")).generate("m", "s", "p", 0.0, PlanV1, 5)
+        client(lambda request: httpx.Response(400, text="bad schema")).generate("m", "s", "p", 0.0, Steps, 5)
 
 
 def refused_for_its_shape(generation: str):
@@ -201,13 +197,13 @@ def nvidia(handler) -> NvidiaClient:
 
 def test_nvidia_gets_the_same_strict_request_at_its_own_address_with_a_set_length():
     seen = []
-    done = nvidia(answering(json.dumps(PLAN), seen)).generate("nvidia/nemotron", "sys", "prompt", 0.0, PlanV1, 45)
+    done = nvidia(answering(json.dumps(STEPS), seen)).generate("nvidia/nemotron", "sys", "prompt", 0.0, Steps, 45)
     (request,) = seen
     body = json.loads(request.content)
     assert request.url == NvidiaClient.URL and request.headers["Authorization"] == "Bearer nvapi-test"
     assert body["max_tokens"] == NvidiaClient.MAX_TOKENS
     assert body["response_format"]["json_schema"]["strict"] is True
-    assert body["response_format"]["json_schema"]["schema"] == strict_schema(PlanV1)
+    assert body["response_format"]["json_schema"]["schema"] == strict_schema(Steps)
     assert "max_tokens" not in GroqClient.body("m", "s", "p", 0.0, None)
     assert (done.input_tokens, done.output_tokens) == (900, 120)
 
@@ -247,56 +243,46 @@ class Answers:
 
     def generate(self, model, system, prompt, temperature, schema, timeout_s=None):
         self.models.append(model)
-        return Completion(json.dumps(PLAN), 900, 120)
+        return Completion(json.dumps(STEPS), 900, 120)
 
 
-def test_a_busy_groq_sends_the_case_lead_to_minimax_at_nvidia_at_once():
+def test_a_busy_groq_sends_the_job_to_minimax_at_nvidia_at_once():
     busy, answers, waits = Busy(), Answers(), []  # the fakes: one always busy, one that answers
-    r = ModelRouter(settings.load_models(), tracing.Tracer(tracing.make_provider(None)),
+    r = ModelRouter(with_a_big_job(), tracing.Tracer(tracing.make_provider(None)),
                     {"groq": lambda: busy, "nvidia": lambda: answers}, sleep=waits.append)
-    plan = r.structured("case_lead", "s", "p", PlanV1)
-    assert plan.tasks[0].capability == "bags"
+    answer = r.structured("big_job", "s", "p", Steps)
+    assert answer.steps[0].name == "bags"
     assert (busy.models, answers.models, waits, r.fallbacks) == (
         ["openai/gpt-oss-120b"], ["minimaxai/minimax-m3.1-flash"], [], 1)
 
 
-def test_a_busy_groq_and_nvidia_send_the_case_lead_down_googles_chain():
+def test_a_busy_groq_and_nvidia_send_the_job_down_googles_chain():
     busy, answers = Busy(), Answers()
-    r = ModelRouter(settings.load_models(), tracing.Tracer(tracing.make_provider(None)),
+    r = ModelRouter(with_a_big_job(), tracing.Tracer(tracing.make_provider(None)),
                     {"groq": lambda: busy, "nvidia": lambda: busy, "google": lambda: answers}, sleep=lambda s: None)
-    assert r.structured("case_lead", "s", "p", PlanV1).tasks[0].capability == "bags"
+    assert r.structured("big_job", "s", "p", Steps).steps[0].name == "bags"
     assert busy.models == ["openai/gpt-oss-120b", "minimaxai/minimax-m3.1-flash"]
     assert answers.models == ["gemini-3.5-flash-lite"]
 
 
-def test_with_no_groq_key_the_case_lead_gives_no_plan_and_says_why(monkeypatch):
+def test_with_no_groq_key_the_job_gives_no_answer_and_says_why(monkeypatch):
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     google = Busy()
-    providers = {**provider_clients(settings.load_models()), "google": lambda: google}
-    r = ModelRouter(settings.load_models(), tracing.Tracer(tracing.make_provider(None)), providers,
+    providers = {**provider_clients(with_a_big_job()), "google": lambda: google}
+    r = ModelRouter(with_a_big_job(), tracing.Tracer(tracing.make_provider(None)), providers,
                     sleep=lambda s: None)
     with pytest.raises(LLMUnavailable, match="GROQ_API_KEY is not set"):
-        r.structured("case_lead", "s", "p", PlanV1)
+        r.structured("big_job", "s", "p", Steps)
 
 
-def test_with_no_nvidia_key_a_busy_groq_leaves_the_case_lead_with_no_plan_and_says_why(monkeypatch):
+def test_with_no_nvidia_key_a_busy_groq_leaves_the_job_with_no_answer_and_says_why(monkeypatch):
     monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
     busy = Busy()
-    providers = {**provider_clients(settings.load_models()), "groq": lambda: busy}
-    r = ModelRouter(settings.load_models(), tracing.Tracer(tracing.make_provider(None)), providers,
+    providers = {**provider_clients(with_a_big_job()), "groq": lambda: busy}
+    r = ModelRouter(with_a_big_job(), tracing.Tracer(tracing.make_provider(None)), providers,
                     sleep=lambda s: None)
     with pytest.raises(LLMUnavailable, match="NVIDIA_API_KEY is not set"):
-        r.structured("case_lead", "s", "p", PlanV1)
-
-
-def test_the_case_lead_is_groqs_gpt_oss_120b_and_its_fallback_minimax_at_nvidia():
-    for name in ("case_lead", "reconciler_complex", "resolution_planner_complex"):
-        job = settings.load_models().job(name)
-        assert (job.provider, job.model, job.fallback_provider, job.fallback) == (
-            "groq", "openai/gpt-oss-120b", "nvidia", "minimaxai/minimax-m3.1-flash")
-        assert job.chain[0] == ("google", "gemini-3.5-flash-lite")
-    assert settings.load_models().job("reconciler_complex").total_s == 40
-    assert settings.load_models().key_envs["groq"] == "GROQ_API_KEY"
+        r.structured("big_job", "s", "p", Steps)
 
 
 def test_a_fallback_provider_models_toml_does_not_list_is_refused():

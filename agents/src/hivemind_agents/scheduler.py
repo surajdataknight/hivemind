@@ -1,30 +1,28 @@
-"""c7 DAG scheduler: which checks are ready, which are blocked, the case's budgets, and how one check runs.
+"""the DAG scheduler: which checks are ready, which are blocked, the case's budgets, and how one check runs.
 
 the graph runs the checks in waves (graph.py): each wave is the checks whose checks are all done, at most MAX_PARALLEL
 side by side. each check has its own time limit, never past the case's clock. nothing is dropped silently: a check
-that cannot run is recorded as blocked (a check it needs did not finish), not_run (the case ran out of its budget),
-timeout (no answer in time) or cancelled (the stop condition was met first; never a minimum check).
+that cannot run is recorded as blocked (a check it needs did not finish), not_run (the case ran out of its budget) or
+timeout (no answer in time).
 """
 
 import contextvars
 import dataclasses
 import random
 import threading
-import time
-from typing import Callable
+from collections.abc import Callable
 
 from hivemind_agents.backend_client import BackendError
 from hivemind_agents.capabilities.registry import Capability, CheckInput
-from hivemind_agents.contracts import CheckResult, Task, TaskOutcome
+from hivemind_agents.contracts import Finding, Task, TaskOutcome
 
 MAX_PARALLEL = 5
 TASK_SECONDS = 8.0      # one try of one check (deadline_ms 8000)
-# the case's budgets, counted from the start of its plan, the case lead's own call included
+# the case's budgets, counted from the start of its plan
 CASE_SECONDS = 60.0     # wall clock for the automated path
 MAX_MODEL_CALLS = 25
 MAX_TOKENS = 80_000     # input plus output
 READ_TRIES = 3          # a read-only check that hits a backend error or a timeout is tried this many times in all
-POLL_SECONDS = 0.05     # how often a waiting check looks for the stop signal
 
 
 def key(case_id: str, task_id: str) -> str:
@@ -74,16 +72,13 @@ def backoff(attempt: int, rng: random.Random) -> float:
     return 0.5 * (2 ** (attempt - 1)) * (0.5 + rng.random())
 
 
-class _GaveUp(Exception):
-    def __init__(self, status: str, why: str):
-        super().__init__(why)
-        self.status, self.why = status, why
+class _TooLate(Exception):
+    """a try that gave no answer within its time."""
 
 
-def _one_try(task: Task, capability: Capability, check: CheckInput, seconds: float,
-             stop: threading.Event | None) -> CheckResult:
-    """one try in a thread of its own, waited for up to `seconds`, or until the stop signal. a try given up on has
-    its backend client closed, so a late read adds no proof; its answer is thrown away."""
+def _one_try(task: Task, capability: Capability, check: CheckInput, seconds: float) -> list[Finding]:
+    """one try in a thread of its own, waited for up to `seconds`. a try given up on has its backend client closed,
+    so a late read adds no proof; its answer is thrown away."""
     client = check.backend.for_case(check.case.case_id) if check.backend is not None else None
     mine = dataclasses.replace(check, backend=client, stop=threading.Event())
     box: dict = {}
@@ -99,46 +94,33 @@ def _one_try(task: Task, capability: Capability, check: CheckInput, seconds: flo
 
     context = contextvars.copy_context()  # the check's spans nest under its own span
     threading.Thread(target=context.run, args=(work,), name=f"check-{task.task_id}", daemon=True).start()
-    end = time.monotonic() + seconds
-    while not finished.wait(min(POLL_SECONDS, max(0.0, end - time.monotonic()))):
-        why = None
-        if stop is not None and stop.is_set():
-            why = ("cancelled", "the stop condition was met")
-        elif time.monotonic() >= end:
-            why = ("timeout", f"no answer within {seconds:g} s")
-        if why:
-            mine.stop.set()
-            if client is not None:
-                client.close()
-            raise _GaveUp(*why)
+    if not finished.wait(seconds):
+        mine.stop.set()
+        if client is not None:
+            client.close()
+        raise _TooLate(f"no answer within {seconds:g} s")
     if "error" in box:
         raise box["error"]
-    result = box["result"]
-    return result if isinstance(result, CheckResult) else CheckResult(findings=result)
+    return box["result"]
 
 
 def run_task(task: Task, capability: Capability, check: CheckInput, sleep: Callable[[float], None],
-             rng: random.Random, deadline: Callable[[], float] = lambda: TASK_SECONDS,
-             stop: threading.Event | None = None) -> TaskOutcome:
+             rng: random.Random, deadline: Callable[[], float] = lambda: TASK_SECONDS) -> TaskOutcome:
     """runs one check. a backend error or a timeout on a read-only check is tried again after a jittered wait, while
     the case has time; any other error is a bug and is raised, so the run ends with the "having trouble" reply rather
-    than a guess. `deadline` gives the seconds one try may take; `stop` cancels the check (never a minimum check)."""
+    than a guess. `deadline` gives the seconds one try may take."""
     attempts = 0
     while True:
-        if stop is not None and stop.is_set():
-            return TaskOutcome(task_id=task.task_id, status="cancelled", error="the stop condition was met",
-                               attempts=attempts)
         seconds = deadline()
         if seconds <= 0:
             return TaskOutcome(task_id=task.task_id, status="timeout", error="the case ran out of time",
                                attempts=attempts)
         attempts += 1
         try:
-            result = _one_try(task, capability, check, seconds, stop)
-        except _GaveUp as gave_up:
-            if gave_up.status == "cancelled" or not capability.read_only or attempts >= READ_TRIES:
-                return TaskOutcome(task_id=task.task_id, status=gave_up.status, error=gave_up.why,
-                                   attempts=attempts)
+            findings = _one_try(task, capability, check, seconds)
+        except _TooLate as late:
+            if not capability.read_only or attempts >= READ_TRIES:
+                return TaskOutcome(task_id=task.task_id, status="timeout", error=str(late), attempts=attempts)
             sleep(backoff(attempts, rng))
             continue
         except BackendError as exc:
@@ -146,8 +128,7 @@ def run_task(task: Task, capability: Capability, check: CheckInput, sleep: Calla
                 return TaskOutcome(task_id=task.task_id, status="error", error=str(exc), attempts=attempts)
             sleep(backoff(attempts, rng))
             continue
-        if any(f.task_id != task.task_id or f.case_id != check.case.case_id for f in result.findings):
+        if any(f.task_id != task.task_id or f.case_id != check.case.case_id for f in findings):
             return TaskOutcome(task_id=task.task_id, status="error", attempts=attempts,
                                error="a finding named another check or case")
-        return TaskOutcome(task_id=task.task_id, status="done", findings=result.findings,
-                           info_requests=result.info_requests, attempts=attempts)
+        return TaskOutcome(task_id=task.task_id, status="done", findings=findings, attempts=attempts)

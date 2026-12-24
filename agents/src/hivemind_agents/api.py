@@ -25,8 +25,9 @@ import queue
 import secrets
 import threading
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
-from typing import Annotated, Iterator, Literal
+from datetime import datetime, UTC
+from typing import Annotated, Literal
+from collections.abc import Iterator
 
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import StreamingResponse
@@ -82,7 +83,7 @@ def create_app(service: ChatService, panel: PanelReader | None = None, panel_key
             worker.join(timeout=10)
 
     app = FastAPI(title="HiveMind chat service", version="0.3.0", lifespan=lifespan)
-    started = datetime.now(timezone.utc).isoformat(timespec="seconds")  # what is kept in memory dates from here
+    started = datetime.now(UTC).isoformat(timespec="seconds")  # what is kept in memory dates from here
 
     def session_token(authorization: str | None) -> str:
         if not authorization or not authorization.startswith("Bearer "):
@@ -141,13 +142,22 @@ def create_app(service: ChatService, panel: PanelReader | None = None, panel_key
 
         events: queue.Queue[dict | None] = queue.Queue()
 
+        counted: list[int] = []  # the model calls known when the customer had the reply
+
+        def show(event: dict) -> None:
+            if event["type"] == "done":  # the reply is all there, and the place is free for the next message
+                counted.append(event.get("llm_calls", 0))  # a repeat of a message already answered made none
+                limits.finished(counted[0])
+            events.put(event)
+            if event["type"] == "done":
+                events.put(None)
+
         def work() -> None:
             # the whole run happens on this one thread, so its trace spans nest properly
-            calls = 0
             try:
                 done = service.handle_message(token, conversation_id, body.text, body.client_msg_id, body.intent,
-                                              events.put, photos=body.photo_ids)
-                calls = done.get("llm_calls", 0)  # a repeat of a message already answered made none
+                                              show, photos=body.photo_ids)
+                limits.count(done.get("llm_calls", 0) - counted[0])  # its ticket's words, written after the reply
             except Busy:
                 events.put({"type": "error", "code": "busy", "detail": "still working on the previous message"})
             except NotSignedIn as exc:
@@ -156,7 +166,8 @@ def create_app(service: ChatService, panel: PanelReader | None = None, panel_key
                 log.exception("chat run failed")
                 events.put({"type": "error", "code": "failed", "detail": "something went wrong on our side"})
             finally:
-                limits.finished(calls)
+                if not counted:
+                    limits.finished(0)
                 events.put(None)
 
         threading.Thread(target=work, name=f"chat-{conversation_id}", daemon=True).start()
@@ -177,6 +188,7 @@ def create_app(service: ChatService, panel: PanelReader | None = None, panel_key
 
     def panel_reader(authorization: str | None) -> PanelReader:
         check_panel_key(authorization, "the scenario panel", panel is not None)
+        assert panel is not None
         return panel
 
     @app.get("/v1/panel/cases")
@@ -202,6 +214,7 @@ def create_app(service: ChatService, panel: PanelReader | None = None, panel_key
     @app.get("/v1/panel/live/{conversation_id}")
     def panel_live(conversation_id: str, authorization: Annotated[str | None, Header()] = None) -> dict:
         check_panel_key(authorization, "the live map", live is not None)
+        assert live is not None
         if service.deps.store.owner(conversation_id) is None:  # a chat that was erased is gone from here too
             live.forget({conversation_id})
             raise HTTPException(status_code=404, detail="no such conversation")

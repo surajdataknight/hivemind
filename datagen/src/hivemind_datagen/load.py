@@ -20,7 +20,8 @@ BUSINESS_SCHEMAS = ["identity", "customer", "catalog", "store_inventory", "order
 def has_data(dbname: str | None = None) -> bool:
     """whether the business has any order; the schemas must be there (`hm-db migrate`)."""
     with db.connect("admin", dbname=dbname) as conn:
-        return conn.execute("select exists (select 1 from orders.orders)").fetchone()[0]
+        there = conn.execute("select exists (select 1 from orders.orders)").fetchone()
+        return bool(there and there[0])
 
 
 def load(tables: dict[str, list[dict]], dbname: str | None = None) -> None:
@@ -28,7 +29,8 @@ def load(tables: dict[str, list[dict]], dbname: str | None = None) -> None:
     then copies the new rows in. the agent schema is left alone."""
     truth_sql = (resources.files("hivemind_datagen") / "truth.sql").read_text(encoding="utf-8")
     with db.connect("admin", dbname=dbname) as conn:
-        if conn.execute("select to_regclass('orders.orders')").fetchone()[0] is None:
+        made = conn.execute("select to_regclass('orders.orders')").fetchone()
+        if made is None or made[0] is None:
             raise RuntimeError("the business schemas are missing; run `hm-db migrate` first")
         conn.execute(truth_sql)
         existing = conn.execute(

@@ -53,6 +53,14 @@ def test_the_refusals_are_in_the_customers_words():
         assert words.endswith(".") and "limit" not in words.lower() and "model" not in words.lower()
 
 
+def test_calls_made_after_a_message_ended_count_and_free_or_take_no_place():
+    limits = Limits(running_at_once=1, calls_a_day=5)
+    assert limits.admit() is None
+    limits.finished(2)
+    limits.count(2)
+    assert (limits.calls_today, limits.running) == (4, 0)
+
+
 def test_the_limits_come_from_the_environment_or_the_defaults(monkeypatch):
     monkeypatch.delenv("HM_RUNNING_AT_ONCE", raising=False)
     monkeypatch.setenv("HM_MODEL_CALLS_A_DAY", "")

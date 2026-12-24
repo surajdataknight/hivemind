@@ -58,8 +58,7 @@ const RANGES: [string, number, number, string][] = [["Last 10 minutes", 600, 60,
   ["Last hour", 3600, 300, "in the last hour"], ["Today", 0, 900, "today"]];
 // what HiveMind does when none of a part's models answers (models.toml)
 const WITHOUT: Record<string, string> = { guard: "plain patterns check the message",
-  intake: "the customer is asked to try again", lead: "a fixed, smallest plan runs",
-  reconciler: "code lists the facts and the case goes to a person", comm: "a ready-made reply is sent",
+  intake: "the customer is asked to try again", comm: "a ready-made reply is sent",
   ticket: "code writes the summary", store: "the note stays unread", delivery: "the note stays unread",
   media: "the photo counts neither way", reviewer: "a person decides" };
 const LINE = "#245c4d", MIST = "#a9c8ba", MILK = "#fffdf7", GOLD = "#f7b52c", MINT = "#7fc4a8", RED1 = "#f2553d",

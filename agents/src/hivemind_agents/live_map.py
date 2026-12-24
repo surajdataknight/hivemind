@@ -5,9 +5,9 @@ recorded; live_steps.py puts them into words. nothing is written to the database
 watching a chat changes nothing about it, and a restart forgets the runs. a fault in here is logged and never
 reaches the chat.
 
-a story is one customer message and all that came of it: its own run, the run that carries a person's decision on one
-of its cases later, and a run the sweep makes for it. the map shows the risk check, which a customer is never told
-of, so the api gives stories out only for the panel key.
+a story is one customer message and all that came of it: its own run, the one that puts its ticket in better words, the
+run that carries a person's decision on one of its cases later, and a run the sweep makes for it. the map shows the risk
+check, which a customer is never told of, so the api gives stories out only for the panel key.
 """
 
 import logging
@@ -153,10 +153,12 @@ class _Story:
         if self.took_ms is None and kind and run.ended:
             self.took_ms = (run.ended - run.started) // 1_000_000
         self.runs.append(RunSeen(parts=parts, running=run.ended is None, reply_kind=kind, failed=run.failed,
+                                 rewords=bool(run.get("hivemind.ticket.rewords")),
                                  trouble=run.get("hivemind.trouble") is not None, case_id=run.get("hivemind.case_id"),
                                  ticket_error=run.get("hivemind.ticket.error") is not None))
 
     def shown(self, moved_on: set[str]) -> dict:
         steps, waits = live_steps.tell(self.runs, moved_on)
-        return {"message_id": self.message_id, "running": any(run.running for run in self.runs), "waits": waits,
-                "took_ms": self.took_ms, "asked": sum(p.asked for run in self.runs for p in run.parts), "steps": steps}
+        running = any(run.running and not run.rewords for run in self.runs)
+        return {"message_id": self.message_id, "running": running, "waits": waits, "took_ms": self.took_ms,
+                "asked": sum(p.asked for run in self.runs for p in run.parts), "steps": steps}

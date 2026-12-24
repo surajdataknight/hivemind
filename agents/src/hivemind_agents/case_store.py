@@ -5,8 +5,8 @@ findings on the case board. one store per run, on one connection, opened at the 
   the fencing number grows with every new holder, and a finding written with an old number is refused.
 - evidence ledger: every read made for a case, under that case, with a hash of what came back.
 - findings: the board's findings as they were posted, for anyone reading the case after the run.
-- plans and fact sheets: the run's plan with what became of each check, and the evidence reconciler's sheet per
-  round; both written under the run's lease.
+- plans and fact sheets: the run's plan with what became of each check, and the evidence reconciler's sheet; both
+  written under the run's lease.
 - an action the business did not confirm: kept under the run's lease with its fencing number, for the sweep to send
   again; any run of the case after it takes it over (sweep.py).
 """
@@ -22,6 +22,7 @@ from psycopg.types.json import Jsonb
 
 from hivemind_agents import evidence
 from hivemind_agents.contracts import FactSheet, Finding, Lease
+from hivemind_agents.store import Conn
 
 LEASE_TTL = timedelta(minutes=2)  # a run takes seconds; a case's budget is 60 s
 SOURCE = "simulated-business"
@@ -45,13 +46,13 @@ def _locked(method):
 class CaseStore:
     def __init__(self, conninfo: str, holder: str | None = None, ttl: timedelta = LEASE_TTL):
         self._conninfo = conninfo
-        self._conn: psycopg.Connection | None = None
+        self._conn: Conn | None = None
         self._lock = threading.RLock()
         self.holder = holder or "run_" + uuid4().hex[:16]
         self.ttl = ttl
         self.leases: dict[str, Lease] = {}
 
-    def _db(self) -> psycopg.Connection:
+    def _db(self) -> Conn:
         if self._conn is None:
             self._conn = psycopg.connect(self._conninfo, autocommit=True, row_factory=dict_row)
         return self._conn
@@ -126,9 +127,9 @@ class CaseStore:
                     (f.finding_id, f.case_id, f.task_id, f.capability, f.type, f.claim, f.evidence_refs, f.confidence,
                      f.confidence_basis, Jsonb(f.facts), lease.fence))
 
-    # the plan and the fact sheet of this run (c6, c7, c17)
+    # the plan and the fact sheet of this run
 
-    def _held(self, conn: psycopg.Connection, lease: Lease) -> None:
+    def _held(self, conn: Conn, lease: Lease) -> None:
         held = conn.execute(
             "select 1 from agent.case_leases where case_id = %s and holder = %s and fence = %s "
             "and expires_at > now() for update", (lease.case_id, lease.holder, lease.fence)).fetchone()
@@ -157,9 +158,9 @@ class CaseStore:
         with conn.transaction():
             self._held(conn, lease)
             conn.execute(
-                "insert into agent.fact_sheets (case_id, fence, round, verdict, sheet, created_at) values (%s, %s, %s, "
-                "%s, %s, now()) on conflict (case_id, fence, round) do update set verdict = excluded.verdict, "
-                "sheet = excluded.sheet", (lease.case_id, lease.fence, sheet.round, sheet.verdict,
+                "insert into agent.fact_sheets (case_id, fence, verdict, sheet, created_at) values (%s, %s, %s, %s, "
+                "now()) on conflict (case_id, fence) do update set verdict = excluded.verdict, "
+                "sheet = excluded.sheet", (lease.case_id, lease.fence, sheet.verdict,
                                            Jsonb(sheet.model_dump(mode="json"))))
 
     @_locked
@@ -193,7 +194,7 @@ class CaseStore:
 
     @_locked
     def fact_sheets(self, case_id: str) -> list[FactSheet]:
-        rows = self._db().execute("select sheet from agent.fact_sheets where case_id = %s order by fence, round",
+        rows = self._db().execute("select sheet from agent.fact_sheets where case_id = %s order by fence",
                                   (case_id,)).fetchall()
         return [FactSheet(**r["sheet"]) for r in rows]
 
@@ -205,6 +206,6 @@ class CaseStore:
     @_locked
     def findings(self, case_id: str) -> list[Finding]:
         rows = self._db().execute(
-            "select finding_id, case_id, task_id, capability, type, claim, evidence_refs, confidence, confidence_basis, "
-            "facts from agent.findings where case_id = %s order by seq", (case_id,)).fetchall()
+            "select finding_id, case_id, task_id, capability, type, claim, evidence_refs, confidence, "
+            "confidence_basis, facts from agent.findings where case_id = %s order by seq", (case_id,)).fetchall()
         return [Finding(**r) for r in rows]

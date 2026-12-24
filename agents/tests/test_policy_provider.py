@@ -1,4 +1,4 @@
-"""the policy knowledge provider (c16): the active sections of a case type, whole, as the backend gives them; coupons
+"""the policy knowledge provider: the active sections of a case type, whole, as the backend gives them; coupons
 keep their offer terms. no database: the backend is a stand-in here."""
 
 from hivemind_agents.backend_client import NotFound

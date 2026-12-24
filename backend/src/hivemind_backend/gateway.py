@@ -18,7 +18,8 @@
 
 import hashlib
 from datetime import datetime, timedelta
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 from uuid import uuid4
 
 import psycopg
@@ -26,6 +27,7 @@ from psycopg.types.json import Jsonb
 
 from hivemind_backend import eligibility
 from hivemind_backend.auth import Caller
+from hivemind_backend.db import Conn, found
 from hivemind_backend.evidence import canonical_json
 
 KEY_TTL = timedelta(days=30)
@@ -46,7 +48,7 @@ def request_hash(action: str, money: dict) -> str:
     return hashlib.sha256(canonical_json({"action": action, **money})).hexdigest()
 
 
-def once(conn: psycopg.Connection, key: str, action: str, money: dict, now: datetime,
+def once(conn: Conn, key: str, action: str, money: dict, now: datetime,
          work: Callable[[], dict]) -> tuple[dict, bool]:
     """(the answer, whether it is a replay). the key, the work and the answer are one transaction."""
     digest = request_hash(action, money)
@@ -57,8 +59,9 @@ def once(conn: psycopg.Connection, key: str, action: str, money: dict, now: date
             "values (%s, %s, 'IN_PROGRESS', %s, %s) on conflict (key) do nothing returning key",
             (key, digest, now, now + KEY_TTL)).fetchone()
         if mine is None:
-            row = conn.execute("select request_hash, status, response from actions.idempotency_keys where key = %s",
-                               (key,)).fetchone()
+            row = found(conn.execute("select request_hash, status, response from actions.idempotency_keys "
+                                     "where key = %s",
+                                     (key,)).fetchone())
             if row["request_hash"] != digest:
                 raise Refused(422, f"the idempotency key {key} was already used for another request")
             if row["status"] == "COMPLETED":
@@ -73,7 +76,7 @@ def once(conn: psycopg.Connection, key: str, action: str, money: dict, now: date
 # what every action holds and checks first
 
 
-def hold_case(conn: psycopg.Connection, case_id: str, who: Caller) -> dict:
+def hold_case(conn: Conn, case_id: str, who: Caller) -> dict:
     case = conn.execute(
         "select case_id, customer_id, order_id, issue_type, state from support.cases where case_id = %s "
         "and customer_id = %s for update", (case_id, who.customer_id)).fetchone()
@@ -87,18 +90,18 @@ def working(case: dict) -> None:
         raise Refused(409, f"case {case['case_id']} is {case['state']}; support acts only on a case it is deciding")
 
 
-def hold_budgets(conn: psycopg.Connection) -> None:
+def hold_budgets(conn: Conn) -> None:
     """until the step ends, no other action reads or spends the daily budgets (taken after the case and the order,
     always in that order, so two actions never wait on each other)."""
     conn.execute("select pg_advisory_xact_lock(%s)", (BUDGET_LOCK,))
 
 
-def hold_order(conn: psycopg.Connection, order_id: str) -> dict:
-    return conn.execute("select order_id, customer_id, status, version from orders.orders where order_id = %s "
-                        "for update", (order_id,)).fetchone()
+def hold_order(conn: Conn, order_id: str) -> dict:
+    return found(conn.execute("select order_id, customer_id, status, version from orders.orders where order_id = %s "
+                              "for update", (order_id,)).fetchone())
 
 
-def eligible(conn: psycopg.Connection, case: dict, inputs: Any, now: datetime) -> dict[str, dict]:
+def eligible(conn: Conn, case: dict, inputs: Any, now: datetime) -> dict[str, dict]:
     claims = [eligibility.Claim(c.part, c.status) for c in inputs.claims]
     result = eligibility.evaluate(conn, case, claims, inputs.risk_band, inputs.records_conflict, inputs.verdict, now)
     return {p["part"]: p for p in result["parts"]}
@@ -126,7 +129,7 @@ def check_parts(parts: list[Any], allowed: dict[str, dict], kind: str, refund_ty
 # the records an action leaves
 
 
-def outbox(conn: psycopg.Connection, module: str, type_: str, subject: str, data: dict, now: datetime,
+def outbox(conn: Conn, module: str, type_: str, subject: str, data: dict, now: datetime,
            traceparent: str | None) -> None:
     conn.execute(
         "insert into notifications.notifications_outbox (id, source, type, subject, time, data, traceparent) "
@@ -134,7 +137,7 @@ def outbox(conn: psycopg.Connection, module: str, type_: str, subject: str, data
         ("evt_" + uuid4().hex, f"{SOURCE}/{module}", type_, subject, now, Jsonb(data), traceparent))
 
 
-def keep_record(conn: psycopg.Connection, case_id: str, record: dict, now: datetime) -> str:
+def keep_record(conn: Conn, case_id: str, record: dict, now: datetime) -> str:
     """the decision record, chained to the case's record before it. call with the case row held."""
     prev = conn.execute("select seq, record_hash from support.decision_records where case_id = %s "
                         "order by seq desc limit 1", (case_id,)).fetchone()
@@ -149,7 +152,7 @@ def keep_record(conn: psycopg.Connection, case_id: str, record: dict, now: datet
     return record_id
 
 
-def take_approval(conn: psycopg.Connection, case: dict, approval_id: str, remedy: str, parts: dict[str, int],
+def take_approval(conn: Conn, case: dict, approval_id: str, remedy: str, parts: dict[str, int],
                   now: datetime) -> dict:
     """the executive's approval, held and marked used in this step; refused unless it is this case's, for this
     remedy and these parts at no more than approved, unused and not expired."""
@@ -170,7 +173,7 @@ def take_approval(conn: psycopg.Connection, case: dict, approval_id: str, remedy
     return {"approval_id": approval_id, "approved_by": row["approved_by"], "ticket_id": row["ticket_id"]}
 
 
-def _pay(conn: psycopg.Connection, case: dict, parts: list[tuple[str, int, str]], destination: str, reason: str,
+def _pay(conn: Conn, case: dict, parts: list[tuple[str, int, str]], destination: str, reason: str,
          key: str, now: datetime, route: str = "auto") -> dict:
     """one refund row for the parts (part, amount, basis); a wallet credit also gets its two ledger entries."""
     refund_id = "RF-" + uuid4().hex[:12].upper()
@@ -203,7 +206,7 @@ def _pay(conn: psycopg.Connection, case: dict, parts: list[tuple[str, int, str]]
             "parts": [{"part": p, "amount_paise": a, "basis": b} for p, a, b in parts]}
 
 
-def _link(conn: psycopg.Connection, refund_id: str, record_id: str) -> None:
+def _link(conn: Conn, refund_id: str, record_id: str) -> None:
     conn.execute("update refunds_wallet.refunds set decision_record_id = %s where refund_id = %s",
                  (record_id, refund_id))
 
@@ -216,7 +219,7 @@ def approved(body: Any) -> dict:
     return {"approval_id": body.approval_id} if body.approval_id else {}
 
 
-def refund(conn: psycopg.Connection, who: Caller, body: Any, key: str, destination: str, now: datetime,
+def refund(conn: Conn, who: Caller, body: Any, key: str, destination: str, now: datetime,
            traceparent: str | None) -> tuple[dict, bool]:
     action = "wallet_credit" if destination == "wallet" else "refund_to_source"
     money = {"case_id": body.case_id, "destination": destination,
@@ -255,7 +258,7 @@ def refund(conn: psycopg.Connection, who: Caller, body: Any, key: str, destinati
     return once(conn, key, action, money, now, work)
 
 
-def cancel(conn: psycopg.Connection, who: Caller, body: Any, key: str, now: datetime,
+def cancel(conn: Conn, who: Caller, body: Any, key: str, now: datetime,
            traceparent: str | None) -> tuple[dict, bool]:
     money = {"case_id": body.case_id, **approved(body)}
 
@@ -274,10 +277,11 @@ def cancel(conn: psycopg.Connection, who: Caller, body: Any, key: str, now: date
             approval = take_approval(conn, case, body.approval_id, "cancel", {}, now)
             allowed = {"max_amount_paise": max(0, eligibility.paid_for_order(conn, order["order_id"]))}
         else:
-            allowed = eligible(conn, case, body.eligibility, now).get("order")
-            if allowed is None or allowed["outcome"] != "remedy" or allowed["requires"] != "auto":
+            part = eligible(conn, case, body.eligibility, now).get("order")
+            if part is None or part["outcome"] != "remedy" or part["requires"] != "auto":
                 raise Refused(409, f"order {order['order_id']} can no longer be cancelled by support: "
-                                   f"{allowed['why'] if allowed else 'no rule'}")
+                                   f"{part['why'] if part else 'no rule'}")
+            allowed = part
         conn.execute("update orders.orders set status = 'CANCELLED', cancelled_at = %s, version = version + 1 "
                      "where order_id = %s", (now, order["order_id"]))
         conn.execute("insert into orders.order_status_history (order_id, seq, status, at) select %s, "
@@ -309,7 +313,7 @@ def cancel(conn: psycopg.Connection, who: Caller, body: Any, key: str, now: date
     return once(conn, key, "cancel_order", money, now, work)
 
 
-def record_outcome(conn: psycopg.Connection, who: Caller, body: Any, key: str, now: datetime) -> tuple[dict, bool]:
+def record_outcome(conn: Conn, who: Caller, body: Any, key: str, now: datetime) -> tuple[dict, bool]:
     """a decision that moves no money (a person decides, or nothing is owed) is kept like any other."""
     money = {"case_id": body.case_id, "outcome": body.outcome}
 

@@ -4,8 +4,8 @@ a finding's facts are copied from what a read returned; its evidence refs are th
 checks against the case's ledger before it keeps the finding.
 """
 
-from datetime import datetime, timezone
-from typing import Any, Literal
+from datetime import datetime, UTC
+from typing import Any, Literal, overload
 
 from hivemind_agents.capabilities.registry import CheckInput
 from hivemind_agents.contracts import Finding, Task
@@ -19,12 +19,16 @@ def finding(task: Task, check: CheckInput, type_: str, claim: str, refs: list[st
                    facts=facts or {})
 
 
+@overload
+def at(value: str) -> datetime: ...
+@overload
+def at(value: None) -> None: ...
 def at(value: str | None) -> datetime | None:
     return datetime.fromisoformat(value.replace("Z", "+00:00")) if value else None
 
 
 def iso(value: datetime) -> str:
-    return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def rupees(paise: int) -> str:

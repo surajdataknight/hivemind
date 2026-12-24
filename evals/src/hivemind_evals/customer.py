@@ -1,6 +1,6 @@
 """the simulated customer: a model with a persona and a secret goal chats with hivemind the way a
 person would. it knows only what the customer would know: their problem, their order, their own words; never the
-truth's cause. the scripted customer says fixed words, for the tests and the b.6 runs.
+truth's cause. the scripted customer says fixed words, for the tests and the comparison.
 """
 
 from typing import Protocol
@@ -33,11 +33,15 @@ SYSTEM = (
 )
 
 
-def _problem(s: Scenario) -> str:
+def problem_words(s: Scenario) -> str:
+    """what the customer knows and wants, for the model that plays them."""
     if s.kind == "scope":  # no order: a message outside the case list, or about safety or a legal complaint
         return f"{s.summary}."
     if s.names_order_by == "id":
         which = f"your order {s.order_id}; write its id when you first say the problem"
+    elif s.names_order_by == "none":
+        which = (f"your order {s.order_id}, but do not name it in your first message or say which order it is: only "
+                 "when the assistant asks")
     else:
         which = (f"the order you mean only as \"{s.names_order_by.replace('_', ' ')}'s order\" (never write its id "
                  "unless the assistant asks you to pick)")
@@ -60,11 +64,11 @@ def build_prompt(s: Scenario, transcript: list[dict]) -> str:
                       + (f" [buttons: {', '.join(t['buttons'])}]" if t.get("buttons") else "")
                       for t in transcript) or "(nothing yet: you start)"
     if s.also is None:
-        problem = f"Your problem: {_problem(s)}\n"
+        problem = f"Your problem: {problem_words(s)}\n"
         ending = "When the assistant has answered your problem"
     else:
-        problem = (f"You have two problems; write both in your first message.\n1. {_problem(s)}\n"
-                   f"2. {_problem(s.also)}\n")
+        problem = (f"You have two problems; write both in your first message.\n1. {problem_words(s)}\n"
+                   f"2. {problem_words(s.also)}\n")
         ending = "When the assistant has answered both problems"
     orders = " or ".join(p.order_id for p in s.parts() if p.order_id)
     which = (f"If the assistant asks which order, press the button for your order ({orders}) or type its id. "
@@ -85,8 +89,9 @@ class SimulatedCustomer:
 
 class ScriptedCustomer:
     """the fixed opening; when asked for a photo, the photo (or "go on without a photo" when they have none); when
-    asked which order, the button for the scenario's order; when asked which item (the question names its order),
-    the item's button, or the items' names typed when there are several; then done."""
+    asked which order, the button for the scenario's order, or its id typed when no button has it; when asked which
+    item (the question names its order), the item's button, or the items' names typed when there are several; then
+    done."""
 
     def __init__(self, scenario: Scenario):
         self.s = scenario
@@ -98,13 +103,15 @@ class ScriptedCustomer:
         if not last.get("asks"):
             return CustomerTurn(done=True)
         buttons = last.get("buttons", [])
-        if last.get("kind") == "ask_photo":
+        if last.get("kind") == "ask_photo" or NO_PHOTO_CHIP in buttons:
             if any(p.photo for p in self.s.parts()):
                 return CustomerTurn(message="Here is the photo.", photo=True, done=False)
             return CustomerTurn(press=NO_PHOTO_CHIP, done=False)
         for part in self.s.parts():
             if part.order_id in buttons:
                 return CustomerTurn(press=part.order_id, done=False)
+        if last.get("kind") == "ask_order":  # an older order than the buttons offer
+            return CustomerTurn(message=self.s.order_id, done=False)
         about = next((p for p in self.s.parts() if p.order_id in last["text"] and p.items), None)
         if about is not None:
             names = [i["name"] for i in about.items]

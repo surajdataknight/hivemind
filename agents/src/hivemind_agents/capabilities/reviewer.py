@@ -1,4 +1,4 @@
-"""c20 independent reviewer: a fresh look at a proposal before support acts alone on a case the router gates for
+"""the independent reviewer: a fresh look at a proposal before support acts alone on a case the router gates for
 review: risk band elevated, records that disagreed, several issues in one message, or a customer
 disputing an earlier outcome.
 
@@ -74,7 +74,6 @@ def build_prompt(case_type: str, sheet: FactSheet | None, board: list[Finding], 
         return ", ".join(f_labels[i] for i in ids if i in f_labels) or "none"
 
     if sheet is not None:
-        facts = "\n".join(f"- {x['statement']} (from {cites(x['finding_ids'])})" for x in sheet.facts) or "- none"
         claims = "\n".join(f"- {c['about']}: {c['status']} (from {cites(c.get('finding_ids', []))})"
                            for c in sheet.claims) or "- none"
         disagreed = "\n".join(
@@ -83,7 +82,7 @@ def build_prompt(case_type: str, sheet: FactSheet | None, board: list[Finding], 
         gaps = "\n".join(f"- {g}" for g in sheet.gaps) or "- none"
         checks = "\n".join(f"- {r['about']}: {r['signal']} ({r['direction']}), from {cites(r['finding_ids'])}"
                            for r in sheet.cross_checks) or "- none"
-        sheet_text = (f"verdict: {sheet.verdict}\nfacts:\n{facts}\nstatus of each claimed part:\n{claims}\n"
+        sheet_text = (f"verdict: {sheet.verdict}\nstatus of each claimed part:\n{claims}\n"
                       f"records that disagreed:\n{disagreed}\ngaps:\n{gaps}\ncross-checks made by code:\n{checks}")
     else:
         sheet_text = "no fact sheet (a case decided from the order's state alone)"
@@ -148,6 +147,7 @@ def review(case_type: str, sheet: FactSheet | None, board: list[Finding], decisi
            now: str | None = None) -> tuple[Review, Proposal]:
     """the review, and the proposal as it stands after it (points struck on a revise)."""
     proposal = decision.proposal
+    assert proposal is not None  # only a case with one is reviewed
     rounds: list[ReviewRound] = []
     struck_words: list[str] = []
     for round_no in (1, 2):

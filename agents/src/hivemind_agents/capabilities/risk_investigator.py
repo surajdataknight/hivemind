@@ -1,4 +1,4 @@
-"""c15 risk & fraud investigator: rules in plain code over the customer's history, the claim's size against the order
+"""the risk & fraud investigator: rules in plain code over the customer's history, the claim's size against the order
 and accounts that share a device, an address or a upi id with this one (design: no trained model,
 no model at all yet). it reads the history and the claimed value from the case board, and the shared-account counts
 from the business.
@@ -14,7 +14,7 @@ finding: risk.assessment.
 from hivemind_agents.capabilities.checking import finding, rupees
 from hivemind_agents.capabilities.history_analyst import WINDOW_DAYS, ratio
 from hivemind_agents.capabilities.registry import Capability, CheckInput
-from hivemind_agents.contracts import CheckResult, Finding, Task
+from hivemind_agents.contracts import Finding, Task
 
 RULES_VERSION = "risk_rules@1"
 # signal -> weight. the score is their sum, at most 1
@@ -76,7 +76,7 @@ def _history(check: CheckInput) -> tuple[dict, list[str]]:
     return profile, [profile["evidence_id"]]
 
 
-def run(task: Task, check: CheckInput) -> CheckResult:
+def run(task: Task, check: CheckInput) -> list[Finding]:
     history, history_refs = _history(check)
     signals_read = check.backend.risk_signals(WINDOW_DAYS)
     value, total, order_refs = claimed_value(check)
@@ -84,12 +84,12 @@ def run(task: Task, check: CheckInput) -> CheckResult:
     links = {row["link_type"]: row["accounts"] for row in signals_read["links"] if row["accounts"]}
     claim = (f"Risk band {band} (score {score:.2f}) from {len(signals)} signal(s); handling "
              f"{HANDLING[band]}." + (f" Claimed value {rupees(value)}." if value else ""))
-    return CheckResult(findings=[finding(
+    return [finding(
         task, check, "risk.assessment", claim, [signals_read["evidence_id"], *history_refs, *order_refs],
         confidence="medium", basis=f"{RULES_VERSION}: rules over history, claim size and shared accounts",
         facts={"score": score, "band": band, "signals": signals, "handling": HANDLING[band],
                "rules_version": RULES_VERSION, "claim_value_paise": value, "order_item_total_paise": total,
-               "linked_accounts": links})])
+               "linked_accounts": links})]
 
 
 CAPABILITY = Capability(

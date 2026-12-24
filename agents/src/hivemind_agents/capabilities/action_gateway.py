@@ -1,4 +1,4 @@
-"""c22 action gateway, hivemind's side: the only way hivemind changes anything at the business.
+"""the action gateway, hivemind's side: the only way hivemind changes anything at the business.
 
 every action carries a key (`<case>:remedy:<n>`, `<case>:cancel`, `<case>:outcome:<n>`, and `<case>:approval:<id>`
 for what an executive approved; a remedy's n is 1, plus one for each time the customer reopened the case, so a
@@ -14,7 +14,7 @@ the decision record goes with the action: the business keeps it in the same data
 """
 
 import random
-from typing import Callable
+from collections.abc import Callable
 
 from hivemind_agents.backend_client import ActionRefused, BackendClient, BackendError
 from hivemind_agents.contracts import CaseRef, Decision, FactSheet, Issue
@@ -54,9 +54,8 @@ def record(case: CaseRef, issue: Issue, sheet: FactSheet | None, decision: Decis
         "route": decision.route, "route_why": decision.why,
     }
     if sheet is not None:
-        body["fact_sheet"] = {"round": sheet.round, "verdict": sheet.verdict, "source": sheet.source,
-                              "claims": sheet.claims, "contradictions": len(sheet.contradictions),
-                              "facts": len(sheet.facts)}
+        body["fact_sheet"] = {"verdict": sheet.verdict, "claims": sheet.claims,
+                              "contradictions": len(sheet.contradictions), "facts": len(sheet.facts)}
     if decision.review is not None:
         body["review"] = decision.review.model_dump(mode="json")
     if decision.proposal is not None:
@@ -92,6 +91,7 @@ def cancel_request(case_id: str, inputs: dict, body: dict) -> dict:
 def request_for(case_id: str, decision: Decision, body: dict, disputes: int = 0) -> dict:
     """the refund, wallet credit or cancellation the decision proposes, as it is sent (operation, key, body)."""
     p = decision.proposal
+    assert p is not None  # support acts alone only on a proposal
     if p.kind == "cancel":
         return cancel_request(case_id, decision.inputs, body)
     return {"operation": "refund" if p.destination == "refund_to_source" else "wallet_credit",

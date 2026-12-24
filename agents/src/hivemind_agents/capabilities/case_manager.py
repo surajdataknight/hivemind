@@ -1,4 +1,4 @@
-"""c4 case manager: owns each case's life.
+"""the case manager: owns each case's life.
 
 - one case per issue: the business keeps at most one open case per customer, order and issue type; a new message
   about the same problem attaches to the open case.
@@ -10,7 +10,7 @@
   cut off while acting goes back to the start and acts again under the same key, so the business hands back what was
   already done and nothing is done twice; a case a person approved is the paused case's to act on (ticket_graph).
 - a dispute: a new message about a claim whose case was resolved reopens that case. the first time,
-  the case is worked again and its decision reviewed (c20); the second time, a person decides.
+  the case is worked again and its decision reviewed; the second time, a person decides.
 - asked again in the same chat (conversation.py): the question stays on its case, which opens again, and a dispute
   reopens the case it is about. a claim for other items of the order is a new claim, with a case of its own.
 """

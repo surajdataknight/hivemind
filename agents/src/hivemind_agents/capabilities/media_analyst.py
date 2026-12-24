@@ -1,4 +1,4 @@
-"""c13 media analyst: looks at the photos a customer sent with a claim (an item that came damaged, or a different
+"""the media analyst: looks at the photos a customer sent with a claim (an item that came damaged, or a different
 item than ordered) and answers from a fixed list only.
 
 - a model (its own job) sees one photo with the order's line names as labels L1, L2 ... and answers four
@@ -25,7 +25,7 @@ from hivemind_agents.capabilities import items
 from hivemind_agents.capabilities.order_investigator import claim_of
 from hivemind_agents.capabilities.checking import finding
 from hivemind_agents.capabilities.registry import Capability, CheckInput
-from hivemind_agents.contracts import CheckResult, Task
+from hivemind_agents.contracts import Finding, Task
 from hivemind_agents.llm import LLMUnavailable, ModelRouter
 
 JOB = "media_analyst"
@@ -116,7 +116,7 @@ def words(row: dict) -> str:
     return f"shows {what}; {damage}"
 
 
-def run(task: Task, check: CheckInput) -> CheckResult:
+def run(task: Task, check: CheckInput) -> list[Finding]:
     backend, issue = check.backend, check.issue
     order = backend.order(task.params["order_id"])
     lines = order["lines"]
@@ -126,18 +126,19 @@ def run(task: Task, check: CheckInput) -> CheckResult:
     prompt = build_prompt(kind, lines, claimed)
     photos = [backend.photo(a) for a in task.params["photos"].split(",")[:MAX_PHOTOS]]
     if check.stop.is_set():
-        return CheckResult()
+        return []
     with ThreadPoolExecutor(max_workers=len(photos), thread_name_prefix="media") as pool:
         asked = [pool.submit(contextvars.copy_context().run, read_photo, base64.b64decode(p["data_base64"]),
                              prompt, check.llm) for p in photos]
         readings = [f.result() for f in asked]
     found = []
-    for photo, reading in zip(photos, readings):
+    for photo, reading in zip(photos, readings, strict=True):
         row = checked(reading, lines)
         line = row.pop("line")
         unsure = row["read"] == "unread" or row["shows"] == CANT_TELL
+        shows = words({**row, "line": line})
         found.append(finding(
-            task, check, "media.photo", f"The customer's photo {photo['attachment_id']} {words({**row, 'line': line})}.",
+            task, check, "media.photo", f"The customer's photo {photo['attachment_id']} {shows}.",
             [photo["evidence_id"]], confidence="low" if unsure else "medium",
             basis="a model's reading of the photo, from fixed choices only",
             facts={"attachment_id": photo["attachment_id"], "claim": kind, **row,
@@ -150,7 +151,7 @@ def run(task: Task, check: CheckInput) -> CheckResult:
                 f"({seen['other_customers']} by other customers, {seen['same_customer']} by this customer).",
                 [photo["evidence_id"]], basis="the business's fingerprint check of the photo",
                 facts={"attachment_id": photo["attachment_id"], **seen}))
-    return CheckResult(findings=found)
+    return found
 
 
 CAPABILITY = Capability(

@@ -11,7 +11,8 @@ twice would be kept twice.
 
 import copy
 import time
-from typing import Any, Callable, Protocol
+from typing import Any, Protocol
+from collections.abc import Callable
 
 from opentelemetry.trace import Span
 
@@ -119,7 +120,7 @@ class BackendClient:
                 failure = exc
             if tries > 1:
                 span.set_attribute("hivemind.backend.tries", tries)
-            if failure is None and response.status_code < 500:
+            if response is not None and response.status_code < 500:
                 return response
             wait = WAITS[tries - 1] if repeat and tries <= len(WAITS) else None
             if wait is None or self._clock() - start + wait + CALL_S > REPEAT_S:
@@ -226,7 +227,7 @@ class BackendClient:
         return self._call("moveCase", "POST", f"/v1/cases/{case_id}/state",
                           body={"state": back_to, "reason": "customer_answered"}, refusable=True, repeat=True)
 
-    # what the business's rules allow on a case (c18), and its actions (c22): each action carries a key, so asking
+    # what the business's rules allow on a case, and its actions: each action carries a key, so asking
     # again with the same key never does it twice
     def eligibility(self, case_id: str, inputs: dict) -> dict:
         return self._call("evaluateEligibility", "POST", f"/v1/cases/{case_id}/eligibility", body=inputs,
@@ -244,10 +245,14 @@ class BackendClient:
     def record_outcome(self, body: dict, key: str) -> dict:
         return self._call("recordOutcome", "POST", "/v1/actions/outcomes", body=body, key=key)
 
-    # tickets (c23): one per case a person decides; what the customer says later is added to it
+    # tickets: one per case a person decides; what the customer says later is added to it
     def open_ticket(self, body: dict) -> dict:
         """ActionRefused when the case is not waiting for a person."""
         return self._call("openTicket", "POST", "/v1/tickets", body=body, refusable=True)
+
+    def reword_ticket(self, ticket_id: str, body: dict) -> dict:
+        """ActionRefused when the ticket was decided, or handed over again, meanwhile."""
+        return self._call("rewordTicket", "PATCH", f"/v1/tickets/{ticket_id}/words", body=body, refusable=True)
 
     def ticket_event(self, ticket_id: str, body: dict) -> dict:
         """ActionRefused when the ticket is not in a state that takes this event."""
@@ -257,7 +262,7 @@ class BackendClient:
     def events(self, after: int, limit: int = 50) -> dict:
         return self._call("listEvents", "GET", "/v1/events", params={"after": after, "limit": limit}, repeat=False)
 
-    # photos the customer sends (c13): kept by the business; a case takes its customer's, each once
+    # photos the customer sends: kept by the business; a case takes its customer's, each once
     def upload_photo(self, content_type: str, data_base64: str) -> dict:
         """the photo as the business keeps it; ActionRefused when it is not a photo it takes."""
         return self._call("uploadAttachment", "POST", "/v1/attachments",

@@ -19,8 +19,9 @@ from psycopg.rows import dict_row
 
 from hivemind_agents import settings, tracing
 from hivemind_agents.backend_client import BackendClient
-from hivemind_agents.capabilities.registry import CAPABILITIES, CheckInput  # first: it registers the checks
+from hivemind_agents.capabilities import investigators
 from hivemind_agents.capabilities.identity import IdentityVerifier
+from hivemind_agents.capabilities.registry import CheckInput
 from hivemind_agents.contracts import CaseRef, Issue, Task
 from hivemind_backend import db
 
@@ -69,10 +70,10 @@ def bands(dbname: str, shop) -> list[Band]:
                        opened=True)
         board: list = []
         for name in CHECKS:  # in the plan's order: risk reads the other two from the board
-            cap = CAPABILITIES[name]
-            task = Task(task_id=f"m{len(board) + 1}", capability=name, params={p: issue.order_id for p in cap.params},
-                        depends_on=[], mandatory=True)
-            board += cap.run(task, CheckInput(case, backend, issue=issue, board=tuple(board))).findings
+            cap = investigators.CHECKS[name]
+            task = Task(task_id=f"m{len(board) + 1}", capability=name, params=dict.fromkeys(cap.params, issue.order_id),
+                        depends_on=[])
+            board += cap.run(task, CheckInput(case, backend, issue=issue, board=tuple(board)))
         (assessment,) = [f for f in board if f.type == "risk.assessment"]
         kind = "ring" if customer in ring else "false_claimer" if customer in false else "honest"
         out.append(Band(customer, claim["persona"], kind, claim["order_id"], assessment.facts["band"],

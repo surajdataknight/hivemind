@@ -1,4 +1,4 @@
-"""c2 input guard, model part: does the customer's message try to give the system orders (the
+"""the input guard's model part: does the customer's message try to give the system orders (the
 injection_suspect flag)?
 
 a model with no tools reads the cleaned message (personal data already tokenised) and answers one label from a fixed

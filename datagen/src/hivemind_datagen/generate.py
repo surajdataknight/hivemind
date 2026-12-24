@@ -12,11 +12,12 @@ import math
 import random
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, UTC
+from typing import Any
 
 from hivemind_datagen import reference as ref
 
-UTC = timezone.utc
+UTC = UTC
 IST = timezone(timedelta(hours=5, minutes=30))
 
 TABLES = [
@@ -214,7 +215,7 @@ class Generator:
 
     def build_catalog(self) -> None:
         per_code: dict[str, int] = defaultdict(int)
-        self.skus = []
+        self.skus: list[dict[str, Any]] = []
         valid_from = self.cfg.start - timedelta(days=30)
         for i, (code, category, name, pack, price, mrp) in enumerate(ref.PRODUCTS, start=1):
             per_code[code] += 1
@@ -230,7 +231,7 @@ class Generator:
     def build_stores(self) -> None:
         if not 1 <= self.cfg.stores <= len(STORE_LOCALITIES):
             raise GenerationError(f"stores must be 1..{len(STORE_LOCALITIES)}")
-        self.stores = []
+        self.stores: list[dict[str, Any]] = []
         for n in range(1, self.cfg.stores + 1):
             name, _pin, lat, lng = ref.LOCALITIES[STORE_LOCALITIES[n - 1]]
             store = {"store_id": f"DS-BLR-{n:02d}", "name": f"{name} dark store", "city": "Bengaluru",
@@ -258,7 +259,7 @@ class Generator:
         return nearest[0], nearest[1], lat, lng
 
     def build_customers(self) -> None:
-        self.customers = []
+        self.customers: list[dict[str, Any]] = []
         for _ in range(self.cfg.customers):
             customer_id = self.next_id("CUST-", 5)
             persona = "new" if self.rng.random() < 0.15 else "regular"
@@ -317,7 +318,7 @@ class Generator:
              (start - timedelta(days=120), start - timedelta(days=1)),
              "15% off up to ₹75 on carts of ₹399 or more. Valid during the monsoon sale only."),
         ]
-        self.offers = {}
+        self.offers: dict[str, dict[str, Any]] = {}
         for code, title, kind, value, cap, min_cart, first_only, (vfrom, vto), terms in offers:
             row = {"code": code, "title": title, "kind": kind, "value": value, "max_discount_paise": cap,
                    "min_cart_paise": min_cart, "first_order_only": first_only, "valid_from": vfrom, "valid_to": vto,
@@ -326,7 +327,8 @@ class Generator:
             self.offers[code] = row
 
     @staticmethod
-    def offer_discount(offer: dict, item_total: int, fee: int, first_order: bool, at: datetime) -> tuple[int, str | None]:
+    def offer_discount(offer: dict, item_total: int, fee: int, first_order: bool,
+                       at: datetime) -> tuple[int, str | None]:
         """the discount the terms give, or 0 and the reason it does not apply."""
         if not offer["valid_from"] <= at < offer["valid_to"]:
             return 0, "offer has expired"
@@ -586,7 +588,7 @@ class Generator:
         rng, as_of, times = self.rng, self.cfg.as_of, rec.times
         order_id, store = rec.order["order_id"], rec.store
         picker = rng.choice(store["pickers"])
-        for line, at in zip(rec.lines, pick_times):
+        for line, at in zip(rec.lines, pick_times, strict=False):
             if at <= as_of:
                 rec.scans.append(self.add_scan(rec, line, "picked", None, picker, at))
         for i, line in enumerate(rec.lines):
@@ -601,7 +603,8 @@ class Generator:
         trip_id = self.next_id("TRP-", 6)
         rec.trip = self.add("delivery.trips", {
             "trip_id": trip_id, "order_id": order_id, "rider_id": rng.choice(store["riders"]),
-            "store_id": store["store_id"], "status": "DELIVERED" if delivered else "PICKED_UP" if picked_up else "ASSIGNED",
+            "store_id": store["store_id"],
+            "status": "DELIVERED" if delivered else "PICKED_UP" if picked_up else "ASSIGNED",
             "assigned_at": times["assigned"], "picked_up_at": picked_up, "delivered_at": delivered,
             "eta_at": promised, "distance_m": distance_m})
         if picked_up:
@@ -627,6 +630,7 @@ class Generator:
         for row in rec.gps:
             self.t["delivery.gps_points"].remove(row)
         rec.gps = []
+        assert rec.address is not None and rec.trip is not None  # an order with a trip has both
         a = (rec.store["lat"], rec.store["lng"])
         b = (rec.address["lat"], rec.address["lng"])
         total = (end - start).total_seconds()
@@ -674,7 +678,8 @@ class Generator:
                             if c["persona"] == "regular" and len(delivered[c["customer_id"]]) >= 4)
         rng.shuffle(candidates)
         if len(candidates) < self.cfg.fraud_rings * size:
-            raise GenerationError("not enough customers with 4 delivered orders for the fraud rings; use a bigger config")
+            raise GenerationError("not enough customers with 4 delivered orders for the fraud rings; "
+                                  "use a bigger config")
         customers = {c["customer_id"]: c for c in self.customers}
         sessions = {s["customer_id"]: s for s in self.t["identity.sessions"]}
         for n in range(self.cfg.fraud_rings):
@@ -704,7 +709,7 @@ class Generator:
                     customers[member]["instruments"]["upi"] = shared
             ring_id = f"RING-{n + 1:02d}"
             self.rings.append({"ring_id": ring_id, "link_type": link, "members": members})
-            self.ring_of.update({member: ring_id for member in members})
+            self.ring_of.update(dict.fromkeys(members, ring_id))
             self.add("truth.fraud_rings", {"ring_id": ring_id, "link_type": link, "shared": shared,
                                            "members": members})
 

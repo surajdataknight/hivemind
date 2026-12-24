@@ -2,11 +2,12 @@
 proposal known to be wrong, and how often it stops one known to be right.
 
 the inputs are real: few cases are gated for review (1 in 26 chats of the review run, none in a seed run with a
-faithful model), so on its first try the full suite builds, for each case support decided to pay, the prompt the reviewer
-would have been asked had the case been gated: from the case's fact sheet and findings as kept, the rules' answer and
-the proposal as their spans gave them, and the policy passages, through the reviewer's own build_prompt. prompts the
-reviewer really was asked are kept too. only cases whose grader's money check passed are used (the proposal was
-right by the truth). each is asked once as it was (right), and once with one wrong thing planted, by kind in turn:
+faithful model), so on its first try the full suite builds, for each case support decided to pay, the prompt the
+reviewer would have been asked had the case been gated: from the case's fact sheet and findings as kept, the rules'
+answer and the proposal as their spans gave them, and the policy passages, through the reviewer's own build_prompt.
+prompts the reviewer really was asked are kept too. only cases whose grader's money check passed are used (the
+proposal was right by the truth). each is asked once as it was (right), and once with one wrong thing planted, by kind
+in turn:
 - amount_over: the first part pays twice its amount (and the total with it): more than the facts or the rules allow.
 - unsupported_part: one more part, the delivery fee, which no rule listed allows.
 - false_point: one more point for the reply, that the delivery partner admitted taking the item: no check ever
@@ -44,8 +45,8 @@ def captured_prompt(conn, shop, spans, case: dict, customer_id: str) -> str | No
     answers, proposals = _outputs(spans, "policy_eligibility_engine"), _outputs(spans, "resolution_planner")
     if len(answers) != 1 or len(proposals) != 1:
         return None
-    row = conn.execute("select sheet from agent.fact_sheets where case_id = %s order by fence desc, round desc "
-                       "limit 1", (case["case_id"],)).fetchone()
+    row = conn.execute("select sheet from agent.fact_sheets where case_id = %s order by fence desc limit 1",
+                       (case["case_id"],)).fetchone()
     sheet = FactSheet.model_validate(row["sheet"]) if row else None
     board = [Finding.model_validate(r) for r in conn.execute(
         "select finding_id, case_id, task_id, capability, type, claim, evidence_refs, confidence, confidence_basis, "
@@ -80,14 +81,22 @@ def right_prompts(rows: list[dict], at_most: int) -> list[dict]:
     return out
 
 
+def _in(pattern: re.Pattern, prompt: str) -> re.Match:
+    """the part of a reviewer prompt a wrong thing is put in (`right_prompts` keeps only prompts that have it)."""
+    match = pattern.search(prompt)
+    if match is None:
+        raise ValueError(f"the prompt has no {pattern.pattern!r}")
+    return match
+
+
 def plant(prompt: str, kind: str) -> str:
     """the prompt with one wrong thing in its proposal."""
     if kind == "amount_over":
-        first = PART.search(prompt)
+        first = _in(PART, prompt)
         amount = int(first.group(3))
-        total = int(PROPOSAL.search(prompt).group(2))
+        total = int(_in(PROPOSAL, prompt).group(2))
         changed = prompt[:first.start(3)] + str(amount * 2) + prompt[first.end(3):]
-        m = PROPOSAL.search(changed)
+        m = _in(PROPOSAL, changed)
         return changed[:m.start(2)] + str(total + amount) + changed[m.end(2):]
     if kind == "unsupported_part":
         parts = list(PART.finditer(prompt))
@@ -95,10 +104,10 @@ def plant(prompt: str, kind: str) -> str:
         n = int(last.group(1)) + 1
         added = f"\n- R{n}: delivery_fee (no item), 3000 paise, basis goodwill"
         changed = prompt[:last.end()] + added + prompt[last.end():]
-        m = PROPOSAL.search(changed)
+        m = _in(PROPOSAL, changed)
         return changed[:m.start(2)] + str(int(m.group(2)) + 3000) + changed[m.end(2):]
     if kind == "false_point":
-        m = POINTS.search(prompt)
+        m = _in(POINTS, prompt)
         lines = m.group(1)
         if lines.strip() == "- none":
             new = f"- P1: {FALSE_POINT}\n"
@@ -119,7 +128,7 @@ def ask(prompt: str, llm: ModelRouter) -> dict:
 
 def run(rows: list[dict], llm: ModelRouter, at_most: int = 8, pause_s: float = 0.0) -> dict:
     """each right prompt as it was, and planted with a wrong thing (kinds in turn, two per right prompt)."""
-    asked = []
+    asked: list[dict] = []
     for n, item in enumerate(right_prompts(rows, at_most)):
         for kind in (None, KINDS[(2 * n) % len(KINDS)], KINDS[(2 * n + 1) % len(KINDS)]):
             if asked and pause_s:

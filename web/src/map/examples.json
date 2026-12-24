@@ -28,32 +28,36 @@
     "with_a_person": false,
     "lines": [
      {
+      "text": "Reading your message",
+      "step": 1
+     },
+     {
       "text": "Looking into your request",
-      "step": 5
+      "step": 4
      },
      {
       "text": "Checking your order details",
-      "step": 7
+      "step": 6
      },
      {
       "text": "Checking how your order was packed",
-      "step": 7
+      "step": 6
      },
      {
       "text": "Reviewing delivery information",
-      "step": 7
+      "step": 6
      },
      {
       "text": "Reviewing your request",
-      "step": 7
+      "step": 6
      },
      {
       "text": "Working out the next step",
-      "step": 9
+      "step": 8
      },
      {
       "text": "Putting this right",
-      "step": 13
+      "step": 12
      }
     ]
    }
@@ -85,7 +89,7 @@
      "person": false,
      "pays": false,
      "answers": false,
-     "ms": 21
+     "ms": 31
     },
     {
      "id": "r0.2",
@@ -107,7 +111,7 @@
      "person": false,
      "pays": false,
      "answers": false,
-     "ms": 0
+     "ms": 1
     },
     {
      "id": "r0.3",
@@ -138,7 +142,7 @@
      "person": false,
      "pays": false,
      "answers": false,
-     "ms": 47
+     "ms": 159
     },
     {
      "id": "r0.4",
@@ -157,7 +161,7 @@
        "only for simple questions, such as “where is my order?”"
       ]
      ],
-     "saved": "CASE-74F563EC2BBE",
+     "saved": "CASE-138785371FAE",
      "head": "",
      "board": [],
      "also": [],
@@ -165,18 +169,18 @@
      "person": false,
      "pays": false,
      "answers": false,
-     "ms": 62
+     "ms": 94
     },
     {
      "id": "r0.5",
      "at": [
-      "lead"
+      "plan"
      ],
      "state": "done",
-     "title": "An AI plans the checks, and only plans",
-     "why": "The 5 must-run checks already cover a missing or wrong item, so it added none.",
-     "detail": "Five checks always run for a missing or wrong item. The AI adds none.",
-     "by": "The AI decided",
+     "title": "Five checks for a missing or wrong item",
+     "why": "Every case of this kind gets the same checks, so no AI can leave one out.",
+     "detail": "They are the order check, the store check, the delivery check, the history check and the risk check.",
+     "by": "Always goes this way",
      "asks": [],
      "unused": [
       [
@@ -185,7 +189,7 @@
       ],
       [
        "payment",
-       "the AI did not ask for it"
+       "the problem is not about a payment"
       ],
       [
        "promo",
@@ -196,9 +200,7 @@
      "head": "",
      "board": [],
      "also": [],
-     "ai": [
-      "lead"
-     ],
+     "ai": [],
      "person": false,
      "pays": false,
      "answers": false,
@@ -206,33 +208,6 @@
     },
     {
      "id": "r0.6",
-     "at": [
-      "validator"
-     ],
-     "state": "done",
-     "title": "Code checks the plan before anything runs",
-     "why": "An AI wrote this plan, and an AI can be wrong.",
-     "detail": "Accepted: 5 checks, no loops.",
-     "by": "Always goes this way",
-     "asks": [],
-     "unused": [
-      [
-       "ticket",
-       "if a must-run check could not run, a person would take the case"
-      ]
-     ],
-     "saved": "",
-     "head": "",
-     "board": [],
-     "also": [],
-     "ai": [],
-     "person": false,
-     "pays": false,
-     "answers": false,
-     "ms": null
-    },
-    {
-     "id": "r0.7",
      "at": [
       "scheduler"
      ],
@@ -259,7 +234,7 @@
      "ms": 0
     },
     {
-     "id": "r0.8",
+     "id": "r0.7",
      "at": [
       "order",
       "store",
@@ -331,10 +306,10 @@
      "person": false,
      "pays": false,
      "answers": false,
-     "ms": 182
+     "ms": 261
     },
     {
-     "id": "r0.9",
+     "id": "r0.8",
      "at": [
       "risk"
      ],
@@ -391,25 +366,20 @@
      "person": false,
      "pays": false,
      "answers": false,
-     "ms": 33
+     "ms": 38
     },
     {
-     "id": "r0.10",
+     "id": "r0.9",
      "at": [
       "reconciler"
      ],
      "state": "done",
      "title": "What do the findings add up to?",
-     "why": "Five checks have answered, but nothing has said yet what the answers add up to.",
+     "why": "Five checks have answered. Fixed rules put the answers side by side; no AI judges them.",
      "detail": "PureSip Filter Coffee Powder: missing, proven. Morning Glow Toothpaste: missing, proven.",
-     "by": "The AI decided",
+     "by": "The findings decided",
      "asks": [],
-     "unused": [
-      [
-       "lead",
-       "would plan one more round, if something were still open"
-      ]
-     ],
+     "unused": [],
      "saved": "",
      "head": "Fact sheet",
      "board": [
@@ -435,16 +405,14 @@
       }
      ],
      "also": [],
-     "ai": [
-      "reconciler"
-     ],
+     "ai": [],
      "person": false,
      "pays": false,
      "answers": false,
-     "ms": 1
+     "ms": 0
     },
     {
-     "id": "r0.11",
+     "id": "r0.10",
      "at": [
       "rules"
      ],
@@ -484,10 +452,10 @@
      "person": false,
      "pays": false,
      "answers": false,
-     "ms": 76
+     "ms": 83
     },
     {
-     "id": "r0.12",
+     "id": "r0.11",
      "at": [
       "router"
      ],
@@ -524,7 +492,7 @@
      "ms": 0
     },
     {
-     "id": "r0.13",
+     "id": "r0.12",
      "at": [
       "planner"
      ],
@@ -562,7 +530,7 @@
      "ms": 0
     },
     {
-     "id": "r0.14",
+     "id": "r0.13",
      "at": [
       "gateway"
      ],
@@ -578,7 +546,7 @@
        "if this last check said no, a person would decide"
       ]
      ],
-     "saved": "RF-7B82BDA66494",
+     "saved": "RF-3468D061DAF9",
      "head": "Paid, once",
      "board": [
       {
@@ -597,10 +565,10 @@
      "person": false,
      "pays": true,
      "answers": false,
-     "ms": 71
+     "ms": 100
     },
     {
-     "id": "r0.15",
+     "id": "r0.14",
      "at": [
       "comm"
      ],
@@ -626,7 +594,7 @@
      "person": false,
      "pays": false,
      "answers": true,
-     "ms": 2
+     "ms": 3
     }
    ]
   }
@@ -648,33 +616,37 @@
    },
    {
     "role": "assistant",
-    "text": "I understand this is about a missing or wrong item. I've recorded it for a person in customer care to review, and you'll get the update here in this chat.",
+    "text": "I'm sorry for the trouble. I understand this is about a missing or wrong item. I've recorded it for a person in customer care to review, and you'll get the update here in this chat.",
     "paid": [],
     "with_a_person": true,
     "lines": [
      {
+      "text": "Reading your message",
+      "step": 1
+     },
+     {
       "text": "Looking into your request",
-      "step": 5
+      "step": 4
      },
      {
       "text": "Checking your order details",
-      "step": 7
+      "step": 6
      },
      {
       "text": "Checking how your order was packed",
-      "step": 7
+      "step": 6
      },
      {
       "text": "Reviewing delivery information",
-      "step": 7
+      "step": 6
      },
      {
       "text": "Reviewing your request",
-      "step": 7
+      "step": 6
      },
      {
       "text": "Working out the next step",
-      "step": 9
+      "step": 8
      }
     ]
    },
@@ -765,7 +737,7 @@
      "person": false,
      "pays": false,
      "answers": false,
-     "ms": 65
+     "ms": 100
     },
     {
      "id": "r0.4",
@@ -784,7 +756,7 @@
        "only for simple questions, such as “where is my order?”"
       ]
      ],
-     "saved": "CASE-4EA64D06AC81",
+     "saved": "CASE-1F31AB0A80C6",
      "head": "",
      "board": [],
      "also": [],
@@ -792,18 +764,18 @@
      "person": false,
      "pays": false,
      "answers": false,
-     "ms": 79
+     "ms": 90
     },
     {
      "id": "r0.5",
      "at": [
-      "lead"
+      "plan"
      ],
      "state": "done",
-     "title": "An AI plans the checks, and only plans",
-     "why": "The 5 must-run checks already cover a missing or wrong item, so it added none.",
-     "detail": "Five checks always run for a missing or wrong item. The AI adds none.",
-     "by": "The AI decided",
+     "title": "Five checks for a missing or wrong item",
+     "why": "Every case of this kind gets the same checks, so no AI can leave one out.",
+     "detail": "They are the order check, the store check, the delivery check, the history check and the risk check.",
+     "by": "Always goes this way",
      "asks": [],
      "unused": [
       [
@@ -812,7 +784,7 @@
       ],
       [
        "payment",
-       "the AI did not ask for it"
+       "the problem is not about a payment"
       ],
       [
        "promo",
@@ -823,43 +795,14 @@
      "head": "",
      "board": [],
      "also": [],
-     "ai": [
-      "lead"
-     ],
-     "person": false,
-     "pays": false,
-     "answers": false,
-     "ms": 1
-    },
-    {
-     "id": "r0.6",
-     "at": [
-      "validator"
-     ],
-     "state": "done",
-     "title": "Code checks the plan before anything runs",
-     "why": "An AI wrote this plan, and an AI can be wrong.",
-     "detail": "Accepted: 5 checks, no loops.",
-     "by": "Always goes this way",
-     "asks": [],
-     "unused": [
-      [
-       "ticket",
-       "if a must-run check could not run, a person would take the case"
-      ]
-     ],
-     "saved": "",
-     "head": "",
-     "board": [],
-     "also": [],
      "ai": [],
      "person": false,
      "pays": false,
      "answers": false,
-     "ms": null
+     "ms": 0
     },
     {
-     "id": "r0.7",
+     "id": "r0.6",
      "at": [
       "scheduler"
      ],
@@ -886,7 +829,7 @@
      "ms": 0
     },
     {
-     "id": "r0.8",
+     "id": "r0.7",
      "at": [
       "order",
       "store",
@@ -960,10 +903,10 @@
      "person": false,
      "pays": false,
      "answers": false,
-     "ms": 164
+     "ms": 215
     },
     {
-     "id": "r0.9",
+     "id": "r0.8",
      "at": [
       "risk"
      ],
@@ -1020,25 +963,20 @@
      "person": false,
      "pays": false,
      "answers": false,
-     "ms": 33
+     "ms": 38
     },
     {
-     "id": "r0.10",
+     "id": "r0.9",
      "at": [
       "reconciler"
      ],
      "state": "done",
      "title": "What do the findings add up to?",
-     "why": "Five checks have answered, but nothing has said yet what the answers add up to.",
+     "why": "Five checks have answered. Fixed rules put the answers side by side; no AI judges them.",
      "detail": "Hearth & Grain Pav: the records say otherwise.",
-     "by": "The AI decided",
+     "by": "The findings decided",
      "asks": [],
-     "unused": [
-      [
-       "lead",
-       "would plan one more round, if something were still open"
-      ]
-     ],
+     "unused": [],
      "saved": "",
      "head": "Fact sheet",
      "board": [
@@ -1054,16 +992,14 @@
       }
      ],
      "also": [],
-     "ai": [
-      "reconciler"
-     ],
+     "ai": [],
      "person": false,
      "pays": false,
      "answers": false,
-     "ms": 1
+     "ms": 0
     },
     {
-     "id": "r0.11",
+     "id": "r0.10",
      "at": [
       "rules"
      ],
@@ -1093,10 +1029,10 @@
      "person": false,
      "pays": false,
      "answers": false,
-     "ms": 79
+     "ms": 89
     },
     {
-     "id": "r0.12",
+     "id": "r0.11",
      "at": [
       "router"
      ],
@@ -1109,7 +1045,7 @@
      "unused": [
       [
        "reviewer",
-       "a second AI can't overrule this"
+       "it can't overrule this"
       ],
       [
        "gateway",
@@ -1133,14 +1069,14 @@
      "ms": 0
     },
     {
-     "id": "r0.13",
+     "id": "r0.12",
      "at": [
       "ticket"
      ],
      "state": "done",
      "title": "The whole case file goes to a person",
      "why": "The rules or the approval check said a person must decide.",
-     "detail": "An AI wrote the summary from the case file. The facts, the reason and a suggested next step are on one ticket, so the customer never has to explain it again.",
+     "detail": "An AI wrote the summary from the case file, once the customer had their answer. The facts, the reason and a suggested next step are on one ticket, so the customer never has to explain it again.",
      "by": "The findings decided",
      "asks": [],
      "unused": [],
@@ -1170,10 +1106,10 @@
      "person": false,
      "pays": false,
      "answers": false,
-     "ms": 114
+     "ms": 117
     },
     {
-     "id": "r0.14",
+     "id": "r0.13",
      "at": [
       "comm"
      ],
@@ -1195,7 +1131,7 @@
      "ms": null
     },
     {
-     "id": "r0.15",
+     "id": "r0.14",
      "at": [],
      "state": "done",
      "title": "A person in customer care decides",
@@ -1231,7 +1167,7 @@
      "ms": null
     },
     {
-     "id": "r1.1",
+     "id": "r2.1",
      "at": [
       "ticket"
      ],
@@ -1256,10 +1192,10 @@
      "person": false,
      "pays": false,
      "answers": false,
-     "ms": 123
+     "ms": 201
     },
     {
-     "id": "r1.2",
+     "id": "r2.2",
      "at": [
       "comm"
      ],
@@ -1303,7 +1239,12 @@
     "text": "Your order ORD-100358 is on its way: the delivery partner picked it up at 7:52 PM. It should reach you by 8:09 PM.",
     "paid": [],
     "with_a_person": false,
-    "lines": []
+    "lines": [
+     {
+      "text": "Reading your message",
+      "step": 1
+     }
+    ]
    }
   ],
   "story": {
@@ -1333,7 +1274,7 @@
      "person": false,
      "pays": false,
      "answers": false,
-     "ms": 22
+     "ms": 26
     },
     {
      "id": "r0.2",
@@ -1382,7 +1323,7 @@
      "person": false,
      "pays": false,
      "answers": false,
-     "ms": 21
+     "ms": 37
     },
     {
      "id": "r0.4",
@@ -1397,15 +1338,15 @@
      "asks": [],
      "unused": [
       [
-       "lead",
-       "there is nothing to plan"
+       "plan",
+       "there is nothing to check"
       ],
       [
        "rules",
        "no money is involved"
       ]
      ],
-     "saved": "CASE-59C956A7B0E2",
+     "saved": "CASE-2CAFE325AF31",
      "head": "",
      "board": [],
      "also": [],
@@ -1413,7 +1354,7 @@
      "person": false,
      "pays": false,
      "answers": false,
-     "ms": 80
+     "ms": 86
     },
     {
      "id": "r0.5",
@@ -1441,7 +1382,7 @@
      "person": false,
      "pays": false,
      "answers": false,
-     "ms": 80
+     "ms": 96
     },
     {
      "id": "r0.6",

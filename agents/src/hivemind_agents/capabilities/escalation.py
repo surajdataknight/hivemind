@@ -1,4 +1,4 @@
-"""c23 escalation & ticketing, hivemind's side: the ticket a person decides a case on.
+"""escalation & ticketing, hivemind's side: the ticket a person decides a case on.
 
 - one ticket per case: the business keeps it (a unique case id); handing a case over again updates the same ticket.
 - code fills every field of the case file (`handoff`): the issue, what was checked and on what evidence, what the
@@ -6,13 +6,16 @@
   executive may approve. a report about a delivery partner carries the customer's words and the trip's records
   (5.4); a safety or legal message carries the customer's words, and so does a message no model could
   read because every free model's daily quota was used up.
-- a model writes the handoff summary from the case file, never from the customer's chat, and the risk explanation
-  from the risk check's signals (c15's model part); both for the executive only. an amount the case file does not
-  hold, or no answer, and code writes them instead.
+- code writes the handoff summary and the risk explanation, so the ticket opens at once. when the customer has their
+  reply, a model writes both again: the summary from the case file, never from the customer's chat, the explanation
+  from the risk check's signals; for the executive only. an amount the case file does not hold, or
+  no answer, and code's words stay.
 """
 
+import json
 import re
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
 from pydantic import BaseModel, Field
 
@@ -137,15 +140,14 @@ def handoff(case: CaseRef, issue: Issue, reason: str, *, sheet: FactSheet | None
                     "money_to": issue.money_to, "photos": len(issue.photo_ids)},
         "claims": claims, "checked": _checked(board), "rules": _parts(decision),
         "route_why": decision.why if decision is not None else [],
-        "open_questions": (list(sheet.gaps) + list(sheet.follow_ups)) if sheet is not None else [],
+        "open_questions": list(sheet.gaps) if sheet is not None else [],
         "next_step": next_step(reason, case.case_type, decision, refused, owed),
     }
     risk = risk_of(board)
     if risk is not None:  # for the executive only; the customer is never told
         body["risk"] = risk
     if sheet is not None:
-        body["records"] = {"verdict": sheet.verdict, "round": sheet.round, "source": sheet.source,
-                           "facts": [f.get("statement") for f in sheet.facts][:10],
+        body["records"] = {"verdict": sheet.verdict, "facts": [f.get("statement") for f in sheet.facts][:10],
                            "contradictions": [c.get("why") for c in sheet.contradictions][:5]}
     if decision is not None and decision.review is not None:
         body["review"] = {"outcome": decision.review.outcome, "why": decision.review.why}
@@ -176,7 +178,7 @@ def trip_records(order_id: str | None, backend: BackendClient) -> dict | None:
         out["handover"] = {k: proof.get(k) for k in ("otp_verified", "bags_handed", "handed_bags", "handed_to",
                                                      "delivered_at")}
     notes = backend.partner_notes(order_id).get("notes", [])
-    out["partner_notes"] = len(notes)  # the partner's free text: counted, never quoted (c11 reads it, not c23)
+    out["partner_notes"] = len(notes)  # the partner's free text: counted, never quoted
     return out
 
 
@@ -241,21 +243,20 @@ def _for_model(case_file: dict) -> dict:
     return {k: v for k, v in case_file.items() if k != "customer_words"}
 
 
-def summary(case_file: dict, llm: ModelRouter | None) -> tuple[str, str]:
-    """(the handoff summary, who wrote it: model or code)."""
-    if llm is None or case_file["reason"] in ("safety", "legal", "unread"):
-        return code_summary(case_file), "code"
-    import json
+def for_a_model(case_file: dict) -> bool:
+    """whether a model may write the ticket's words: never on a safety or legal message, nor one no model could read."""
+    return case_file["reason"] not in ("safety", "legal", "unread")
 
+
+def summary(case_file: dict, llm: ModelRouter) -> str | None:
+    """the handoff summary in a model's words; none: code's stays."""
     try:
         answer = llm.structured("ticket_summary", SUMMARY_SYSTEM,
                                 json.dumps(_for_model(case_file), ensure_ascii=False, default=str), HandoffSummary)
     except LLMUnavailable:
-        return code_summary(case_file), "code"
+        return None
     text = " ".join(answer.summary.split())
-    if not text or len(text) > MAX_SUMMARY or not amounts_ok(text, case_file):
-        return code_summary(case_file), "code"
-    return text, "model"
+    return text if text and len(text) <= MAX_SUMMARY and amounts_ok(text, case_file) else None
 
 
 def code_explanation(risk: dict) -> str:
@@ -264,23 +265,16 @@ def code_explanation(risk: dict) -> str:
             f"{str(risk['handling']).replace('_', ' ')}. This is not a finding of fraud; decide on the records.")
 
 
-def risk_explanation(risk: dict | None, llm: ModelRouter | None) -> tuple[str | None, str]:
-    """(the executive's explanation of the risk check, who wrote it); none when the case had no risk check."""
-    if risk is None:
-        return None, "none"
-    if llm is None:
-        return code_explanation(risk), "code"
-    import json
-
+def risk_explanation(risk: dict, llm: ModelRouter) -> str | None:
+    """the risk check for the executive in a model's words; none: code's stay."""
     given = {**risk, "signals": [{"signal": s, "means": SIGNALS.get(s, s)} for s in risk.get("signals") or []]}
     try:
         answer = llm.structured("risk_explanation", RISK_SYSTEM, json.dumps(given, ensure_ascii=False), RiskNote)
     except LLMUnavailable:
-        return code_explanation(risk), "code"
+        return None
     text = " ".join(answer.explanation.split())
-    if not text or len(text) > MAX_EXPLANATION or not amounts_ok(text, risk) or re.search(r"(?i)\bden(y|ied)\b", text):
-        return code_explanation(risk), "code"
-    return text, "model"
+    fine = text and len(text) <= MAX_EXPLANATION and amounts_ok(text, risk)
+    return text if fine and not re.search(r"(?i)\bden(y|ied)\b", text) else None
 
 
 # the ticket

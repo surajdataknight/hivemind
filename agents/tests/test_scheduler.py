@@ -1,4 +1,4 @@
-"""the dag scheduler (c7) on its own: which checks are ready or blocked, the case's time budget, the retries for
+"""the dag scheduler on its own: which checks are ready or blocked, the case's time budget, the retries for
 read-only checks, and the waves of at most five checks side by side."""
 
 import random
@@ -6,15 +6,15 @@ import random
 import pytest
 from langgraph.types import Send
 
-from hivemind_agents import graph, scheduler
+from hivemind_agents import scheduler
 from hivemind_agents.backend_client import BackendError
 from hivemind_agents.capabilities.registry import Capability, CheckInput
-from hivemind_agents.contracts import CaseRef, Finding, IntakeV1, Issue, Plan, Task, TaskOutcome
+from hivemind_agents.contracts import CaseRef, Finding, Plan, Task, TaskOutcome
+from hivemind_agents.nodes.checks import fan_out
 
 
 def task(i: int, deps=()) -> Task:
-    return Task(task_id=f"t{i}", capability="order", params={"order_id": "ORD-100001"}, depends_on=list(deps),
-                mandatory=False)
+    return Task(task_id=f"t{i}", capability="order", params={"order_id": "ORD-100001"}, depends_on=list(deps))
 
 
 def done(task_id: str) -> TaskOutcome:
@@ -152,45 +152,22 @@ def test_a_finding_for_another_check_or_case_is_refused():
 
 
 def plan_of(tasks) -> Plan:
-    return Plan(source="planner", tasks=tasks)
+    return Plan(tasks=tasks)
 
 
 def test_a_wave_is_at_most_five_checks_and_the_next_wave_takes_the_rest():
     tasks = [task(i) for i in range(1, 8)]
     state = {"plan": plan_of(tasks), "case": CASE, "outcomes": {}}
-    first = graph.fan_out(state)
+    first = fan_out(state)
     assert len(first) == scheduler.MAX_PARALLEL
     assert all(isinstance(s, Send) and s.node == "investigate" for s in first)
 
     state["outcomes"] = {f"CASE-1/{s.arg['task'].task_id}": done(s.arg["task"].task_id) for s in first}
-    second = graph.fan_out(state)
+    second = fan_out(state)
     assert [s.arg["task"].task_id for s in second] == ["t6", "t7"]
 
 
-def test_when_no_check_is_ready_the_plan_finishes():
+def test_when_no_check_is_ready_the_records_are_reconciled():
     tasks = [task(1), task(2, ["t1"])]
     state = {"plan": plan_of(tasks), "case": CASE, "outcomes": {"CASE-1/t1": failed("t1")}}
-    assert graph.fan_out(state) == "finish_plan"
-
-
-# after the checks: a revision of the plan, or waiting for a person
-
-
-def intake_of(issues: int) -> IntakeV1:
-    return IntakeV1(scope="in_scope", source="llm",
-                    issues=[Issue(case_type="item_missing_or_wrong", order_id="ORD-100001")] * issues)
-
-
-@pytest.mark.parametrize("issues, replans, expected", [
-    (1, 0, "replan"), (1, 1, "decide"),
-    (2, 1, "replan"), (2, 2, "decide"),
-])
-def test_a_standard_case_is_revised_once_a_complex_one_twice(issues, replans, expected):
-    state = {"plan": Plan(source="planner", replans=replans), "follow_ups": ["more on the bag"],
-             "intake": intake_of(issues)}
-    assert graph.after_finish(state) == expected
-
-
-def test_with_no_follow_ups_the_case_goes_to_the_rules():
-    state = {"plan": Plan(source="planner"), "follow_ups": None, "intake": intake_of(1)}
-    assert graph.after_finish(state) == "decide"
+    assert fan_out(state) == "reconcile"

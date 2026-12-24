@@ -3,7 +3,7 @@
 import base64
 import json
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 
 import jwt
 import psycopg
@@ -57,7 +57,7 @@ ALL_SCOPES = ["profile:read:self", "orders:read:self", "delivery:read:self", "pa
 def case_token(customer_id: str, scopes=ALL_SCOPES, minutes: float = 10, age_minutes: float = 0,
                key_name: str = "HM_CASE_TOKEN_SECRET") -> str:
     """a case token as hivemind mints it."""
-    issued = datetime.now(timezone.utc) - timedelta(minutes=age_minutes)
+    issued = datetime.now(UTC) - timedelta(minutes=age_minutes)
     claims = {"iss": auth.CASE_ISSUER, "aud": auth.CASE_AUDIENCE, "sub": customer_id, "sid": "SES-000001",
               "scopes": scopes, "iat": issued, "exp": issued + timedelta(minutes=minutes)}
     return jwt.encode(claims, os.environ[key_name], algorithm="HS256")
@@ -69,7 +69,7 @@ def bearer(customer_id: str, **kwargs) -> dict:
 
 def service_token(scopes=("events:read",), minutes: float = 10, subject: str = "hivemind") -> str:
     """hivemind's own token, as it mints it: no customer."""
-    issued = datetime.now(timezone.utc)
+    issued = datetime.now(UTC)
     claims = {"iss": auth.CASE_ISSUER, "aud": auth.CASE_AUDIENCE, "sub": subject, "svc": True,
               "scopes": list(scopes), "iat": issued, "exp": issued + timedelta(minutes=minutes)}
     return jwt.encode(claims, os.environ["HM_CASE_TOKEN_SECRET"], algorithm="HS256")
@@ -300,6 +300,8 @@ CASES = {
     ("POST", "/v1/tickets"): lambda t: ("person", owner(t, handed_over(t)), None),
     ("POST", "/v1/tickets/{ticket_id}/events"): lambda t: on_ticket(t, lambda ticket: (
         f"/v1/tickets/{ticket['ticket_id']}/events", {"type": "customer_followup", "text": "any news?"}, None)),
+    ("PATCH", "/v1/tickets/{ticket_id}/words"): lambda t: on_ticket(t, lambda ticket: (
+        f"/v1/tickets/{ticket['ticket_id']}/words", {"instead_of": ticket["summary"], "summary": "better words"}, None)),
     ("GET", "/v1/console/executives"): lambda t: ("/v1/console/executives", None, None),
     ("POST", "/v1/console/sessions"): lambda t: ("/v1/console/sessions", None, {"executive_id": "EXEC-01"}),
     ("GET", "/v1/console/tickets"): lambda t: on_ticket(t, lambda ticket: ("/v1/console/tickets", None, console())),
@@ -706,7 +708,7 @@ def test_unknown_code_is_not_eligible(client, test_db):
 
 
 def test_engine_rules():
-    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    start = datetime(2026, 1, 1, tzinfo=UTC)
     offer = {"kind": "percent", "value": 10, "max_discount_paise": 10000, "min_cart_paise": 49900,
              "first_order_only": False, "valid_from": start, "valid_to": start + timedelta(days=30)}
     inside = start + timedelta(days=1)

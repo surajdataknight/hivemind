@@ -5,7 +5,7 @@ import hashlib
 import os
 import re
 import typing
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 
 import jwt
 import psycopg
@@ -23,7 +23,7 @@ def client(test_db):
 
 def bearer(customer_id: str, scopes=("policy:read",)) -> dict:
     """a case token as hivemind mints it, for this read only."""
-    issued = datetime.now(timezone.utc)
+    issued = datetime.now(UTC)
     claims = {"iss": auth.CASE_ISSUER, "aud": auth.CASE_AUDIENCE, "sub": customer_id, "sid": "SES-000001",
               "scopes": list(scopes), "iat": issued, "exp": issued + timedelta(minutes=10)}
     return {"Authorization": f"Bearer {jwt.encode(claims, os.environ['HM_CASE_TOKEN_SECRET'], algorithm='HS256')}"}

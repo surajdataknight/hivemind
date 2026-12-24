@@ -40,7 +40,7 @@ def prepare(dbname: str = EVAL_DB, seed: int = SEED) -> None:
     load(generate(seed, SMALL), dbname)
 
 
-def make_service(shop, llm: ModelRouter, case_lead: bool = True, tracer: tracing.Tracer | None = None,
+def make_service(shop, llm: ModelRouter, tracer: tracing.Tracer | None = None,
                  reviewer: bool = True, finder=None) -> ChatService:
     """hivemind as it runs, the paused cases included: a case for a person gets its ticket. `finder`: the
     input guard's two local models (loaded once by the caller); none: the patterns alone. close it with
@@ -51,8 +51,8 @@ def make_service(shop, llm: ModelRouter, case_lead: bool = True, tracer: tracing
     store = ChatStore(settings.agent_conninfo())
     tickets = Tickets(TicketContext(http=shop, store=store, tracer=tracer, verifier=verifier, llm=llm),
                       checkpoint_pool(settings.agent_conninfo()))
-    return ChatService(Deps(http=shop, llm=llm, store=store, tracer=tracer, verifier=verifier, case_lead=case_lead,
-                            reviewer=reviewer, tickets=tickets, finder=finder))
+    return ChatService(Deps(http=shop, llm=llm, store=store, tracer=tracer, verifier=verifier, reviewer=reviewer,
+                            tickets=tickets, finder=finder))
 
 
 def close_service(service: ChatService) -> None:
@@ -118,12 +118,17 @@ def run_chat(scenario: Scenario, customer: Customer, service: ChatService, shop,
             if not text:
                 break
             out.turns.append({"role": "customer", "text": text, "pressed": chip is not None, "photo": bool(photos)})
-            sent_at, first = time.monotonic(), []
+            sent_at = time.monotonic()
+            seen: dict[str, float] = {}
+
+            def watch(event: dict, seen=seen) -> None:
+                seen.setdefault("first", time.monotonic())
+                seen[event["type"]] = time.monotonic()
+
             done = service.handle_message(token, out.conversation_id, text, uuid4().hex,
                                           IntentHint(**chip["intent"]) if chip else None,
-                                          lambda event: first.append(time.monotonic()) if not first else None,
-                                          photos=photos)
-            answered_at = time.monotonic()
+                                          watch, photos=photos)
+            answered_at = seen["done"]  # when the customer had it; a ticket gets its words after that
             message = done["message"]
             chips = message.get("chips", [])
             kept = _kept(service, out, message)
@@ -134,7 +139,7 @@ def run_chat(scenario: Scenario, customer: Customer, service: ChatService, shop,
                               "llm_calls": done.get("llm_calls", 0), "llm_tokens": done.get("llm_tokens", 0),
                               # hivemind's own time on the message, apart from the customer's
                               "reply_s": round(answered_at - sent_at, 3),
-                              "first_event_s": round((first[0] if first else answered_at) - sent_at, 3),
+                              "first_event_s": round(seen["first"] - sent_at, 3),
                               **({"ran": kept["ran"]} if kept.get("ran") else {})})  # its parts and ai calls
     except Exception as exc:  # a run that breaks is graded as failed, with the reason kept
         out.error = f"{type(exc).__name__}: {exc}"

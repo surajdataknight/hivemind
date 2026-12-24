@@ -42,11 +42,11 @@ def clean(data: bytes) -> tuple[bytes, int, int]:
                 raise NotAPhoto("a photo must be a jpeg or png image")
             if max(img.size) > MAX_SIDE or min(img.size) < MIN_SIDE:
                 raise NotAPhoto(f"a photo must be {MIN_SIDE} to {MAX_SIDE} pixels a side")
-            img = ImageOps.exif_transpose(img).convert("RGB")
-            img.thumbnail((KEEP_SIDE, KEEP_SIDE))
+            kept = ImageOps.exif_transpose(img).convert("RGB")
+            kept.thumbnail((KEEP_SIDE, KEEP_SIDE))
             out = io.BytesIO()
-            img.save(out, "JPEG", quality=JPEG_QUALITY)
-            return out.getvalue(), img.width, img.height
+            kept.save(out, "JPEG", quality=JPEG_QUALITY)
+            return out.getvalue(), kept.width, kept.height
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
         raise NotAPhoto("not an image that can be read") from exc
 

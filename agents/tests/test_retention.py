@@ -1,6 +1,6 @@
 """how long a chat is kept, and erasing a customer's chats: what is deleted, what is kept, and phoenix's part."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 
 import httpx
 import psycopg
@@ -59,7 +59,7 @@ def a_chat(store: ChatStore, case_id: str, days_quiet: float) -> str:
     store.save_vault(conversation_id, vault)
     store.link_case(case_id, conversation_id)
     sql("update agent.messages set created_at = %s where conversation_id = %s",
-        datetime.now(timezone.utc) - timedelta(days=days_quiet), conversation_id)
+        datetime.now(UTC) - timedelta(days=days_quiet), conversation_id)
     return conversation_id
 
 
@@ -77,7 +77,7 @@ def test_a_chat_quiet_past_its_time_goes_with_its_vault_and_traces(store):
     recent = a_chat(store, "CASE-RET-NEW", days_quiet=KEEP_CHATS.days - 1)
     assert kept(old)["pii_vault"] == 1
     sql("insert into agent.case_leases (case_id, holder, fence, expires_at) values (%s, 'x', 1, %s)",
-        "CASE-RET-OLD", datetime.now(timezone.utc) - timedelta(days=1))  # a lease let go long ago
+        "CASE-RET-OLD", datetime.now(UTC) - timedelta(days=1))  # a lease let go long ago
     Retention(store, None, phoenix.client()).forget_quiet_chats()
     assert kept(old) == GONE and phoenix.deleted == [old]
     assert sql("select count(*) from agent.case_leases where case_id = 'CASE-RET-OLD'")[0][0] == 0
@@ -91,7 +91,7 @@ def test_a_chat_is_kept_while_hivemind_still_works_one_of_its_cases(store, worki
     tickets = None
     if working == "lease":
         sql("insert into agent.case_leases (case_id, holder, fence, expires_at) values (%s, 'x', 1, %s)",
-            "CASE-RET-BUSY", datetime.now(timezone.utc) + timedelta(minutes=2))
+            "CASE-RET-BUSY", datetime.now(UTC) + timedelta(minutes=2))
     elif working == "action":
         sql("insert into agent.unconfirmed_actions (case_id, conversation_id, operation, key, body, fence, created_at) "
             "values ('CASE-RET-BUSY', %s, 'refund', 'k-ret', %s, 1, now())", old, Jsonb({}))

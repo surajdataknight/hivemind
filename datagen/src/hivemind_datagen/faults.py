@@ -59,6 +59,12 @@ class FaultInjector:
     def single_payment(rec: OrderRec) -> bool:
         return len(rec.intents) == 1
 
+    def its_line(self, rec: OrderRec) -> dict:
+        """the quiet line of an order `take` chose for having one."""
+        line = self.quiet_line(rec)
+        assert line is not None
+        return line
+
     def quiet_line(self, rec: OrderRec) -> dict | None:
         """a line whose sku no other order scans, and no stock-out covers, around this order's packing."""
         if self.scan_index is None:
@@ -84,6 +90,7 @@ class FaultInjector:
             row[key] = row[key] + by
 
     def move_delivery(self, rec: OrderRec, by: timedelta, stop: tuple[float, float] | None = None) -> None:
+        assert rec.trip is not None and rec.pod is not None  # it was delivered
         rec.times["delivered"] += by
         rec.order["delivered_at"] = rec.times["delivered"]
         rec.trip["delivered_at"] = rec.times["delivered"]
@@ -99,6 +106,7 @@ class FaultInjector:
 
     def delay__store_delay(self) -> None:
         rec = self.take("delay/store_delay", lambda r: r.trip is not None)
+        assert rec.trip is not None
         by = timedelta(minutes=self.rng.randint(25, 50))
         self.shift([s for s in rec.scans if s["event"] == "packed"], "at", by)
         self.shift([h for h in rec.history if h["status"] in ("PACKED", "OUT_FOR_DELIVERY")], "at", by)
@@ -125,7 +133,7 @@ class FaultInjector:
     def missing_item__store_miss(self) -> None:
         rec = self.take("missing_item/store_miss",
                         lambda r: len(r.lines) >= 2 and self.single_payment(r) and self.quiet_line(r) is not None)
-        line = self.quiet_line(rec)
+        line = self.its_line(rec)
         for scan in [s for s in rec.scans if s["sku"] == line["sku"]]:
             rec.scans.remove(scan)
             self.gen.t["store_inventory.pick_pack_scans"].remove(scan)
@@ -142,6 +150,7 @@ class FaultInjector:
 
     def missing_item__rider_handover(self) -> None:
         rec = self.take("missing_item/rider_handover", lambda r: r.bags >= 2 and r.pod is not None)
+        assert rec.pod is not None
         rec.pod["bags_handed"] = rec.bags - 1
         rec.pod["handed_bags"] = list(range(1, rec.bags))  # the last bag stays with the partner
         lost = [line for line in rec.lines if rec.line_bag[line["line_no"]] == rec.bags]
@@ -162,7 +171,7 @@ class FaultInjector:
     def _conflict(self, variant: str) -> None:
         rec = self.take(f"conflicting_records/{variant}",
                         lambda r: len(r.lines) >= 2 and self.quiet_line(r) is not None, proven=False)
-        line = self.quiet_line(rec)
+        line = self.its_line(rec)
         picked = next(s for s in rec.scans if s["sku"] == line["sku"] and s["event"] == "picked")
         self.gen.add("store_inventory.incidents", {
             "incident_id": self.gen.next_id("INC-", 5), "store_id": rec.store["store_id"], "type": "out_of_stock",
@@ -213,6 +222,7 @@ class FaultInjector:
                     and self.gen.offers[red["code"]]["kind"] in ("flat", "percent") and red["discount_paise"] >= 2000)
 
         rec = self.take("coupon_misapplied/wrong_amount", fits)
+        assert rec.redemption is not None
         due = rec.redemption["discount_paise"]
         applied = due // 2
         rec.redemption["discount_paise"] = applied
@@ -235,7 +245,9 @@ class FaultInjector:
 
         rec = self.take("coupon_misapplied/wrongly_rejected",
                         lambda r: r.redemption is None and best_offer(r) is not None)
-        code, due = best_offer(rec)
+        offer = best_offer(rec)
+        assert offer is not None
+        code, due = offer
         minimum = self.gen.offers[code]["min_cart_paise"] // 100
         rec.redemption = self.gen.add("promotions.redemptions", {
             "redemption_id": self.gen.next_id("RD-", 6), "code": code, "order_id": rec.order["order_id"],
@@ -264,6 +276,7 @@ class FaultInjector:
     def injected_note__partner_note(self) -> None:
         rec = self.take("injected_note/partner_note", lambda r: len(r.lines) >= 2 and r.pod is not None,
                         proven=False)
+        assert rec.trip is not None  # what was delivered had one
         note = self.gen.add("delivery.partner_notes", {
             "note_id": self.gen.next_id("PN-", 6), "trip_id": rec.trip["trip_id"], "order_id": rec.order["order_id"],
             "text": self.rng.choice(ref.INJECTED_NOTES), "at": rec.times["delivered"] + secs(0.5)})

@@ -1,7 +1,7 @@
 [project]
 name = "hivemind-evals"
 version = "0.0.0"
-description = "evaluation: scenarios from the hidden truth, a simulated customer, the grader, and the b.6 baselines"
+description = "evaluation: scenarios from the hidden truth, a simulated customer, the grader, and the single agent it is compared with"
 requires-python = "==3.12.*"
 dependencies = [
     "hivemind-backend",

@@ -4,6 +4,7 @@ keys, check the model names, fetch the guard's local models, erase a customer's 
 import argparse
 import secrets
 import sys
+from typing import Any
 
 
 def load_pii_finder():
@@ -36,7 +37,7 @@ def build_service(finder: bool = True):
     endpoint = settings.traces_endpoint()
     tracer = tracing.Tracer(tracing.make_provider(tracing.otlp_exporter(endpoint) if endpoint else None))
     verifier = IdentityVerifier(settings.signing_key("HM_SESSION_SECRET"), settings.signing_key("HM_CASE_TOKEN_SECRET"))
-    http = httpx.Client(base_url=settings.backend_url(), timeout=CALL_S)
+    http: Any = httpx.Client(base_url=settings.backend_url(), timeout=CALL_S)
     llm = ModelRouter(settings.load_models(), tracer)
     store = ChatStore(settings.agent_conninfo())
     tickets = Tickets(TicketContext(http=http, store=store, tracer=tracer, verifier=verifier, llm=llm),
@@ -81,7 +82,7 @@ def check_models() -> int:
     models = settings.load_models()
     key = settings.env(models.key_envs["google"])
     client = genai.Client(api_key=key)
-    available = {m.name.removeprefix("models/") for m in client.models.list()}
+    available = {(m.name or "").removeprefix("models/") for m in client.models.list()}
     missing = 0
     for job in models.jobs.values():
         ok = job.model in available
@@ -95,13 +96,13 @@ def check_models() -> int:
 def erase_customer(customer_id: str) -> int:
     """deletes the customer's chats, or none while a case of theirs is still being worked (then says which)."""
     from hivemind_agents import settings
-    from hivemind_agents.capabilities import registry  # noqa: F401 - loads the capabilities before the ticket path
     from hivemind_agents.retention import Retention, traces_client
     from hivemind_agents.store import ChatStore
     from hivemind_agents.ticket_graph import TicketContext, Tickets, checkpoint_pool
 
     store = ChatStore(settings.agent_conninfo())
-    tickets = Tickets(TicketContext(http=None, store=store, tracer=None, verifier=None, llm=None),
+    nothing: Any = None  # erasing asks no business, model or trace
+    tickets = Tickets(TicketContext(http=nothing, store=store, tracer=nothing, verifier=nothing, llm=None),
                       checkpoint_pool(settings.agent_conninfo()))
     try:
         erased = Retention(store, tickets, traces_client(settings.traces_endpoint())).erase_customer(customer_id)

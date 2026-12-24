@@ -15,7 +15,7 @@ import re
 import threading
 import time
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 from hivemind_evals import report, scenarios
@@ -199,7 +199,7 @@ def _answer(t: dict, turn: int) -> dict:
     out = {"s": t["reply_s"], "first": t.get("first_event_s"), "calls": t.get("llm_calls", 0),
            "tok": t.get("llm_tokens", 0), "kind": t.get("kind"), "turn": turn}
     if t.get("ran"):
-        out["parts"] = [p for p in t["ran"]["parts"]]
+        out["parts"] = list(t["ran"]["parts"])
         out["ai"] = [[c.get("job"), c.get("model"), c.get("tokens", 0), c.get("s", 0), c.get("moves") or [],
                       c.get("at")] for c in t["ran"]["calls"]]
     return out
@@ -222,12 +222,12 @@ def chat_record(row: dict) -> dict:
         "m": {"success": _flag(row["grade"]["passed"]), "routing": _flag(_ok(row, "case")),
               "args": _flag(_ok(row, "wrong_order")),
               "selection": _flag(None if _ok(row, "minimum_checks") is None
-                                 else _ok(row, "minimum_checks") and not m.get("added_not_ok")),
-              "execution": _flag(None if not ended else not set(ended) - {"done", "cancelled"}),
+                                 else _ok(row, "minimum_checks") and m.get("selected") == m.get("selected_ok")),
+              "execution": _flag(None if not ended else not set(ended) - {"done"}),
               "duplicate": _flag(_ok(row, "no_loops")), "ticket": _flag(_ok(row, "ticket")),
               "evidence": _flag(_ok(row, "evidence")), "policy": _flag(not m.get("violations"))},
         "checks": {"planned": m.get("selected", 0), "useful": m.get("selected_ok", 0),
-                   "counted": sum(v for k, v in ended.items() if k != "cancelled"), "done": ended.get("done", 0)},
+                   "counted": sum(ended.values()), "done": ended.get("done", 0)},
         "bad": [n for n, c in row["grade"]["checks"].items() if c["ok"] is False],
         "good": sum(c["ok"] is True for c in row["grade"]["checks"].values()),
         "ai": {k: [j["calls"], j["tokens"], j["failed"]] for k, j in row["usage"]["jobs"].items()
@@ -279,7 +279,7 @@ def measured(folder: Path) -> dict:
         data = read(folder / name)
         if not isinstance(data, dict):
             continue
-        at = datetime.fromtimestamp((folder / name).stat().st_mtime, timezone.utc).isoformat(timespec="seconds")
+        at = datetime.fromtimestamp((folder / name).stat().st_mtime, UTC).isoformat(timespec="seconds")
         if key == "approvals" and isinstance(data.get("score"), dict):
             s = data["score"]
             out[key] = {"approved": s["false_approval"]["approved"], "of": s["false_approval"]["of"],
@@ -310,7 +310,7 @@ def results(rows: list[dict], plan: list[dict], running: bool = False, folder: P
             "by_case_type")
     from hivemind_evals import suite
 
-    return {"made": datetime.now(timezone.utc).isoformat(timespec="seconds"), "running": running,
+    return {"made": datetime.now(UTC).isoformat(timespec="seconds"), "running": running,
             "code": suite.code_version(),
             "pass": PASS, "no_fault": list(NO_FAULT), "parts_pass": PARTS_PASS, "limits": LIMITS, "first_s": FIRST_S,
             "judge_agrees": report.JUDGE_AGREES,
@@ -330,12 +330,12 @@ class Screen:
         self.done = 0
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self._last = None
+        self._last: dict | None = None
 
     def start(self, plan: list[dict], done: int) -> None:
         from hivemind_evals import suite
 
-        self.plan, self.done, self.started = plan, done, datetime.now(timezone.utc).isoformat(timespec="seconds")
+        self.plan, self.done, self.started = plan, done, datetime.now(UTC).isoformat(timespec="seconds")
         self.where.mkdir(parents=True, exist_ok=True)
         swap(self.where / RESULTS, results(suite.read_rows(self.out), plan, running=True, folder=self.out.parent))
         self._thread = threading.Thread(target=self._watch, name="evals-now", daemon=True)
@@ -343,7 +343,7 @@ class Screen:
 
     def chat_started(self, scenario_id: str, n: int) -> None:
         self.chat = {"id": scenario_id, "try": n, "title": title(scenario_id),
-                     "since": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+                     "since": datetime.now(UTC).isoformat(timespec="seconds")}
 
     def chat_done(self) -> None:
         from hivemind_evals import suite
@@ -366,7 +366,7 @@ class Screen:
                                                        folder=self.out.parent))
         except Exception:  # noqa: BLE001
             log.exception("could not work out the results for the screen")
-        swap(self.where / NOW, {"running": False, "ended": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        swap(self.where / NOW, {"running": False, "ended": datetime.now(UTC).isoformat(timespec="seconds"),
                                 "stopped": stopped, "done": self.done, "of": len(self.plan)})
 
     def now(self) -> dict:
@@ -383,7 +383,7 @@ class Screen:
             try:
                 now = self.now()
                 if now != self._last:
-                    swap(self.where / NOW, {**now, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+                    swap(self.where / NOW, {**now, "at": datetime.now(UTC).isoformat(timespec="seconds")})
                     self._last = now
             except Exception:  # noqa: BLE001
                 log.exception("could not tell the screen what runs now")

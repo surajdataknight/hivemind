@@ -23,7 +23,7 @@ from hivemind_agents.store import ChatStore
 from hivemind_agents.sweep import Sweep
 from hivemind_agents.ticket_graph import TicketContext, Tickets, checkpoint_pool
 from hivemind_backend import db
-from scripted import NO_EXTRA_CHECKS, ScriptedModel, careful_sheet, draft, issue
+from scripted import ScriptedModel, draft, issue
 from test_tickets_in_the_graph import case_state, decide, later, ring_claim, ticket_of
 
 pytestmark = [pytest.mark.db]
@@ -149,8 +149,7 @@ def missing_item(data, model):
 
     def queue() -> None:
         model.intakes[:] = [draft(issues=[issue("item_missing_or_wrong", order_id=fault["order_id"], items=[words])],
-                                  sentiment="negative"), NO_EXTRA_CHECKS]
-        model.reconciles[:] = [careful_sheet] * 4
+                                  sentiment="negative")]
     return fault["customer_id"], f"The {words} was missing from my order {fault['order_id']}.", queue
 
 
@@ -173,7 +172,7 @@ def cut_off(chat, death, at: tuple[str, str], text: str) -> None:
 CUT_OFF_AT = {
     "before intake": (("before", "llm"), "refunded"),
     "case opened": (("after", "moveCase:INVESTIGATING"), "refunded"),
-    "mid-wave, first findings posted (s30)": (("after", "findings"), "refunded"),
+    "mid-wave, first findings posted": (("after", "findings"), "refunded"),
     "checks done, deciding": (("after", "moveCase:DECIDING"), "refunded"),
     "rules answered": (("after", "evaluateEligibility"), "refunded"),
     "acting, not paid": (("after", "moveCase:ACTIONING"), "refunded"),
@@ -484,8 +483,7 @@ def test_a_case_cut_off_with_a_person_before_its_ticket_gets_it_from_the_sweep(w
     assert sweep(fresh) == {"carried_on": 0, "run_again": 0, "told": 0, "worked_again": 0}
 
 
-def test_a_ticket_that_would_not_open_is_opened_by_the_sweep_with_no_model(chat_as, data, model, rows, service,
-                                                                           monkeypatch):
+def test_a_ticket_that_would_not_open_is_opened_by_the_sweep(chat_as, data, model, rows, service, monkeypatch):
     opened = escalation.open_ticket
 
     def refused(*args, **kwargs):
@@ -496,10 +494,10 @@ def test_a_ticket_that_would_not_open_is_opened_by_the_sweep_with_no_model(chat_
     assert chat.stored()[-1]["meta"]["no_ticket"] == [case_id]
     assert sweep(service) == {"carried_on": 0, "run_again": 0, "told": 0, "worked_again": 0}  # the business still refuses: tried again later
     monkeypatch.setattr(escalation, "open_ticket", opened)
-    calls = len(model.calls)
+    assert "summary" not in {c["kind"] for c in model.calls}  # no ticket yet, so no words for it
     assert service.deps.tickets.cut_off() == [case_id]
     assert sweep(service) == {"carried_on": 1, "run_again": 0, "told": 0, "worked_again": 0}
-    assert len(model.calls) == calls  # the summary was saved before the first try
+    assert [c["kind"] for c in model.calls][-2:] == ["summary", "risk_note"]  # asked once, when it was open
     assert ticket_of(rows, case_id)["status"] == "OPEN"
     assert service.deps.tickets.waiting(case_id)["ticket_id"] == ticket_of(rows, case_id)["ticket_id"]
     assert sweep(service) == {"carried_on": 0, "run_again": 0, "told": 0, "worked_again": 0}

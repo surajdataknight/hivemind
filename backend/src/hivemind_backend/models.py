@@ -1,12 +1,12 @@
 """response shapes of the read apis. these models are the source of the openapi contract."""
 
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, Field
 
 # every time leaves the api as rfc 3339 utc ("...Z")
-UtcDatetime = Annotated[datetime, AfterValidator(lambda d: d.astimezone(timezone.utc))]
+UtcDatetime = Annotated[datetime, AfterValidator(lambda d: d.astimezone(UTC))]
 Paise = Annotated[int, Field(description="money in integer paise (1 rupee = 100 paise)")]
 
 
@@ -21,7 +21,8 @@ class Problem(BaseModel):
 
 
 class Evidenced(BaseModel):
-    evidence_id: str = Field(description="ev_ + the first 32 hex characters of the sha-256 of the body without this field")
+    evidence_id: str = Field(description="ev_ + the first 32 hex characters of the sha-256 of the "
+                                         "body without this field")
 
 
 # orders
@@ -31,7 +32,8 @@ class OrderLine(BaseModel):
     line_no: int
     sku: str
     name: str
-    brand: str | None = Field(description="the product's brand, which its name starts with; null when not in the catalog")
+    brand: str | None = Field(description="the product's brand, which its name starts with; null "
+                                                 "when not in the catalog")
     qty: int
     unit_paise: Paise
     status: Literal["ORDERED", "UNAVAILABLE", "SUBSTITUTED"]
@@ -561,7 +563,7 @@ class CaseStateRequest(BaseModel):
                                description="why the case moves, as a short code; kept in the case's history")
 
 
-# support: what the rules allow on a case (c18), and the action gateway (c22)
+# support: what the rules allow on a case, and the action gateway
 
 Part = Annotated[str, Field(pattern=r"^(line:\d{1,3}|capture:CAP-[0-9A-Z]{6,12}|intent:PI-[0-9A-Z]{6,12}|order)$",
                             examples=["line:2"], description="what a remedy pays for: an order line, an extra "
@@ -798,6 +800,13 @@ class Ticket(BaseModel):
 
 class OpenedTicket(Ticket):
     opened: bool = Field(description="true when this call opened the ticket; false when it updated or reopened it")
+
+
+class TicketWords(BaseModel):
+    instead_of: str = Field(min_length=1, max_length=4000, description="the summary the ticket has now; a ticket "
+                                                                       "that has another one keeps it")
+    summary: str = Field(min_length=1, max_length=4000)
+    risk_explanation: str | None = Field(default=None, max_length=2000, description="for the executive only")
 
 
 class TicketEventRequest(BaseModel):

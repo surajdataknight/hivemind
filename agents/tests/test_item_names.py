@@ -8,7 +8,7 @@ from hivemind_agents import replies
 from hivemind_agents.backend_client import BackendError
 from hivemind_agents.capabilities import items
 from hivemind_datagen.reference import BRANDS, PRODUCTS
-from scripted import NO_EXTRA_CHECKS, careful_sheet, draft, issue
+from scripted import draft, issue
 from test_words_with_an_answer import B, MISSING, QUALITY, read, told, which
 
 
@@ -264,11 +264,9 @@ def refunds(rows, order_id):
 
 
 def say(chat, model, text, *issues):
-    model.intakes += [draft(issues=issues), NO_EXTRA_CHECKS]
-    model.reconciles.append(careful_sheet)
+    model.intakes += [draft(issues=issues)]
     chat.say(text)
     model.intakes.clear()
-    model.reconciles.clear()
     return chat.shown()[-1]
 
 
@@ -281,8 +279,6 @@ def test_nothing_is_paid_for_an_item_nobody_named(chat_as, model, rows, one_of_t
     reply = say(chat, model, text.format(order_id), issue(kind, order_id=order_id, items=["Green Valley Bananas"]))
     if kind == QUALITY:
         assert reply["kind"] == "ask_photo"
-        model.intakes.append(NO_EXTRA_CHECKS)
-        model.reconciles.append(careful_sheet)
         chat.press(next(c for c in reply["chips"] if "without" in c["text"].lower()))
     assert refunds(rows, order_id) == []
     (case,) = rows("select state from support.cases where order_id = %s", order_id)
@@ -373,11 +369,8 @@ def test_an_item_already_clear_is_kept_when_another_is_asked_about(chat_as, mode
     assert asked["text"] == replies.which_item_by(MISSING, order_id, ["amul yogurt"])
     yogurt = next(c for c in asked["chips"] if "Greek Yogurt" in c["text"])
     if by == "button":
-        model.intakes.append(NO_EXTRA_CHECKS)
-        model.reconciles.append(careful_sheet)
         chat.press(yogurt)
         model.intakes.clear()
-        model.reconciles.clear()
     else:
         say(chat, model, "I meant the greek yogurt.", issue(MISSING, items=["greek yogurt"], about="P1"))
     assert sum(refunds(rows, order_id)) == lines_value(rows, order_id, "Coriander", "Greek Yogurt")
@@ -464,7 +457,5 @@ def test_a_word_not_known_here_gets_which_item_and_the_answer_is_paid(chat_as, m
     asked = say(chat, model, f"{order_id} mein bhutta nahi aaya", issue(MISSING, order_id=order_id, items=["bhutta"]))
     assert asked["kind"] == "ask_items" and asked["text"] == replies.which_item(MISSING, order_id)
     assert refunds(rows, order_id) == []
-    model.intakes.append(NO_EXTRA_CHECKS)
-    model.reconciles.append(careful_sheet)
     chat.press(next(c for c in asked["chips"] if "Onions" in c["text"]))
     assert len(refunds(rows, order_id)) == 1

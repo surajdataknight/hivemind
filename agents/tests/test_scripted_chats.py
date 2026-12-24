@@ -12,7 +12,7 @@ import pytest
 
 from hivemind_agents import replies
 from hivemind_agents.wording import clock, rupees
-from scripted import NO_EXTRA_CHECKS, draft, issue, side_calls
+from scripted import draft, issue, side_calls
 
 pytestmark = [pytest.mark.db, pytest.mark.live_capable]
 
@@ -270,10 +270,9 @@ def test_21_a_small_unproven_missing_item_is_credited_to_the_wallet(chat_as, dat
     fault = data.fault("missing_item", "store_miss")
     model.intakes.append(draft(issues=[issue("item_missing_or_wrong", order_id=fault["order_id"],
                                              items=["butter"])], sentiment="negative"))
-    model.intakes.append(NO_EXTRA_CHECKS)  # the case lead: the minimum checks are enough
     done = chat_as(fault["customer_id"]).say(f"Butter was missing from my order {fault['order_id']}. Refund please.")
-    # the intake, the case lead, one quarantined reading per note near the order, the reconciler, and the reply
-    check(done, "wallet_credited", calls=4 + side_calls(model), state="RESOLVED", live=live,
+    # the intake and its injection check, one quarantined reading per note near the order, and the reply
+    check(done, "wallet_credited", calls=3 + side_calls(model), state="RESOLVED", live=live,
           has=("₹62", "Butter", "wallet"), lacks=("risk", "fraud"))
     (case,) = cases()
     assert (case["issue_type"], case["order_id"], case["state"]) == (
@@ -307,17 +306,16 @@ def test_24_not_in_english(chat_as, data, model, cases, live):
 
 
 def test_25_two_problems_in_one_message_two_cases_one_reply(chat_as, data, model, cases, live):
-    """s21: the issues are split, each gets its own case, and one reply answers both, in order."""
+    """the issues are split, each gets its own case, and one reply answers both, in order."""
     order = next(o for o in data.orders if o["status"] == "OUT_FOR_DELIVERY"
                  and data.by_customer[o["customer_id"]][0] is o
                  and any(p["status"] == "DELIVERED" for p in data.by_customer[o["customer_id"]][:5]))
     last_delivered = next(p for p in data.by_customer[order["customer_id"]] if p["status"] == "DELIVERED")
     model.intakes.append(draft(issues=[issue("item_missing_or_wrong", items=["bread"], latest=True),
                                        issue("where_is_my_order")]))
-    model.intakes.append(NO_EXTRA_CHECKS)
     chat = chat_as(order["customer_id"])
     done = chat.say("My last delivered order had no bread in it, and also where is my order today? It hasn't come yet.")
-    text = check(done, "several", calls=3 + side_calls(model), live=live, has=("a missing or wrong item", order["order_id"], "on its way"))
+    text = check(done, "several", calls=2 + side_calls(model), live=live, has=("a missing or wrong item", order["order_id"], "on its way"))
     first, second = text.split(replies.PART_BREAK)
     # the bread is on no line of that order, so a person looks (the reason is checked below)
     assert first == replies.with_a_person("item_missing_or_wrong") and order["order_id"] in second
@@ -435,10 +433,9 @@ def test_30_a_missing_item_with_no_order_said_asks_which_delivered_order(chat_as
     assert cases() == []
     chips = done["message"]["chips"]
     assert [c["text"] for c in chips] == delivered  # only the orders a missing item can be on
-    model.intakes.append(NO_EXTRA_CHECKS)
     labels = side_calls(model)
     done = chat.press(chips[-1])
-    check(done, "waiting_for_person", calls=1 + side_calls(model) - labels, state="AWAITING_HUMAN", live=live,
+    check(done, "waiting_for_person", calls=side_calls(model) - labels, state="AWAITING_HUMAN", live=live,
           has=("a missing or wrong item",))
     (case,) = cases()
     assert (case["issue_type"], case["order_id"]) == ("item_missing_or_wrong", delivered[-1])
@@ -466,9 +463,8 @@ def test_31_an_order_named_by_a_day_is_picked_by_code(chat_as, data, model, case
                   if o["status"] in ("DELIVERED", "PARTIALLY_FULFILLED") and yesterday in days(o))
     model.intakes.append(draft(issues=[issue("item_missing_or_wrong", items=["bread"], day="yesterday")],
                                sentiment="negative"))
-    model.intakes.append(NO_EXTRA_CHECKS)
     done = chat_as(customer).say("The bread was missing from yesterday's order")
-    check(done, "waiting_for_person", calls=3 + side_calls(model), state="AWAITING_HUMAN", live=live,
+    check(done, "waiting_for_person", calls=2 + side_calls(model), state="AWAITING_HUMAN", live=live,
           has=("a missing or wrong item",))
     (case,) = cases()
     assert case["order_id"] == wanted
@@ -496,13 +492,11 @@ def test_32_a_missing_item_with_no_item_said_asks_which_item(chat_as, data, mode
     chips = done["message"]["chips"]
     assert [c["text"] for c in chips] == names[:12]
     assert all(c["intent"]["items"] == [c["text"]] for c in chips)
-    model.intakes.append(NO_EXTRA_CHECKS)
     labels = side_calls(model)
     done = chat.press(chips[0])
-    # the case lead, the side calls, the reply: the item pressed is worked. the scripted reconciler leaves the claim
-    # unproven (a small claim: benefit of the doubt); a real one reads the store's records, which prove the miss
-    check(done, PROVEN_MISS if live else "wallet_credited", calls=2 + side_calls(model) - labels, state="RESOLVED",
-          live=live, has=(chips[0]["text"],))
+    # the side calls and the reply: the item pressed is worked, and the store's records prove the miss
+    check(done, PROVEN_MISS, calls=1 + side_calls(model) - labels, state="RESOLVED", live=live,
+          has=(chips[0]["text"],))
     (case,) = cases()
     assert (case["issue_type"], case["order_id"]) == ("item_missing_or_wrong", fault["order_id"])
     assert chat.stored()[-1]["meta"]["intake"]["issues"][0]["items_mentioned"] == [chips[0]["text"]]
@@ -530,9 +524,8 @@ def test_33_an_answer_that_is_not_clean_gets_the_question_again_until_it_is_answ
     assert text.startswith(replies.THANKS) and text.endswith(chat.stored()[-1]["meta"]["pending"]["question"])
     assert third["message"]["chips"] and cases() == []
 
-    model.intakes.append(NO_EXTRA_CHECKS)
     done = chat.say(third["message"]["chips"][0]["text"])  # an item's whole name at last, typed: no model reads it
-    check(done, PROVEN_MISS if live else "wallet_credited", state="RESOLVED",
+    check(done, PROVEN_MISS, state="RESOLVED",
           has=(third["message"]["chips"][0]["text"],))
     (case,) = cases()
     assert case["order_id"] == fault["order_id"]

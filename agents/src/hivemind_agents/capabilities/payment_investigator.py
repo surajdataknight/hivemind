@@ -1,4 +1,4 @@
-"""c10 payment investigator: the money side of an order, by arithmetic only. what was captured, a
+"""the payment investigator: the money side of an order, by arithmetic only. what was captured, a
 second capture of the same amount (a duplicate), a failed attempt that took money and gave none back by the time the
 rbi allows (t+1 day for upi and wallets, t+5 days for cards), and refunds already made.
 
@@ -10,7 +10,7 @@ from datetime import timedelta
 
 from hivemind_agents.capabilities.checking import at, finding, iso, rupees
 from hivemind_agents.capabilities.registry import Capability, CheckInput
-from hivemind_agents.contracts import CheckResult, Task
+from hivemind_agents.contracts import Finding, Task
 
 DUPLICATE_WITHIN = timedelta(minutes=10)
 REVERSAL_DUE = {"upi": timedelta(days=1), "wallet": timedelta(days=1), "card": timedelta(days=5)}  # rbi tat
@@ -18,7 +18,8 @@ REVERSAL_DUE = {"upi": timedelta(days=1), "wallet": timedelta(days=1), "card": t
 
 def duplicates(captures: list[dict]) -> list[list[dict]]:
     """groups of captures of one amount, each within DUPLICATE_WITHIN of the first, with distinct gateway refs."""
-    groups, used = [], set()
+    groups: list[list[dict]] = []
+    used: set[str] = set()
     ordered = sorted(captures, key=lambda c: (c["captured_at"], c["capture_id"]))
     for i, first in enumerate(ordered):
         if first["capture_id"] in used:
@@ -32,7 +33,7 @@ def duplicates(captures: list[dict]) -> list[list[dict]]:
     return groups
 
 
-def run(task: Task, check: CheckInput) -> CheckResult:
+def run(task: Task, check: CheckInput) -> list[Finding]:
     order_id = task.params["order_id"]
     backend = check.backend
     payments = backend.payments(order_id)
@@ -88,7 +89,7 @@ def run(task: Task, check: CheckInput) -> CheckResult:
                              facts={"total_paise": total, "refunds": [
                                  {k: r[k] for k in ("refund_id", "amount_paise", "status", "reason", "case_id")}
                                  for r in refunds["refunds"]]}))
-    return CheckResult(findings=found)
+    return found
 
 
 CAPABILITY = Capability(

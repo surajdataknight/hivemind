@@ -6,7 +6,7 @@ import random
 
 from hivemind_agents import conversation
 from hivemind_agents.capabilities import intake, items
-from hivemind_agents.contracts import ChatState, Issue, Problem, Turn
+from hivemind_agents.contracts import ChatState, Problem, Turn
 
 SEED, READINGS = 20261219, 12000
 KINDS = ("where_is_my_order", "item_missing_or_wrong", "quality", "cancellation", "refund", "payment_failed",
@@ -121,7 +121,7 @@ def lines_crossed(text: str, history: list[Turn], pending: dict | None, chat: Ch
 def test_whatever_the_model_reads_code_holds_its_lines():
     rng = random.Random(SEED)
     found: dict[str, list] = {}
-    for n in range(READINGS):
+    for _ in range(READINGS):
         text, pending = rng.choice(TEXTS + TWO_ORDERS), rng.choice(questions())
         chat = ChatState(problems=rng.sample(problems(), rng.choice([0, 1, 2, 4])))
         history = rng.choice([[], [Turn(role="customer", text=f"the milk was missing in {B}"),
@@ -141,7 +141,7 @@ def test_a_photo_that_answers_our_question_stays_with_its_problem():
     rng, photo = random.Random(SEED + 1), "ATT-0123456789AB"
     behind = questions()[2]["queue"]
     found: dict[str, list] = {}
-    for n in range(READINGS):
+    for _ in range(READINGS):
         text = "Here it is. " + rng.choice(TEXTS)
         pending = {**next(q for q in questions() if q and q["asks"] == "photo"), "queue": rng.choice([[], behind])}
         chat, model = ChatState(problems=rng.sample(problems(), rng.choice([0, 1, 2, 4]))), Guess(rng)
@@ -179,7 +179,7 @@ AGAINST = ["don't cancel it", "don\u2019t cancel it", "leave it", "no", "wait", 
 def readings(opens: str, pending: dict, texts: list[str], seed: int):
     """an answer followed by one more thing, read at random: the message, the question, what was read, the result"""
     rng = random.Random(seed)
-    for n in range(READINGS):
+    for _ in range(READINGS):
         text = opens + rng.choice(texts)
         asked = {**pending, "queue": rng.choice([[], questions()[2]["queue"][:1]])}
         chat, model = ChatState(problems=rng.sample(problems(), rng.choice([0, 1, 2, 4]))), Guess(rng)
@@ -223,7 +223,7 @@ def test_a_no_leaves_the_order_and_a_yes_with_words_against_it_never_cancels():
                                         ("Yes. ", CANCEL_B, AGAINST, 4), ("", CANCEL_B, AGAINST, 5),
                                         (f"{B}. ", {**CANCEL_B, "asks": "order", "order_id": None, "to_confirm": False}, AGAINST, 6),
                                         ("", KEPT_B, AGAINST, 7)):
-        for text, asked, chat, model, read in readings(opens, pending, texts, SEED + seed):
+        for text, _asked, _chat, model, read in readings(opens, pending, texts, SEED + seed):
             assert B not in cancelled(read), (text, model.said, read.issues)
             if opens == "No. ":
                 assert [i.order_id for i in read.dropped][:1] == [B] and not read.ask_again, (text, model.said)
@@ -232,7 +232,7 @@ def test_a_no_leaves_the_order_and_a_yes_with_words_against_it_never_cancels():
 def test_a_yes_alone_first_cancels_whatever_is_read_of_the_rest():
     texts = ["the rider was rude", "I was charged twice", "the butter", "put it in my wallet", "it is taking ages"]
     for opens, pending, seed in (("Yes. ", CANCEL_B, 8), ("Please cancel it. ", CANCEL_B, 9), ("", KEPT_B, 10)):
-        for text, asked, chat, model, read in readings(opens, pending, texts, SEED + seed):
+        for text, _asked, _chat, model, read in readings(opens, pending, texts, SEED + seed):
             if read.scope in ("safety", "legal"):
                 assert read.still_waiting and read.issues == []
             else:

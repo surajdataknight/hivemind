@@ -1,5 +1,5 @@
 """an action the business did not confirm: the sweep sends it again under the same key and tells the customer
-("auto-retry later"; s27)."""
+("auto-retry later")."""
 
 from datetime import timedelta
 
@@ -12,7 +12,7 @@ from hivemind_agents.case_store import CaseStore
 from hivemind_agents.store import ChatStore
 from hivemind_agents.sweep import Sweep
 from hivemind_backend import db
-from scripted import NO_EXTRA_CHECKS, careful_sheet, draft, issue
+from scripted import draft, issue
 from test_decisions import LosesAnswers, claim_item, fault_of, records_of, refunds_of
 from test_sweep import (Killed, cancellation, death, leases_run_out, missing_item, order_status,  # noqa: F401
                         restart)
@@ -124,8 +124,6 @@ def test_a_sweep_stops_at_the_first_action_with_no_answer(chat_as, data, model, 
 def test_a_customer_who_writes_first_takes_the_action_over(chat_as, data, model, cases, rows, service, backend_http):
     chat, fault, done = pending_refund(chat_as, data, model, service, backend_http)
     model.intakes.append(draft(issues=[issue("payment_failed", order_id=fault["order_id"])]))
-    model.intakes.append(NO_EXTRA_CHECKS)
-    model.reconciles.append(careful_sheet)
     again = chat.say("any update on my double charge?")
     assert (again["message"]["kind"], again["case_state"]) == ("refunded", "RESOLVED"), again["message"]
     assert sweep(service)["told"] == 0
@@ -139,8 +137,6 @@ def test_two_pending_replies_on_one_case_are_told_once(chat_as, data, model, cas
     chat, fault, done = pending_refund(chat_as, data, model, service, backend_http)
     service.deps.http.lose = action_gateway.TRIES
     model.intakes.append(draft(issues=[issue("payment_failed", order_id=fault["order_id"])]))
-    model.intakes.append(NO_EXTRA_CHECKS)
-    model.reconciles.append(careful_sheet)
     again = chat.say("any update on my double charge?")
     assert (again["message"]["kind"], again["case_state"]) == ("pending_system", "PENDING_SYSTEM")
     assert len(kept(rows)) == 1
@@ -210,8 +206,6 @@ def test_a_refund_paid_elsewhere_meanwhile_is_told_as_already_refunded(chat_as, 
             conn.execute("insert into refunds_wallet.refund_parts (refund_id, order_id, part, amount_paise, basis) "
                          "values ('RF-ELSEWHERE01', %s, %s, %s, 'payment_error')",
                          (fault["order_id"], p["part"], p["amount_paise"]))
-    model.intakes.append(NO_EXTRA_CHECKS)
-    model.reconciles.append(careful_sheet)
     assert sweep(service)["worked_again"] == 1
     (case,) = cases()
     (said,) = told_after(chat, done["message"]["seq"])

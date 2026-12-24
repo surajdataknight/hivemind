@@ -10,6 +10,8 @@ import logging
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Mapping
+from typing import Any
 
 from opentelemetry import trace
 from opentelemetry.sdk.trace import ReadableSpan, SpanProcessor
@@ -55,7 +57,7 @@ class RunNotes(SpanProcessor):
             return
         if span.name == RUN or span.name.startswith(("chat ", "execute_tool ")):
             return  # a run inside this one (a ticket's) is part of it; calls are kept when they end
-        run["parts"][span.context.span_id] = [span.name, _seconds(span.start_time - run["t0"]), None]
+        run["parts"][span.context.span_id] = [span.name, _seconds((span.start_time or run["t0"]) - run["t0"]), None]
 
     def _finish(self, span: ReadableSpan) -> None:
         run = self._runs.get(span.context.trace_id)
@@ -64,12 +66,13 @@ class RunNotes(SpanProcessor):
         if span.name == RUN and span.parent is None:
             del self._runs[span.context.trace_id]
             return
+        started, ended = span.start_time or 0, span.end_time or 0
         if span.name.startswith("chat "):
-            a = span.attributes or {}
+            a: Mapping[str, Any] = span.attributes or {}
             failed = span.status.status_code is StatusCode.ERROR
             call = {"job": a.get("hivemind.job"), "model": None if failed else a.get("hivemind.answered_model"),
                     "tokens": int(a.get("llm.token_count.prompt") or 0) + int(a.get("llm.token_count.completion") or 0),
-                    "at": _seconds(span.start_time - run["t0"]), "s": _seconds(span.end_time - span.start_time)}
+                    "at": _seconds(started - run["t0"]), "s": _seconds(ended - started)}
             if a.get("hivemind.moves"):
                 call["moves"] = [move.split("|", 1) for move in a["hivemind.moves"]]  # [model that stopped, why]
             if a.get("hivemind.invalid_output"):
@@ -78,7 +81,7 @@ class RunNotes(SpanProcessor):
             return
         part = run["parts"].get(span.context.span_id)
         if part is not None:
-            part[2] = _seconds(span.end_time - span.start_time)
+            part[2] = _seconds(ended - started)
 
     def ran(self, trace_id: int) -> dict | None:
         """the notes of a run still going, so far: seconds since it started, its parts ([name, started at, seconds;

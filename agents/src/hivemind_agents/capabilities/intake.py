@@ -1,4 +1,4 @@
-"""c3 intake & triage: turns a cleaned message into a structured intake.
+"""intake & triage: turns a cleaned message into a structured intake.
 
 rules first, for what cannot be mistaken: a button already knows the case type; an order id, a coupon code, an
 item's whole name, a photo, a yes or a no answers our own question when nothing more is said; a plain "where is my
@@ -35,7 +35,8 @@ _WISMO = [re.compile(p, re.I) for p in (
     r"\btrack(?:ing)?\s+(?:my\s+|the\s+)?(?:order|delivery)\b",
     r"\border\s+status\b",
     r"\bstatus\s+of\s+(?:my|the)\s+(?:order|delivery)\b",
-    r"\bwhen\s+will\s+(?:my|the)\s+(?:order|delivery|groceries|items?)\s+(?:arrive|come|reach|get here|be delivered|be here)\b",
+    r"\bwhen\s+will\s+(?:my|the)\s+(?:order|delivery|groceries|items?)\s+(?:arrive|come|reach|get here|be delivered|"
+    r"be here)\b",
     r"\bhow\s+long\b.{0,40}\b(?:order|delivery)\b",
     r"\b(?:order|delivery)\b.{0,30}\b(?:hasn'?t|has not|not|still not)\s+(?:arrived|come|reached|been delivered)\b",
 )]
@@ -57,10 +58,13 @@ NO_PHOTO = re.compile(r"(?i)\b(no\s+photos?|no\s+pic\w*|(?:don'?t|do\s+not|can'?
 # the words that only give an answer: hand over a photo or say there is none, name an order, say yes or no. with any
 # other word, or a question, the message says something more, and the model reads it
 _PLAIN = frozenset(
-    "a an the this that these here there it its it's is are was i i'm im i've ive i'll my me you your to for of on as and "
-    "now just again already away any one so sir madam hi hello hey ok okay yes yeah yep sure sorry please pls thanks thank "
+    "a an the this that these here there it its it's is are was i i'm im i've ive i'll my me you your to for of on "
+    "as and "
+    "now just again already away any one so sir madam hi hello hey ok okay yes yeah yep sure sorry please pls thanks "
+    "thank "
     "thx do done go ahead continue see look check find asked requested attached attaching attachment sent sending send "
-    "uploaded shared took taken got have has here's heres that's thats order photo photos pic pics picture pictures image "
+    "uploaded shared took taken got have has here's heres that's thats order photo photos pic pics picture pictures "
+    "image "
     "images".split())
 # the case types a photo is asked for (a wrong item only, not a missing one)
 PHOTO_TYPES = ("quality", "item_missing_or_wrong")
@@ -86,7 +90,8 @@ NOT_CANCEL = re.compile(
     r"(?:did|do|does)\s+(?:you|they|he|she|someone|anyone|the\s+store))\s+(?:[a-z']+\s+){0,3}cancel")
 # a message that opens with a yes or a no to "do you want me to cancel it?" ("no one came" does not)
 YES = re.compile(r"(?i)^\W*(?:yes|yeah|yep|yup|sure|please\s+do|go\s+ahead|do\s+it|confirm(?:ed)?)\b")
-NO = re.compile(r"(?i)^\W*(?:no|nope|nah)\b(?=\s*(?:[.,;:!\n-]|$)|\s+(?:thanks?|thank\s+you|please|sir|madam|way|just|i|i'm|"
+NO = re.compile(r"(?i)^\W*(?:no|nope|nah)\b(?=\s*(?:[.,;:!\n-]|$)|\s+(?:thanks?|thank\s+you|please|sir|madam|way|"
+                r"just|i|i'm|"
                 r"it|my|the|do\s+not|don'?t|not|keep|where|when|what|why|how)\b)")
 _YES_WORDS = re.compile(r"(?i)\b(?:yes|yeah|yep|yup|sure|confirm(?:ed)?|cancel(?:l?ation|l?ing|l?ed)?)\b")
 _NO_WORDS = re.compile(r"(?i)\b(?:no|nope|nah)\b")
@@ -94,7 +99,8 @@ _NO_WORDS = re.compile(r"(?i)\b(?:no|nope|nah)\b")
 _YES_IF = re.compile(r"(?i)\b(?:if|unless|until|wait|first|before|only|maybe|perhaps|or|instead|keep|later|"
                      r"not\s+(?:yet|now|sure))\b")
 # words after a yes that leave it unsure until the model has read them too
-_UNSURE = re.compile(r"(?i)\b(?:but|no|not|never|\w+n't|dont|didnt|cant|wont|isnt|other|another|different|where|when|how|why|"
+_UNSURE = re.compile(r"(?i)\b(?:but|no|not|never|\w+n't|dont|didnt|cant|wont|isnt|other|another|different|where|when|"
+                     r"how|why|"
                      r"track|status)\b|\?")
 # "did you cancel it?", "they did not cancel it": about a cancellation, not words against one
 _ABOUT_CANCEL = re.compile(r"(?i)^\W*(?:why|did|do\s+you|have|has|is|was|are|can|could|will|would|how|when)\b|"
@@ -103,8 +109,10 @@ _ABOUT_CANCEL = re.compile(r"(?i)^\W*(?:why|did|do\s+you|have|has|is|was|are|can
 # other than the one spoken of
 _ID_NAMED = re.compile(r"(?i)\border\s*(?:(?:no|number|id)\b\.?|#)")
 NOT_THIS_ORDER = re.compile(
-    r"(?i)\b(?:not|isn'?t|wasn'?t|except|other\s+than|apart\s+from|instead\s+of)\s+(?:(?:for|in|on|from|about|with|the|my|"
-    r"this|that|order|one)\s+)*(ORD[-\s]?\d{6})\b|\b(ORD[-\s]?\d{6})\s+(?:is|was)(?:\s+not|n'?t)\s+(?:it|that|this|right|"
+    r"(?i)\b(?:not|isn'?t|wasn'?t|except|other\s+than|apart\s+from|instead\s+of)\s+(?:(?:for|in|on|from|about|with|"
+    r"the|my|"
+    r"this|that|order|one)\s+)*(ORD[-\s]?\d{6})\b|\b(ORD[-\s]?\d{6})\s+(?:is|was)(?:\s+not|n'?t)\s+(?:it|that|this|"
+    r"right|"
     r"correct|the\s+(?:one|order))\b")
 OTHER_ORDER = re.compile(r"(?i)\b(?:other|another|different)\s+(?:one|order)s?\b(?!\W*(?:is\W+|was\W+)?ORD)")
 _DOUBT = re.compile(r"(?i)\b(?:maybe|perhaps|or|not\s+sure|i\s+think|(?:don'?t|do\s+not)\s+know)\b")
@@ -248,7 +256,7 @@ def waiting(pending: dict[str, Any] | None) -> list[Issue]:
 
 def _claim_words(pending: dict[str, Any]) -> dict:
     """the items, amount and way to pay the customer named before our question, the photos they sent (or that we
-    asked for one), and whether that message tried to give the system orders, kept with it (graph._question)."""
+    asked for one), and whether that message tried to give the system orders, kept with it (nodes/run.py)."""
     return {"items_mentioned": list(pending.get("items_mentioned") or []),
             "claimed_amount_paise": pending.get("claimed_amount_paise"), "money_to": pending.get("money_to"),
             "wrong_item": bool(pending.get("wrong_item")), "photo_ids": list(pending.get("photo_ids") or []),
@@ -257,7 +265,7 @@ def _claim_words(pending: dict[str, Any]) -> dict:
 
 
 def kept(pending: dict[str, Any] | None, answer: list[str]) -> list[str]:
-    """the items an answer to "which item?" names, after those the question did not ask about (graph._question)."""
+    """the items an answer to "which item?" names, after those the question did not ask about."""
     return list(dict.fromkeys(list((pending or {}).get("keep") or []) + answer))
 
 
@@ -267,24 +275,24 @@ def asks_to_cancel(text: str) -> bool:
 
 def answers_button(hint: IntentHint, pending: dict[str, Any] | None) -> bool:
     """a button under our question: it is for the same problem."""
-    return bool(pending) and pending.get("case_type") == hint.case_type
+    return pending is not None and pending.get("case_type") == hint.case_type
 
 
 def from_button(hint: IntentHint, pending: dict[str, Any] | None = None) -> IntakeV1:
-    answers = answers_button(hint, pending)
-    claim = _claim_words(pending) if answers else {}
+    asked = pending if pending is not None and answers_button(hint, pending) else {}
+    claim = _claim_words(asked) if asked else {}
     if hint.items:  # a "which item?" button names its line, beside the items that needed no question
-        claim["items_mentioned"] = kept(pending if answers else None, list(hint.items))
-    if answers and pending.get("asks") == "cancel":  # "yes, cancel it"
+        claim["items_mentioned"] = kept(asked, list(hint.items))
+    if asked.get("asks") == "cancel":  # "yes, cancel it"
         claim["to_confirm"] = False
     issue = Issue(case_type=hint.case_type, order_id=hint.order_id, coupon_code=hint.coupon_code, **claim)
-    return IntakeV1(scope="in_scope", issues=[issue] + (waiting(pending) if answers else []), source="button")
+    return IntakeV1(scope="in_scope", issues=[issue] + (waiting(asked) if asked else []), source="button")
 
 
 def photo_sent(pending: dict[str, Any] | None, photos: list[str] | None) -> dict[str, Any] | None:
     """our open question, with the photos sent now when it asks for one: they stay with its problem until that is
     worked, whatever else the message says."""
-    if not photos or (pending or {}).get("asks") != "photo":
+    if not photos or not pending or pending.get("asks") != "photo":
         return pending
     return {**pending, "photo_ids": list(dict.fromkeys(list(photos) + list(pending.get("photo_ids") or [])))[:3]}
 
@@ -378,7 +386,9 @@ def answer_in(pending: dict[str, Any] | None, text: str) -> dict[str, Any] | Non
     says: a photo, or words saying there is none; an order id, given first; a yes or a no to "cancel it?" (`left`: a no
     leaves the problem). a problem whose answer was kept from an earlier message ("next") goes on, unless it is a
     cancellation the customer takes back. none: it has no answer, or only the model can tell."""
-    text, asks = _straight(text), (pending or {}).get("asks")
+    if not pending:
+        return None
+    text, asks = _straight(text), pending.get("asks")
     if asks == "photo":
         return pending if pending.get("photo_ids") or NO_PHOTO.search(text) else None
     if asks not in ("order", "cancel", "next"):
@@ -413,7 +423,7 @@ def from_pending(pending: dict[str, Any] | None, text: str, photos: list[str] | 
     else is for the model to read: None."""
     if not pending:
         return None
-    text, pending = _straight(text), photo_sent(pending, photos)
+    text, pending = _straight(text), photo_sent(pending, photos) or pending
     given = answer_in(pending, text)
     if given is not None and not _says_no_more(text, given):
         return None
@@ -642,7 +652,7 @@ def _answered(asked: Issue, said: Issue, wants: str, text: str, pending: dict[st
     claim = {"items_mentioned", "all_items", "claimed_amount_paise"}
     enough = {"order": {"order_id", "latest_order", "order_day", "coupon_code"} | claim, "photo": claim,
               "items": {"items_mentioned", "all_items"}, "coupon_code": {"coupon_code"}}
-    wanted = enough.get(pending.get("asks"), set()) if first else set(told)
+    wanted = enough.get(pending.get("asks") or "", set()) if first else set(told)
     if not wanted & set(told) and not (first and pending.get("asks") == "photo" and wants == "disagrees"):
         return None
     return asked.model_copy(update=told)
@@ -658,6 +668,7 @@ def _read(draft: IntakeDraft, text: str, history: list[Turn], about: list[Topic]
     problems waiting on our question that the message answered or left, and, when our question has its answer (`given`:
     it is in `pending` and in the first of `about`), that question's problem with what the message says of it (kept out
     of the other issues)."""
+    pending = pending or {}
     customer_words = " ".join([text] + [t.text for t in history if t.role == "customer"])
     item_words = STOP_WORDS.sub(" ", customer_words)
     in_message = orders_meant(text)
@@ -670,7 +681,7 @@ def _read(draft: IntakeDraft, text: str, history: list[Turn], about: list[Topic]
     dropped: list[Issue] = []
     answers: dict[str, int] = {}
     stopped = unanswered_still = False
-    asks, question = (pending or {}).get("asks"), about[0].waiting if pending and about else None
+    asks, question = pending.get("asks"), about[0].waiting if pending and about else None
     said_again = {d.about for d in drafts
                   if (t := by_label.get(d.about)) and t.waiting and d.case_type == t.waiting.case_type}
     for item in drafts:
@@ -700,7 +711,7 @@ def _read(draft: IntakeDraft, text: str, history: list[Turn], about: list[Topic]
             # straight on only when words asking to cancel name no other order: "cancel A, and where is B?" read
             # the other way round asks before B is cancelled
             to_confirm=cancels and (guessed or not _cancel_asked(text, order_id)))
-        if cancels and asks == "cancel" and OTHER_ORDER.search(text) and (
+        if cancels and question is not None and asks == "cancel" and OTHER_ORDER.search(text) and (
                 said.order_id, said.latest_order, said.order_day) == (None, False, None):
             topic, said.other_than, said.to_confirm = None, question.order_id, True  # "no, cancel my other order"
 
@@ -711,7 +722,7 @@ def _read(draft: IntakeDraft, text: str, history: list[Turn], about: list[Topic]
             if topic is None and given and (asks != "photo" or pending.get("photo_ids")):
                 continue  # the answer says they go on with our question's problem, and they name no other to leave
             topic = topic or next((t for t in about if t.waiting), None)  # the question is what there is to leave
-            if topic is not None and topic.waiting is None and topic.problem.stands == "with_a_person":
+            if topic is not None and topic.waiting is None and topic.worked.stands == "with_a_person":
                 wants = "update"  # the person who has the case is told
             else:
                 stopped = True
@@ -727,7 +738,8 @@ def _read(draft: IntakeDraft, text: str, history: list[Turn], about: list[Topic]
             topic = about[0]  # the same kind of problem, no other order named, while our question about one is open
 
         elsewhere = topic is not None and said.order_id and topic.order_id and said.order_id != topic.order_id
-        if (elsewhere and topic.waiting is not None and topic.label not in answers and wants == "disagrees"
+        if (topic is not None and elsewhere and topic.waiting is not None and topic.label not in answers
+                and wants == "disagrees"
                 and WRONG_ORDER.search(text) and _one_claim(said.case_type, topic.waiting.case_type)):
             answers[topic.label] = len(issues)  # the problem moves to the order they meant
             issues.append(topic.waiting.model_copy(update={
@@ -739,12 +751,13 @@ def _read(draft: IntakeDraft, text: str, history: list[Turn], about: list[Topic]
                 issues.append(said)
         elif topic.waiting is not None:
             first = topic.waiting is question
-            beside = (first and (given or asks == "order") and said.case_type != question.case_type
-                      and wants != "disagrees" and (topic.label in said_again or (  # "ORD-x. and the bread never came"
+            beside = (first and question is not None and (given or asks == "order")
+                      and said.case_type != question.case_type and wants != "disagrees"
+                      and (topic.label in said_again or (  # "ORD-x. and the bread never came"
                           question.items_mentioned and _more_items(said, question, text))))
             if _one_claim(said.case_type, topic.waiting.case_type) or (not beside and {
                     said.case_type, topic.waiting.case_type} == set(PHOTO_TYPES)):
-                answer = _answered(topic.waiting, said, wants, text, pending or {}, first, first and given)
+                answer = _answered(topic.waiting, said, wants, text, pending, first, first and given)
                 if answer is not None and guessed and not given and answer.case_type == "cancellation":
                     answer = answer.model_copy(update={"to_confirm": True})  # the model did not read that order
                 if answer is None:
@@ -759,17 +772,17 @@ def _read(draft: IntakeDraft, text: str, history: list[Turn], about: list[Topic]
                     settled.append(topic.waiting)
             else:  # another problem on the same order
                 issues.append(said.model_copy(update={"order_id": said.order_id or topic.order_id}))
-        elif topic.problem.case_type in ("safety", "legal"):
-            scope = topic.problem.case_type
+        elif topic.worked.case_type in ("safety", "legal"):
+            scope = topic.worked.case_type
         elif elsewhere:
             issues.append(said)  # the order the customer wrote is another one
-        elif topic.problem.stands == "dropped":
+        elif topic.worked.stands == "dropped":
             issues.append(said.model_copy(update={"order_id": topic.order_id}))
         elif wants in ("update", "why", "stop") and not (  # "why was it late?" about an order with another problem
-                said.case_type == "where_is_my_order" != topic.problem.case_type):
-            issues.append(_follow(topic.problem, "why" if wants == "why" else "update"))
-        elif _one_claim(said.case_type, topic.problem.case_type):
-            p = topic.problem
+                said.case_type == "where_is_my_order" != topic.worked.case_type):
+            issues.append(_follow(topic.worked, "why" if wants == "why" else "update"))
+        elif _one_claim(said.case_type, topic.worked.case_type):
+            p = topic.worked
             adds = wants == "adds"
             issues.append(said.model_copy(update={
                 "case_type": p.case_type, "order_id": p.order_id, "follows": p.case_id, "wants": wants,
@@ -843,12 +856,18 @@ def intake(text: str, hint: IntentHint | None, pending: dict[str, Any] | None, h
         pressed = from_button(hint, pending)
         result = keep_waiting(pressed, pending) if pending and not answers_button(hint, pending) else pressed
         return with_photos(result, at_hand)
-    answer = from_pending(pending, text, photos)
-    if answer is not None:
-        return with_photos(answer, at_hand)
+    clear = from_pending(pending, text, photos)
+    if clear is not None:
+        return with_photos(clear, at_hand)
     given = answer_in(pending, text)
-    result, settled, answer, unclear = from_rules(text), [], None, False
-    if result is None:
+    settled: list[Issue] = []
+    answer: Issue | None = None
+    unclear, read = False, from_rules(text)
+    if read is not None:
+        result = read
+        if result.issues and pending and pending.get("asks") == "cancel":  # "where is my order": the one we asked about
+            result.issues[0].order_id = result.issues[0].order_id or pending["order_id"]
+    else:
         about = conversation.topics(chat or ChatState(), unanswered(pending) if pending else [])
         question = (pending or {}).get("question")
         draft = llm.structured("intake", SYSTEM, build_prompt(text, history, recent_orders, about, question),
@@ -857,8 +876,6 @@ def intake(text: str, hint: IntentHint | None, pending: dict[str, Any] | None, h
             about = [replace(about[0], waiting=unanswered(given)[0])] + about[1:]
         result, settled, answer = _read(draft, text, history, about, given or pending, given is not None)
         unclear = draft.needs_clarification
-    elif result.issues and (pending or {}).get("asks") == "cancel":  # "where is my order": the one we asked about
-        result.issues[0].order_id = result.issues[0].order_id or pending["order_id"]
     if given is not None:
         return with_photos(_goes_on(result, settled, answer, given, unclear), at_hand)
     if result.source == "llm":

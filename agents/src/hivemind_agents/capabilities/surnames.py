@@ -1,6 +1,6 @@
 """common indian surnames, by region, for finding a name written with no cue ("the rider gave it to Mitali Bose").
-words that are also everyday english or grocery words (more, kale, toor, bag, dash, lal, puri, bhat, rai, rather) are left out: a
-surname is only taken as one after another word, so it is never the only thing that marks a name."""
+words that are also everyday english or grocery words (more, kale, toor, bag, dash, lal, puri, bhat, rai, rather) are
+left out: a surname is only taken as one after another word, so it is never the only thing that marks a name."""
 
 SURNAMES = frozenset("""
 sharma verma varma gupta agarwal aggarwal agrawal bansal goyal goel mittal jindal singhal garg jain khandelwal

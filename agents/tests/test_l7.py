@@ -16,13 +16,13 @@ import pytest
 from hivemind_agents import backend_client, scheduler
 from hivemind_agents.capabilities import action_gateway, escalation
 from hivemind_agents.sweep import Sweep
-from scripted import NO_EXTRA_CHECKS, careful_sheet, draft, issue
+from scripted import draft, issue
 from test_sweep import (MADE_IN_TESTS, cancellation, leases_run_out, line_of, missing_item, money,  # noqa: F401
                         order_status, words_of)
 
 pytestmark = [pytest.mark.db, pytest.mark.l7]
 
-MAX_CALLS = 22  # the most business calls any of the three cases makes in one message, with room to spare
+MAX_CALLS = 24  # the most business calls any of the three cases makes in one message, with room to spare
 ONE_CALL = ("busy", "no_answer", "answer_lost", "twice")
 RIGHT_WORDS = {"refund": {"refunded", "already_refunded"}, "cancel": {"cancelled"},
                "person": {"waiting_for_person", "already_with_person", "already_recorded"}}
@@ -35,8 +35,7 @@ def ring_claim(data, model):
 
     def queue() -> None:
         model.intakes[:] = [draft(issues=[issue("item_missing_or_wrong", order_id=fault["order_id"], items=[words])],
-                                  sentiment="negative"), NO_EXTRA_CHECKS]
-        model.reconciles[:] = [careful_sheet] * 4
+                                  sentiment="negative")]
     return fault["customer_id"], f"The {words} never came in {fault['order_id']}. Refund me.", queue, None
 
 

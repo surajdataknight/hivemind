@@ -1,13 +1,12 @@
 """the real investigators inside the case graph, on the test database: a customer's message opens a case, the
 minimum checks run side by side (risk after the history and the order), and every finding posted to the board is
-proven by a read made in this case. then the business's rules decide: here the scripted reconciler
-settles nothing, so a small claim of a customer of low risk gets the benefit of the doubt."""
+proven by a read made in this case. then code puts the findings side by side, and the business's rules decide."""
 
 import pytest
 
 from hivemind_agents import settings
 from hivemind_agents.case_store import CaseStore
-from scripted import NO_EXTRA_CHECKS, draft, issue
+from scripted import draft, issue
 
 pytestmark = [pytest.mark.db]
 
@@ -29,7 +28,6 @@ def claim_missing(chat_as, data, model, fault, sku):
     words = words_for(data, fault["order_id"], sku)
     model.intakes.append(draft(issues=[issue("item_missing_or_wrong", order_id=fault["order_id"], items=[words])],
                                sentiment="negative"))
-    model.intakes.append(NO_EXTRA_CHECKS)
     return chat_as(fault["customer_id"]).say(f"The {words} was missing from my order {fault['order_id']}.")
 
 
@@ -46,7 +44,7 @@ def test_a_store_miss_is_found_by_the_real_checks(chat_as, data, model, cases, s
     fault = data.fault("missing_item", "store_miss")
     sku = fault["facts"]["missing"][0]["sku"]
     done = claim_missing(chat_as, data, model, fault, sku)
-    assert done["message"]["kind"] == "wallet_credited"  # nothing settled: benefit of doubt, wallet
+    assert done["message"]["kind"] == "refunded"  # the store's records prove the miss
     ran = check_spans(spans)
     assert ran == {"order", "inventory_store", "delivery", "customer_history", "risk"}
     (case,) = cases()
@@ -79,13 +77,13 @@ def test_a_ring_members_claim_is_high_risk_on_the_board(chat_as, data, model, ca
 def test_the_items_named_before_a_question_survive_the_answer():
     """a missing item with no order said: the question keeps the items and the amount, and the answer, typed or
     pressed, brings them back."""
-    from hivemind_agents import graph
+    from hivemind_agents.nodes.run import claim_words
     from hivemind_agents.capabilities import intake
     from hivemind_agents.contracts import Issue, IntentHint
 
     asked = Issue(case_type="item_missing_or_wrong", items_mentioned=["paneer", "butter"], claimed_amount_paise=15700)
     pending = {"asks": "order", "case_type": asked.case_type, "coupon_code": None, "queue": [],
-               **graph._claim_words(asked)}
+               **claim_words(asked)}
     typed = intake.from_pending(pending, "it was ORD-100123")
     pressed = intake.from_button(IntentHint(case_type=asked.case_type, order_id="ORD-100123"), pending)
     for answer in (typed, pressed):
@@ -108,12 +106,11 @@ def test_the_fact_sheet_is_kept_with_the_plan_and_cites_only_this_cases_reads(ch
     fault = data.fault("missing_item", "store_miss")
     sku = fault["facts"]["missing"][0]["sku"]
     done = claim_missing(chat_as, data, model, fault, sku)
-    assert done["message"]["kind"] == "wallet_credited"
+    assert done["message"]["kind"] == "refunded"
     (case,) = cases()
     findings, ledger = board_of(case["case_id"])
     (sheet,), (plan,) = stored(case["case_id"])
-    assert (sheet.round, sheet.source, sheet.follow_ups) == (1, "reconciler", [])
-    assert len(sheet.facts) == len(findings)  # the scripted reconciler restates each finding, citing it
+    assert len(sheet.facts) == len(findings)  # each finding is a fact, with its proof
     on_board = {f.finding_id for f in findings}
     assert all(set(x["finding_ids"]) <= on_board and x["evidence_refs"] and set(x["evidence_refs"]) <= ledger
                for x in sheet.facts)
@@ -122,7 +119,7 @@ def test_the_fact_sheet_is_kept_with_the_plan_and_cites_only_this_cases_reads(ch
     assert {o["status"] for o in plan["outcomes"].values()} == {"done"}
     assert len(plan["outcomes"]) == len(plan["plan"]["tasks"])
     (span,) = [s for s in spans.get_finished_spans() if s.name == "evidence_reconciler"]
-    assert span.attributes["hivemind.fact_sheet.verdict"] == "sufficient_with_uncertainty"
+    assert span.attributes["hivemind.fact_sheet.verdict"] == "sufficient"
 
 
 def test_the_customer_sees_each_check_start_and_finish_in_fixed_words(chat_as, data, model, cases):
@@ -132,14 +129,13 @@ def test_the_customer_sees_each_check_start_and_finish_in_fixed_words(chat_as, d
     chat = chat_as(fault["customer_id"])
     words = words_for(data, fault["order_id"], fault["claim"]["skus"][0])
     model.intakes.append(draft(issues=[issue("item_missing_or_wrong", order_id=fault["order_id"], items=[words])]))
-    model.intakes.append(NO_EXTRA_CHECKS)
     chat.say(f"The {words} was missing from my order {fault['order_id']}.")
     kinds = [e["type"] for e in chat.events]
     shown = [e for e in chat.events if e["type"] == "progress"]
-    allowed = set(progress_reporter.LABELS.values()) | {progress_reporter.STARTING}
+    allowed = set(progress_reporter.LABELS.values()) | {progress_reporter.READING, progress_reporter.STARTING}
     assert shown and {e["text"] for e in shown} <= allowed
-    assert shown[0]["text"] == progress_reporter.STARTING
+    assert [e["text"] for e in shown[:2]] == [progress_reporter.READING, progress_reporter.STARTING]
     # the five checks, then the step that works out what to do
-    assert sum(e["state"] == "started" for e in shown) - 1 == sum(e["state"] == "finished" for e in shown) == 6
+    assert sum(e["state"] == "started" for e in shown) - 2 == sum(e["state"] == "finished" for e in shown) == 6
     assert max(i for i, k in enumerate(kinds) if k == "progress") < kinds.index("done")
     assert not any(w in e["text"].lower() for e in shown for w in ("risk", "fraud"))

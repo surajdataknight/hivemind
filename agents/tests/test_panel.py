@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from hivemind_agents import limits, panel, settings
 from hivemind_agents.api import create_app
 from hivemind_agents.panel import PanelReader
-from scripted import NO_EXTRA_CHECKS, draft, issue
+from scripted import draft, issue
 
 pytestmark = pytest.mark.db
 
@@ -30,7 +30,6 @@ def as_panel(key=KEY) -> dict:
 def run_a_case(chat_as, data, model):
     fault = data.fault("missing_item", "store_miss")
     model.intakes.append(draft(issues=[issue("item_missing_or_wrong", order_id=fault["order_id"], items=["paneer"])]))
-    model.intakes.append(NO_EXTRA_CHECKS)
     chat = chat_as(fault["customer_id"])
     chat.say(f"Paneer was missing from my order {fault['order_id']}.")
     return fault, chat
@@ -65,7 +64,7 @@ def test_a_case_shows_its_plan_checks_findings_and_fact_sheet(api, chat_as, data
     reads = {r["evidence_id"] for r in shown["reads"]}
     assert shown["findings"] and all(set(f["evidence_refs"]) <= reads for f in shown["findings"])
     (sheet,) = shown["fact_sheets"]
-    assert sheet["verdict"] == "sufficient_with_uncertainty" and sheet["sheet"]["round"] == 1
+    assert sheet["verdict"] == sheet["sheet"]["verdict"] == "sufficient_with_uncertainty"
     assert "payload" not in shown["reads"][0]  # which read, when; not what came back
 
 

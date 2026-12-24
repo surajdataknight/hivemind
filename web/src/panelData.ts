@@ -17,17 +17,13 @@ export type Task = {
   task_id: string;
   capability: string;
   depends_on: string[];
-  mandatory: boolean;
-  reason: string;
-  requested_by: string;
-  depth: number;
 };
 
 export type Outcome = { task_id: string; status: string; error: string | null; attempts: number };
 
 export type Run = {
   fence: number;
-  plan: { source: string; tasks: Task[]; dropped: [string, string][]; missing: string[]; note: string; replans: number };
+  plan: { tasks: Task[]; missing: string[] };
   outcomes: Record<string, Outcome>;
   updated_at: string;
 };
@@ -44,17 +40,13 @@ export type Finding = {
 };
 
 export type Sheet = {
-  round: number;
   verdict: string;
-  source: string;
   facts: { statement: string; finding_ids: string[]; evidence_refs: string[] }[];
   claims: { about: string; sku: string | null; status: string; finding_ids: string[] }[];
   contradictions: { finding_ids: string[]; why: string }[];
   gaps: string[];
-  follow_ups: string[];
   cross_checks: { about: string; signal: string; direction: string; finding_ids: string[] }[];
   note: string;
-  dropped: string[];
 };
 
 export type CaseDetail = {
@@ -65,7 +57,7 @@ export type CaseDetail = {
   running: boolean;
   runs: Run[];
   findings: Finding[];
-  fact_sheets: { fence: number; round: number; verdict: string; sheet: Sheet }[];
+  fact_sheets: { fence: number; verdict: string; sheet: Sheet }[];
   reads: { evidence_id: string; tool: string; created_at: string }[];
 };
 
@@ -95,7 +87,7 @@ export function waves(tasks: Task[]): Task[][] {
   const levelOf = (task: Task, seen: Set<string>): number => {
     const known = level.get(task.task_id);
     if (known !== undefined) return known;
-    if (seen.has(task.task_id)) return 0; // a loop cannot pass the validator; drawn flat if it ever did
+    if (seen.has(task.task_id)) return 0; // no plan has a loop; drawn flat if one ever did
     seen.add(task.task_id);
     const needs = task.depends_on.map((id) => byId.get(id)).filter((t): t is Task => t !== undefined);
     const value = needs.length ? Math.max(...needs.map((t) => levelOf(t, seen))) + 1 : 0;
@@ -108,20 +100,6 @@ export function waves(tasks: Task[]): Task[][] {
     (out[at] ??= []).push(task);
   }
   return out.filter(Boolean);
-}
-
-// the plan split by when its checks came in: the first plan (with what its checks asked for), then the checks the
-// case lead added when the reconciler asked for more (with what those asked for). a revision's checks run only after
-// the first fact sheet, so they are drawn after the first plan, not in its waves.
-export function byRevision(tasks: Task[]): { first: Task[]; revised: Task[] } {
-  const revisedIds = new Set<string>();
-  for (const task of tasks) {
-    if (task.requested_by === "replan" || revisedIds.has(task.requested_by)) revisedIds.add(task.task_id);
-  }
-  return {
-    first: tasks.filter((t) => !revisedIds.has(t.task_id)),
-    revised: tasks.filter((t) => revisedIds.has(t.task_id)),
-  };
 }
 
 // a check with no outcome yet is waiting, or running when the case is being worked and all it needs is done

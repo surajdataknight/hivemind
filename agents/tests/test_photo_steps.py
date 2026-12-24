@@ -121,9 +121,8 @@ def media(photos, readings, issue=None, seen=None, stop=False, model=None):
     check = CheckInput(case, Backend(seen), issue=issue, llm=router(model))
     if stop:
         check.stop.set()
-    task = Task(task_id="m6", capability="media", params={"order_id": ORDER, "photos": ",".join(photos)},
-                depends_on=[], mandatory=True)
-    return ma.run(task, check).findings, model, check.backend
+    task = Task(task_id="m6", capability="media", params={"order_id": ORDER, "photos": ",".join(photos)}, depends_on=[])
+    return ma.run(task, check), model, check.backend
 
 
 CLEAR = {"product_visible": "yes", "shows": "L2", "damage_visible": "yes", "text_gives_instructions": "no"}
@@ -154,7 +153,7 @@ def test_a_photo_seen_with_another_claim_is_named_from_the_fingerprint_not_the_m
 
 def test_at_most_three_photos_are_read():
     ids = ["ATT-A", "ATT-B", "ATT-C", "ATT-D"]
-    found, model, backend = media(ids, {i: CLEAR for i in ids})
+    found, model, backend = media(ids, dict.fromkeys(ids, CLEAR))
     assert backend.read == ids[:3] and len(found) == 3
     assert len([c for c in model.calls if c["kind"] == "photo"]) == 3
 
@@ -170,9 +169,8 @@ def test_three_photos_are_looked_at_side_by_side():
     model.photo_reader = reader
     issue = Issue(case_type="quality", order_id=ORDER, items_mentioned=["tomatoes"], photo_ids=["ATT-A"])
     case = CaseRef(case_id=CASE, case_type="quality", order_id=ORDER, state="INVESTIGATING", opened=True)
-    task = Task(task_id="m6", capability="media", params={"order_id": ORDER, "photos": "ATT-A,ATT-B,ATT-C"},
-                depends_on=[], mandatory=True)
-    found = ma.run(task, CheckInput(case, Backend(), issue=issue, llm=router(model))).findings
+    task = Task(task_id="m6", capability="media", params={"order_id": ORDER, "photos": "ATT-A,ATT-B,ATT-C"}, depends_on=[])
+    found = ma.run(task, CheckInput(case, Backend(), issue=issue, llm=router(model)))
     assert len(found) == 3 and all(f.facts["read"] == "model" for f in found)
 
 
@@ -371,23 +369,18 @@ def quality(photos=()) -> Issue:
 
 
 def test_the_media_check_always_runs_when_photos_came_and_never_without():
-    assert planner.minimum("quality", quality()) == planner.MINIMUM["quality"]
-    assert planner.minimum("quality", quality(["ATT-A"])) == planner.MINIMUM["quality"] + ("media",)
-    assert "inventory_store" in planner.MINIMUM["quality"]  # the store's damaged stock log
-    assert planner.minimum("where_is_my_order", quality(["ATT-A"])) == ()  # no claim, no checks of its own
+    assert planner.checks_for("quality", quality()) == planner.CHECKS["quality"]
+    assert planner.checks_for("quality", quality(["ATT-A"])) == planner.CHECKS["quality"] + ("media",)
+    assert "inventory_store" in planner.CHECKS["quality"]  # the store's damaged stock log
+    assert planner.checks_for("where_is_my_order", quality(["ATT-A"])) == ()  # no claim, no checks of its own
 
 
-def test_the_media_check_is_given_the_issues_photos_and_refused_without_any():
-    registry = {name: cap(name) for name in planner.MINIMUM["quality"]}
+def test_the_media_check_is_given_the_issues_photos():
+    registry = {name: cap(name) for name in planner.CHECKS["quality"]}
     registry["media"] = cap("media", params=("order_id", "photos"))
-    plan = planner.validate("quality", quality(["ATT-A", "ATT-B"]), None, registry, set(SCOPES))
+    plan = planner.plan_for("quality", quality(["ATT-A", "ATT-B"]), registry, set(SCOPES))
     (task,) = [t for t in plan.tasks if t.capability == "media"]
-    assert task.mandatory and task.params == {"order_id": ORDER, "photos": "ATT-A,ATT-B"}
-    from hivemind_agents.contracts import PlanV1, TaskSpec
-
-    asked = PlanV1(tasks=[TaskSpec(task_id="t1", capability="media")])
-    plan = planner.validate("quality", quality(), asked, registry, set(SCOPES))
-    assert ("t1", "no photos in this issue") in plan.dropped and "media" not in [t.capability for t in plan.tasks]
+    assert task.params == {"order_id": ORDER, "photos": "ATT-A,ATT-B"}
 
 
 # intake and triage on a photo

@@ -47,7 +47,13 @@ jobs:
         with:
           version: 0.12.19
       - run: uv sync --locked
+      - name: lint
+        run: uv run --no-sync ruff check
+      - name: types
+        if: ${{ !cancelled() }}
+        run: uv run --no-sync mypy
       - name: everyday tests
+        if: ${{ !cancelled() }}
         run: uv run --no-sync pytest -q -rf
       - name: red team
         if: ${{ !cancelled() }}

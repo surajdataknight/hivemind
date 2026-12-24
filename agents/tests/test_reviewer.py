@@ -48,7 +48,7 @@ def decision(points=("Butter: the records show it was not delivered.", "Paid bac
 
 def sheet() -> FactSheet:
     b = board()
-    return FactSheet(case_id=CASE, round=1, verdict="sufficient", source="reconciler",
+    return FactSheet(case_id=CASE, verdict="sufficient",
                      facts=[{"statement": "Butter was not packed.", "finding_ids": [b[0].finding_id]}],
                      claims=[{"about": "Butter", "sku": "SKU-0001", "status": "corroborated",
                               "finding_ids": [b[0].finding_id]}])

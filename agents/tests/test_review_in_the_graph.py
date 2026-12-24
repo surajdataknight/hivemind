@@ -1,4 +1,4 @@
-"""in whole chats: the independent reviewer (c20) on a case the router gates for review, through the chat
+"""in whole chats: the independent reviewer on a case the router gates for review, through the chat
 service, the real backend and the test database, on the scripted model.
 
 a store miss told in a message with a second issue is gated ("several issues in one message"): the reviewer's
@@ -11,7 +11,7 @@ from psycopg.rows import dict_row
 
 from hivemind_agents import replies
 from hivemind_backend import db
-from scripted import NO_EXTRA_CHECKS, careful_sheet, draft, issue
+from scripted import draft, issue
 
 pytestmark = [pytest.mark.db]
 
@@ -31,8 +31,6 @@ def claim_with_a_second_issue(chat_as, data, model):
     model.intakes.append(draft(issues=[issue("item_missing_or_wrong", order_id=fault["order_id"], items=["coriander"]),
                                        issue("where_is_my_order", order_id=other["order_id"])],
                                sentiment="negative"))
-    model.intakes.append(NO_EXTRA_CHECKS)
-    model.reconciles.append(careful_sheet)
     chat = chat_as(fault["customer_id"])
     done = chat.say(f"The coriander was missing from {fault['order_id']}. Also where is {other['order_id']}?")
     return fault, chat, done
@@ -122,8 +120,6 @@ def test_a_claim_on_its_own_from_a_low_risk_customer_is_not_reviewed(chat_as, da
     fault = data.fault("missing_item", "store_miss")
     model.intakes.append(draft(issues=[issue("item_missing_or_wrong", order_id=fault["order_id"], items=["coriander"])],
                                sentiment="negative"))
-    model.intakes.append(NO_EXTRA_CHECKS)
-    model.reconciles.append(careful_sheet)
     done = chat_as(fault["customer_id"]).say(f"The coriander was missing from {fault['order_id']}.")
     assert done["message"]["kind"] == "refunded" and reviews(model) == []
 
@@ -134,8 +130,6 @@ def test_a_claim_on_its_own_from_a_low_risk_customer_is_not_reviewed(chat_as, da
 def say_claim(chat, model, fault, words):
     model.intakes.append(draft(issues=[issue("item_missing_or_wrong", order_id=fault["order_id"], items=[words])],
                                sentiment="negative"))
-    model.intakes.append(NO_EXTRA_CHECKS)
-    model.reconciles.append(careful_sheet)
     return chat.say(f"The {words} was missing from {fault['order_id']}.")
 
 
@@ -172,8 +166,7 @@ def test_a_dispute_that_the_rules_pay_is_reviewed_and_paid_under_its_own_key(cha
     chat = chat_as(fault["customer_id"])
     assert say_claim(chat, model, fault, "coriander")["message"]["kind"] == "refunded"
     model.intakes += [draft(issues=[issue("item_missing_or_wrong", order_id=fault["order_id"],
-                                          items=["coriander", words])], sentiment="negative"), NO_EXTRA_CHECKS]
-    model.reconciles.append(careful_sheet)
+                                          items=["coriander", words])], sentiment="negative")]
     again = chat.say(f"No, the coriander and the {words} were both missing from {fault['order_id']}.")
     (case,) = cases()
     body = record_of_last(rows, case["case_id"])

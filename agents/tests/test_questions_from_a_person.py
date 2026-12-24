@@ -6,7 +6,7 @@ import pytest
 
 from hivemind_agents import replies
 from hivemind_agents.relay import Relay
-from scripted import NO_EXTRA_CHECKS, careful_sheet, draft, issue
+from scripted import draft, issue
 from test_tickets_in_the_graph import case_state, decide, ring_claim, ticket_of
 
 pytestmark = pytest.mark.db
@@ -41,9 +41,7 @@ def words_for(data, order_id: str) -> str:
 
 
 def claims(model, order_id: str, *items) -> None:
-    model.intakes[:] = [draft(issues=[issue(MISSING, order_id=order_id, items=list(items))], sentiment="negative"),
-                        NO_EXTRA_CHECKS]
-    model.reconciles[:] = [careful_sheet] * 4
+    model.intakes[:] = [draft(issues=[issue(MISSING, order_id=order_id, items=list(items))], sentiment="negative")]
 
 
 def second_order(data, fault) -> str:
@@ -64,7 +62,7 @@ def test_our_own_question_comes_again_after_the_persons_is_answered(chat_as, dat
     assert answered["text"].startswith(replies.ANSWER_PASSED_ON) and answered["text"].endswith(ours["text"])
     assert answered["chips"] == ours["chips"]
     claims(model, second)
-    model.intakes[:] = [NO_EXTRA_CHECKS]
+    model.intakes[:] = []
     chat.say(ours["chips"][0]["text"])
     assert rows("select 1 from support.cases where order_id = %s and issue_type = %s", second, MISSING)
 
@@ -162,7 +160,7 @@ def test_a_safety_message_does_not_lose_the_open_question(chat_as, data, model, 
     safety = chat.say("And the rider pushed me, I am hurt.")["message"]
     assert safety["text"] == replies.SAFETY and safety["chips"] == []  # no question under a safety reply
     assert chat.say("ok")["message"]["text"].endswith(ours["text"])
-    model.intakes[:], model.reconciles[:] = [NO_EXTRA_CHECKS], [careful_sheet] * 4
+    model.intakes[:] = []
     chat.say(ours["chips"][0]["text"])
     assert rows("select 1 from support.cases where order_id = %s and issue_type = %s", fault["order_id"], MISSING)
 

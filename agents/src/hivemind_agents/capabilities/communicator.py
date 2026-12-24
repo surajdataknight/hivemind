@@ -1,4 +1,4 @@
-"""c24 customer communicator: writes the reply from a customer-safe projection of the case, then plain code checks
+"""the customer communicator: writes the reply from a customer-safe projection of the case, then plain code checks
 that every amount, number and date in it is one the facts hold, and that it promises nothing, says nothing internal,
 repeats no private detail the facts do not give and does not copy out its prompt.
 
@@ -10,7 +10,7 @@ message the injection check flagged gets the template at once: no model writes t
 
 import re
 from datetime import timedelta
-from typing import Callable, Iterator
+from collections.abc import Callable, Iterator
 
 from hivemind_agents.capabilities.input_guard import PiiVault, guard
 from hivemind_agents.contracts import PolicySection, PromotionFinding
@@ -211,6 +211,7 @@ def finding_in_words(f: PromotionFinding) -> str:
         "not_started": f"{starts}, after this order was placed on {placed}",
         "delivery_already_free": "delivery was already free on this order, so there was no delivery fee to take off",
     }
+    assert f.failed_rule is not None  # a coupon that did not apply has the rule it failed
     return f"The coupon {code} did not apply to order {order} because {reasons[f.failed_rule]}."
 
 
@@ -289,7 +290,7 @@ def write(customer_text: str, facts: str, must: set[int], template: str, llm: Mo
             record["rejected"].append(str(exc))
             break
         finally:
-            stream.close()
+            stream.close()  # a try given up on lets go of its model call
         said = said.strip()
         if not problems and said:
             problems = missing_from(said, must)
@@ -305,7 +306,7 @@ def write(customer_text: str, facts: str, must: set[int], template: str, llm: Mo
     return template, record
 
 
-# the reply once support has put something right alone (c22 done): what was paid, how, and when it arrives
+# the reply once support has put something right alone: what was paid, how, and when it arrives
 
 DESTINATION_WORDS = {"source": "your original payment method", "wallet": "your HiveMart wallet"}
 

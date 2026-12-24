@@ -8,7 +8,7 @@ both are hs256 jwts; the two keys come from the environment (see example.env).
 
 import os
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from typing import Annotated
 
 import jwt
@@ -33,7 +33,7 @@ def signing_key(name: str) -> str:
 
 
 def issue_session_token(customer_id: str, session_id: str, now: datetime | None = None) -> tuple[str, datetime]:
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     expires = now + SESSION_TTL
     claims = {"iss": SESSION_ISSUER, "aud": SESSION_AUDIENCE, "sub": customer_id, "sid": session_id,
               "iat": now, "exp": expires}
@@ -95,7 +95,7 @@ CONSOLE_TTL = timedelta(hours=12)
 
 
 def issue_console_token(executive_id: str, now: datetime | None = None) -> tuple[str, datetime]:
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     expires = now + CONSOLE_TTL
     claims = {"iss": SESSION_ISSUER, "aud": CONSOLE_AUDIENCE, "sub": executive_id, "role": "executive",
               "iat": now, "exp": expires}

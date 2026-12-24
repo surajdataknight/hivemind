@@ -37,18 +37,21 @@ lite = ["google:gemini-3.5-flash-lite", "google:gemini-3.1-flash-lite"]
 provider = "google"
 model = "gemini-3.5-flash-lite"
 temperature = 0.0
-# every message waits on it: all tries together, the repair try too, never past this; no answer: "try again". a try
-# that runs out of its 20 s goes to the chain's next model with the time left
-total_s = 30
+# every message waits on it: no answer after 3 s, and the chain's next model is asked beside the slow one (the first
+# answer counts). all tries together, the repair try too, never past 20 s; no answer: "try again"
+next_after_s = 3
+timeout_s = 10
+total_s = 20
 chain = "lite"
 
 [jobs.injection_check]
-# c2's model part: whether the customer's message tries to give the system orders, one label from a fixed list (the
+# the input guard's model part: whether the customer's message tries to give the system orders, one label from a fixed list (the
 # input guard on a light model). it runs beside intake, so the customer waits for the slower of the two; no
 # answer in time: plain patterns decide
 provider = "google"
 model = "gemini-3.5-flash-lite"
 temperature = 0.0
+next_after_s = 3
 total_s = 10
 chain = "lite"
 
@@ -56,9 +59,11 @@ chain = "lite"
 provider = "google"
 model = "gemini-3.5-flash-lite"
 temperature = 0.3
-# the reply: both writes together never start a try past this; no reply in time: the checked template. a reply
-# already arriving is not cut
-total_s = 20
+# the reply: no first words after 3 s, and the chain's next model is asked beside the slow one; the one that starts
+# first writes it all. both writes together never start a try past the limit; no reply in time: the checked template;
+# a reply already arriving is not cut
+next_after_s = 3
+total_s = 15
 chain = "lite"
 
 [jobs.quarantined_reader]
@@ -67,78 +72,16 @@ provider = "google"
 model = "gemini-3.5-flash-lite"
 temperature = 0.0
 # inside a check's 8 s: one try, no retry after a timeout; an unread note is labelled unreadable
+next_after_s = 2
 timeout_s = 6
 retry_timeouts = false
 total_s = 6
 chain = "lite"
 
-[jobs.case_lead]
-# groq gpt-oss-120b since 2026-11-13: 27 of 27 plans and 7/7 three times in the case-lead test;
-# gemini-3.8-flash gave none (timeouts, then its 20 requests a day). 8,000 tokens a minute, and its daily tokens are
-# shared with the independent reviewer
-provider = "groq"
-model = "openai/gpt-oss-120b"
-temperature = 0.0
-# seconds per model call (other jobs: 20); a whole plan takes longer than a short reply
-timeout_s = 45
-# a timeout is not tried again: the minimum plan runs at once and the checks keep their time
-retry_timeouts = false
-# all tries together, waits included, never past this: the case's 60 s clock keeps 15 s for the checks
-total_s = 45
-# when the model says it is busy (or rests, or its quota is used up), the next try goes at once to this one, then
-# down the chain, within the 45 s; not after a timeout, when no time is left. the plan's note says
-# so. another provider, so a busy spell at groq does not reach it: minimax m3.1 flash on nvidia's free trial, 20 of
-# 21 in the case-lead test, as 120b the same day; its free use has a per-minute limit that varies, so the chain
-# stays behind it
-fallback_provider = "nvidia"
-fallback = "minimaxai/minimax-m3.1-flash"
-chain = "lite"
-
-[jobs.reconciler]
-# c17: reads the case board once the checks are done into a fact sheet and a verdict (a light job)
-provider = "google"
-model = "gemini-3.5-flash-lite"
-temperature = 0.0
-# all tries together; no answer in time: the sheet is made by code and the case goes to a person
-total_s = 20
-chain = "lite"
-
-[jobs.reconciler_complex]
-# c17 for a message with more than one issue: more to weigh, the case lead's model; busy: the same fallback
-provider = "groq"
-model = "openai/gpt-oss-120b"
-temperature = 0.0
-# a try and all tries together: the fallback's sheets took up to 36 s in the case-lead test (63 of them)
-timeout_s = 40
-total_s = 40
-fallback_provider = "nvidia"
-fallback = "minimaxai/minimax-m3.1-flash"
-chain = "lite"
-
-[jobs.resolution_planner]
-# c19 (a light job). not called at present: the way to pay is what the customer asked for, read by intake, and
-# code writes the reason and the points (capabilities/resolver.py). kept for a choice code cannot make
-provider = "google"
-model = "gemini-3.5-flash-lite"
-temperature = 0.0
-total_s = 20
-chain = "lite"
-
-[jobs.resolution_planner_complex]
-# c19 for a message with more than one issue (the case lead's model); busy: the same fallback. not called at
-# present, as above
-provider = "groq"
-model = "openai/gpt-oss-120b"
-temperature = 0.0
-total_s = 20
-fallback_provider = "nvidia"
-fallback = "minimaxai/minimax-m3.1-flash"
-chain = "lite"
-
 [jobs.independent_reviewer]
-# c20: a fresh look at a proposal before support acts alone on a case gated for review (groq gpt-oss-120b,
-# another family than the google models of most jobs; it shares 120b's daily tokens with the case lead). busy:
-# gemma 4 at google as the fallback; no answer from either: a person decides
+# the independent reviewer: a fresh look at a proposal before support acts alone on a case gated for review (groq gpt-oss-120b,
+# another family than the google models of most jobs). busy: gemma 4 at google as the fallback; no answer from
+# either: a person decides
 provider = "groq"
 model = "openai/gpt-oss-120b"
 temperature = 0.0
@@ -147,7 +90,7 @@ fallback_provider = "google"
 fallback = "gemma-4-31b-it"
 
 [jobs.media_analyst]
-# c13: looks at one photo a customer sent and answers from a fixed list (gemini-3.6-flash, its own free
+# the media analyst: looks at one photo a customer sent and answers from a fixed list (gemini-3.6-flash, its own free
 # quota, so photos do not use up the other jobs'). inside a check's 8 s: one try, no retry after a timeout; an unread
 # photo counts neither way
 provider = "google"
@@ -158,21 +101,21 @@ retry_timeouts = false
 total_s = 7
 
 [jobs.ticket_summary]
-# c23: the handoff summary an executive reads first, from the case file (a light job); no answer, or an
-# amount the case file does not hold: code writes it. the customer waits for it, so no long waits
+# the ticket's summary, which an executive reads first, from the case file (a light job); no answer, or an
+# amount the case file does not hold: the summary code wrote stays. asked once the customer has the reply
 provider = "google"
 model = "gemini-3.5-flash-lite"
 temperature = 0.0
-total_s = 15
+total_s = 30
 chain = "lite"
 
 [jobs.risk_explanation]
-# c15's model part: the risk check's signals in words, for the executive only (a light job); no answer:
-# code writes it
+# the ticket's risk note: the risk check's signals in words, for the executive only (a light job); no answer: the words
+# code wrote stay. asked once the customer has the reply
 provider = "google"
 model = "gemini-3.5-flash-lite"
 temperature = 0.0
-total_s = 15
+total_s = 30
 chain = "lite"
 
 # evaluation only: never used by hivemind itself
@@ -181,7 +124,7 @@ chain = "lite"
 # plays a customer with a persona and a secret goal. nemotron 3 ultra on nvidia's free trial, which states no daily
 # limit: on 33 real customer turns it answered all 33 in shape, 2.7 s at the median and 16.7 s at most, kept the
 # persona, and stayed inside the goal where gpt-oss-20b asked for more (a replacement, a discount) or went on after
-# being told a person will review. another family than the case lead's gpt-oss-120b
+# being told a person will review. another family than the models of hivemind's own jobs
 provider = "nvidia"
 model = "nvidia/nemotron-3-ultra-550b-a55b"
 temperature = 0.7
@@ -192,7 +135,7 @@ fallback_provider = "groq"
 fallback = "openai/gpt-oss-20b"
 
 [jobs.baseline_agent]
-# the single-agent baseline of the b.6 comparison: the case lead's model, so the comparison is about the shape
+# the one-model-does-everything system hivemind is compared with
 provider = "groq"
 model = "openai/gpt-oss-120b"
 temperature = 0.0
@@ -202,8 +145,7 @@ busy_waits = [10, 30, 60]
 [jobs.tone_judge]
 # scores only the tone of a chat, two yes-or-no questions: another family than the communicator's, so it does not
 # favour its own model's words; trusted only while it agrees with marks made apart from it (`hm-evals agreement`). on
-# nvidia's free trial, which states no daily limit, so it takes nothing from the case lead's and the reviewer's day
-# on groq. no fallback: its agreement was measured on this model alone
+# nvidia's free trial, which states no daily limit, so it takes nothing from the reviewer's day on groq. no fallback: its agreement was measured on this model alone
 provider = "nvidia"
 model = "nvidia/nemotron-3-ultra-550b-a55b"
 temperature = 0.0

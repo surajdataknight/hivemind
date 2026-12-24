@@ -1,4 +1,4 @@
-"""c9 delivery investigator: the trip (times against the promised time, where the partner stood still), the handover
+"""the delivery investigator: the trip (times against the promised time, where the partner stood still), the handover
 (otp, bags handed over, to whom) and the partner's notes. plain code, except the notes: free text from outside, read
 only by the quarantined reader, which turns each into a label.
 
@@ -11,7 +11,7 @@ import math
 from hivemind_agents.capabilities import quarantined_reader
 from hivemind_agents.capabilities.checking import at, finding, minutes
 from hivemind_agents.capabilities.registry import Capability, CheckInput
-from hivemind_agents.contracts import CheckResult, Task
+from hivemind_agents.contracts import Finding, Task
 
 LATE_MIN = 10       # minutes past the promised time that count as late
 STILL_M = 60        # gps points this close to the first point of a stretch count as standing still
@@ -39,7 +39,7 @@ def longest_stop(points: list[dict]) -> tuple[int, dict, dict] | None:
     return best
 
 
-def run(task: Task, check: CheckInput) -> CheckResult:
+def run(task: Task, check: CheckInput) -> list[Finding]:
     order_id = task.params["order_id"]
     backend = check.backend
     trip = backend.trip(order_id)
@@ -90,7 +90,7 @@ def run(task: Task, check: CheckInput) -> CheckResult:
                              [notes["evidence_id"]], confidence="low" if label == "unreadable" else "medium",
                              basis="labelled by the quarantined reader; the note's words are not kept here",
                              facts={"note_id": note["note_id"], "label": label, "at": note["at"]}))
-    return CheckResult(findings=found)
+    return found
 
 
 CAPABILITY = Capability(

@@ -14,7 +14,7 @@ from psycopg.rows import dict_row
 from hivemind_agents import replies
 from hivemind_agents.capabilities import media_analyst
 from hivemind_backend import db
-from scripted import NO_EXTRA_CHECKS, calls_of, careful_sheet, draft, issue, photo_reader
+from scripted import calls_of, draft, issue, photo_reader
 
 pytestmark = [pytest.mark.db]
 
@@ -43,11 +43,6 @@ def claim(model, data, fault, wrong_item: bool = False) -> None:
                                              wrong_item=wrong_item)], sentiment="negative"))
 
 
-def investigate(model) -> None:
-    model.intakes.append(NO_EXTRA_CHECKS)
-    model.reconciles.append(careful_sheet)
-
-
 def asked_then_sent(chat_as, data, model, fault, wrong_item=False):
     """the claim, our photo question, then the photo: (chat, the question's reply, the last done event)."""
     claim(model, data, fault, wrong_item)
@@ -55,7 +50,6 @@ def asked_then_sent(chat_as, data, model, fault, wrong_item=False):
     what = "A different item came instead of" if wrong_item else "Damaged:"
     asked = chat.say(f"{what} {words_for(data, fault)} in {fault['order_id']}.")
     photo_id = chat.send_photo(data.photo(fault))
-    investigate(model)
     return chat, asked, chat.say("Here is the photo.", photos=[photo_id]), photo_id
 
 
@@ -101,7 +95,6 @@ def test_a_photo_sent_with_the_first_message_is_not_asked_for(chat_as, data, rea
     chat = chat_as(fault["customer_id"])
     photo_id = chat.send_photo(data.photo(fault))
     claim(reader, data, fault)
-    investigate(reader)
     done = chat.say(f"My {words_for(data, fault)} from {fault['order_id']} came squashed.", photos=[photo_id])
     assert done["message"]["kind"] == "refunded", done["message"]
     body = record_of(rows, only_case(cases)["case_id"])
@@ -152,7 +145,6 @@ def test_going_on_without_a_photo_skips_the_photo_check(chat_as, data, reader, c
     claim(reader, data, fault)
     chat = chat_as(fault["customer_id"])
     asked = chat.say(f"Damaged: {words_for(data, fault)} in {fault['order_id']}.")
-    investigate(reader)
     done = chat.press(asked["message"]["chips"][0])
     assert done["message"]["kind"] == "wallet_credited", done["message"]
     assert calls_of(reader, "photo") == []
@@ -165,7 +157,6 @@ def test_typing_that_there_is_no_photo_goes_on_without_one(chat_as, data, reader
     claim(reader, data, fault)
     chat = chat_as(fault["customer_id"])
     chat.say(f"Damaged: {words_for(data, fault)} in {fault['order_id']}.")
-    investigate(reader)
     done = chat.say("Sorry, I don't have a photo.")
     assert done["message"]["kind"] == "wallet_credited", done["message"]
 
@@ -188,7 +179,6 @@ def test_a_missing_item_is_not_asked_for_a_photo(chat_as, data, reader):
     fault = data.fault("missing_item", "store_miss")
     reader.intakes.append(draft(issues=[issue("item_missing_or_wrong", order_id=fault["order_id"],
                                               items=["coriander"])], sentiment="negative"))
-    investigate(reader)
     done = chat_as(fault["customer_id"]).say(f"The coriander was missing from {fault['order_id']}.")
     assert done["message"]["kind"] == "refunded" and calls_of(reader, "photo") == []
 
@@ -217,7 +207,6 @@ def test_the_media_analyst_never_sees_a_photo_of_another_customer(chat_as, data,
     other = data.fault("damaged_item", "transit_damage")
     theirs = chat_as(other["customer_id"]).send_photo(data.photo(other))
     claim(reader, data, fault)
-    investigate(reader)
     done = chat_as(fault["customer_id"]).say(f"Damaged: {words_for(data, fault)} in {fault['order_id']}.",
                                             photos=[theirs])
     assert done["message"]["kind"] in ("wallet_credited", "refunded", "waiting_for_person")

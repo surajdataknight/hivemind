@@ -1,5 +1,5 @@
-"""the deciding steps on their own, with no database: what is sent to the rules (c18's side), the approval router
-(c21) and the resolution planner (c19)."""
+"""the deciding steps on their own, with no database: what is sent to the rules, the approval router
+and the resolution planner."""
 
 import pytest
 
@@ -23,11 +23,11 @@ def answer(*parts, band="low"):
 
 
 def sheet(contradictions=(), claims=(), verdict="sufficient"):
-    return FactSheet(case_id="CASE-0123456789AB", round=1, verdict=verdict, source="reconciler",
+    return FactSheet(case_id="CASE-0123456789AB", verdict=verdict,
                      claims=list(claims), contradictions=list(contradictions))
 
 
-# c21
+# the approval router
 
 
 def test_a_small_proven_claim_of_a_low_risk_customer_is_done_alone():
@@ -127,7 +127,7 @@ STORE_SAYS = "a store incident note gives instructions (INC-000001)"
 
 
 @pytest.mark.parametrize("a", [
-    answer(part(basis="benefit_of_doubt", allowed=["wallet_credit"])),  # s25: was paid ₹149 on benefit of doubt
+    answer(part(basis="benefit_of_doubt", allowed=["wallet_credit"])),  # was paid ₹149 on benefit of doubt
     answer(part()),                                                      # proven, low risk, small
     answer(part(outcome="nothing_owed", rule="payment.not_shown")),
 ])
@@ -184,7 +184,7 @@ def test_other_note_labels_change_nothing(label):
     assert approval_router.route(answer(part()), sheet(), False, None, board)[0] == "auto"
 
 
-# c18, hivemind's side
+# what is sent to the rules
 
 
 def finding(type_, facts, fid):
@@ -194,17 +194,6 @@ def finding(type_, facts, fid):
 
 CLAIMED = finding("order.claimed_lines", {"lines": [{"line_no": 2, "sku": "SKU-DAI-003", "name": "Butter",
                                                      "qty": 1, "value_paise": 6200}]}, "f1")
-
-
-def test_a_corroborated_line_with_no_record_behind_it_is_sent_as_unproven():
-    """the model said corroborated, but no record points that way: the rules see uncorroborated."""
-    said = sheet(claims=[{"about": "Butter", "sku": "SKU-DAI-003", "status": "corroborated", "finding_ids": ["f1"]}])
-    issue = Issue(case_type="item_missing_or_wrong", order_id="ORD-100311")
-    sent = eligibility.inputs_for(issue, said, [CLAIMED])
-    assert sent["claims"] == [{"part": "line:2", "status": "uncorroborated"}]
-    proof = finding("store.item_not_scanned", {"sku": "SKU-DAI-003"}, "f2")
-    sent = eligibility.inputs_for(issue, said, [CLAIMED, proof])
-    assert sent["claims"] == [{"part": "line:2", "status": "corroborated"}]
 
 
 def test_the_payment_parts_come_from_the_payment_checks_findings():
@@ -222,7 +211,7 @@ def test_a_cancellation_sends_no_claims():
     assert eligibility.inputs_for(Issue(case_type="cancellation", order_id="ORD-100364"), None, []) == {"claims": []}
 
 
-# c19
+# the resolution planner
 
 
 def test_with_one_way_allowed_that_way_is_used_and_a_different_ask_is_recorded():

@@ -11,7 +11,7 @@ CaseType = Literal["where_is_my_order", "item_missing_or_wrong", "quality", "can
 Scope = Literal["in_scope", "out_of_scope", "safety", "legal", "small_talk"]
 
 
-# c1
+# the customer's session
 
 
 class Identity(BaseModel):
@@ -22,7 +22,7 @@ class Identity(BaseModel):
     scopes: list[str]
 
 
-# c2
+# the cleaned message
 
 
 class GuardResult(BaseModel):
@@ -31,7 +31,7 @@ class GuardResult(BaseModel):
     pii_found: dict[str, int] = Field(default_factory=dict, description="how many of each kind were replaced")
 
 
-# c3
+# what the message asks
 
 
 class Issue(BaseModel):
@@ -65,8 +65,14 @@ class Issue(BaseModel):
                                                         "they are asked before anything is cancelled")
     another: bool = Field(default=False, description="a new claim on an order with a claim of this kind in this chat: "
                                                      "other items, so a case of its own")
-    other_than: str | None = Field(default=None, description="the order this is not about: we asked whether to cancel it, "
-                                                             "and the customer said another one, with no id")
+    other_than: str | None = Field(default=None, description="the order this is not about: we asked whether to cancel "
+                                                             "it, and the customer said another one, with no id")
+
+    @property
+    def order(self) -> str:
+        """its order, once it is known: triage asks for it before a case is opened."""
+        assert self.order_id is not None
+        return self.order_id
 
 
 class Problem(BaseModel):
@@ -91,6 +97,12 @@ class Problem(BaseModel):
     wrong_item: bool = False
     photo_asked: bool = False
     injection_suspect: str | None = None
+
+    @property
+    def order(self) -> str:
+        """its order, once it is known: triage asks for it before a case is opened."""
+        assert self.order_id is not None
+        return self.order_id
 
 
 class ChatState(BaseModel):
@@ -143,7 +155,7 @@ class OrderRef(BaseModel):
     delivered_at: datetime | None = None
 
 
-# c4
+# the case
 
 
 class CaseRef(BaseModel):
@@ -160,6 +172,12 @@ class CaseRef(BaseModel):
                                                      "today, for whoever judges its dates")
     was_acting: bool = Field(default=False, description="an earlier run was acting on it (cut off, or the business "
                                                         "did not answer): its action may already be done")
+
+    @property
+    def order(self) -> str:
+        """its order, once it is known: triage asks for it before a case is opened."""
+        assert self.order_id is not None
+        return self.order_id
 
 
 class Lease(BaseModel):
@@ -190,7 +208,7 @@ class Finding(BaseModel):
                                                                     "returned them (never a model's words)")
 
 
-# c12
+# coupons
 
 
 class PromotionFinding(BaseModel):
@@ -221,7 +239,7 @@ class PromotionFinding(BaseModel):
         return self.outcome in ("applied_too_little", "wrongly_rejected")
 
 
-# c16
+# the policy's text
 
 
 class PolicySection(BaseModel):
@@ -236,83 +254,23 @@ class PolicySection(BaseModel):
         return f"{self.policy_id}@{self.version}"
 
 
-# c5, c6, c7: the plan, its checks, and what each check did
-
-
-class TaskParams(BaseModel):
-    """the only params a check can be given. fixed fields, not a free map: gemini's answer schema refuses a map."""
-
-    order_id: str | None = None
-    code: str | None = None
-
-
-class TaskSpec(BaseModel):
-    """one check as the case lead writes it. the validator decides whether it runs; the model never sets an order
-    id or a code of its own (they come from the issue)."""
-
-    task_id: str = Field(pattern=r"^t\d{1,2}$")  # no examples=: gemini's answer schema refuses the key
-    capability: str = Field(max_length=40)
-    params: TaskParams = Field(default_factory=TaskParams)
-    depends_on: list[str] = Field(default_factory=list, max_length=12)
-    reason: str = Field(default="", max_length=200)
-    expects: str = Field(default="", max_length=200, description="what the check should show if the claim is true")
-
-
-class PlanV1(BaseModel):
-    """what the case lead answers: checks to add to the minimum plan, and when it would stop."""
-
-    tasks: list[TaskSpec] = Field(default_factory=list, max_length=24)
-    stop_condition: str = Field(default="", max_length=300)
-    rationale_summary: str = Field(default="", max_length=500)
+# the plan, its checks, and what each check did
 
 
 class Task(BaseModel):
-    """a check the validator let through. it runs once, after the checks it depends on (the task
-    envelope: who asked for it and how deep in a chain of requests it sits)."""
+    """one check of a case's plan. it runs once, after the checks it waits for."""
 
     task_id: str
     capability: str
     params: dict[str, str]
-    depends_on: list[str]
-    mandatory: bool
-    reason: str = ""
-    expects: str = ""
-    requested_by: str = "case_lead"  # minimum, case_lead, replan, or the id of the check that asked for it
-    depth: int = 1                   # 1 for the plan's checks; a check asked for by another is one deeper
-
-    @property
-    def dedupe_key(self) -> str:
-        return self.capability + ":" + ",".join(f"{k}={v}" for k, v in sorted(self.params.items()))
-
-
-class InfoRequest(BaseModel):
-    """a check asking for another check (info_requests). it never starts one itself: the validator
-    decides, and the params come from the issue, as for every check."""
-
-    capability: str = Field(max_length=40)
-    reason: str = Field(default="", max_length=200)
-
-
-class CheckResult(BaseModel):
-    """what a check returns: its findings, and any other checks it asks for."""
-
-    findings: list[Finding] = []
-    info_requests: list[InfoRequest] = []
+    depends_on: list[str] = []
 
 
 class Plan(BaseModel):
-    """the validated plan for one case: the checks that run, the ones refused and why, and the minimum checks that
-    cannot run (then the case does not run a plan at all)."""
+    """the checks one case gets, or why they cannot all run (then none does, and the case waits for a person)."""
 
-    source: Literal["planner", "minimum"] = Field(description="planner: the case lead's plan was used; minimum: only the "
-                                                              "minimum checks")
     tasks: list[Task] = []
-    dropped: list[tuple[str, str]] = Field(default_factory=list, description="(task or capability, why)")
-    missing: list[str] = Field(default_factory=list, description="minimum checks that cannot run")
-    stop_condition: str = ""
-    note: str = Field(default="", description="why the case lead's plan was not used, or that it came from the "
-                                              "fallback model")
-    replans: int = Field(default=0, description="how many times the case lead revised the plan")
+    missing: list[str] = Field(default_factory=list, description="the checks that cannot run, each with its reason")
 
     @property
     def runnable(self) -> bool:
@@ -321,39 +279,33 @@ class Plan(BaseModel):
 
 class TaskOutcome(BaseModel):
     """what became of one check: done (with its findings), error, timeout (no answer within its time), blocked (a
-    check it needs did not finish), not_run (the case ran out of its budget) or cancelled (the stop condition was met
-    first; never a minimum check). none is dropped silently."""
+    check it needs did not finish) or not_run (the case ran out of its budget). none is dropped silently."""
 
     task_id: str
-    status: Literal["done", "error", "timeout", "blocked", "not_run", "cancelled"]
+    status: Literal["done", "error", "timeout", "blocked", "not_run"]
     findings: list[Finding] = []
-    info_requests: list[InfoRequest] = []
     error: str | None = None
     attempts: int = 0
     posted: bool = False
 
 
-# c17
+# the fact sheet
 
 
 class FactSheet(BaseModel):
-    """what the evidence reconciler makes of the case board: facts each citing findings and the
-    evidence behind them, the status of each part of the claim, contradictions, gaps, the follow-ups it asked for,
-    and its verdict. the deciding steps read only this."""
+    """what the evidence reconciler makes of the case board: the facts, each with the findings and the proof behind
+    it, the status of each part of the claim, contradictions, gaps, and its verdict. the deciding steps read only
+    this."""
 
     case_id: str
-    round: int = Field(ge=1, description="1 after the first checks, 2 after the follow-ups")
     verdict: Literal["sufficient", "sufficient_with_uncertainty", "insufficient_escalate"]
-    source: Literal["reconciler", "code"] = Field(description="code: no model answered; a person decides")
     facts: list[dict[str, Any]] = []           # statement, finding_ids, evidence_refs
     claims: list[dict[str, Any]] = []          # about, sku, status, finding_ids
     contradictions: list[dict[str, Any]] = []  # finding_ids (two), why: records that disagree (a person looks)
-    settled: list[dict[str, Any]] = []         # finding_ids, why, rule, kept: settled by the who-wins rules (§4.5)
+    settled: list[dict[str, Any]] = []         # finding_ids, why, rule, kept: settled by the who-wins rules
     gaps: list[str] = []
-    follow_ups: list[str] = []
-    cross_checks: list[dict[str, Any]] = []    # what code read from the findings together
-    note: str = ""                             # why the verdict was changed, or why no model answered
-    dropped: list[str] = []                    # what the model said that had no proof on the board
+    cross_checks: list[dict[str, Any]] = []    # what the findings say together, one row per signal
+    note: str = ""                             # why a person has to look
 
 
 # replies
@@ -377,7 +329,7 @@ class Reply(BaseModel):
     meta: dict[str, Any] = Field(default_factory=dict)
 
 
-# deciding and acting (c18, c19, c21, c22)
+# deciding and acting
 
 RefundType = Literal["refund_to_source", "wallet_credit"]
 
@@ -390,7 +342,7 @@ class ProposedPart(BaseModel):
 
 
 class Proposal(BaseModel):
-    """c19: how the remedies the rules allow are paid, and what to tell the customer. the amounts are the rules'."""
+    """how the remedies the rules allow are paid, and what to tell the customer. the amounts are the rules'."""
 
     kind: Literal["refund", "cancel"]
     destination: RefundType
@@ -405,7 +357,7 @@ class Proposal(BaseModel):
 
 
 class ReviewRound(BaseModel):
-    """one answer of the independent reviewer (c20), as the fences read it."""
+    """one answer of the independent reviewer, as the fences read it."""
 
     verdict: Literal["approve", "revise", "escalate", "no_answer"]
     reasons: list[dict[str, str]] = []   # kind, about (R1.. a part, P1.. a point), why
@@ -414,7 +366,7 @@ class ReviewRound(BaseModel):
 
 
 class Review(BaseModel):
-    """c20: why the case was reviewed, each round, and what came of it. the reviewer never pays less on its own: a
+    """why the case was reviewed, each round, and what came of it. the reviewer never pays less on its own: a
     reason against a part or an amount sends the case to a person; it can only strike an untrue point of the
     explanation, and then looks once more (one revise round, then a person)."""
 
@@ -426,8 +378,8 @@ class Review(BaseModel):
 
 
 class Decision(BaseModel):
-    """what the rules allow (c18), how the case goes (c21), when support may act alone the proposal (c19), and on a
-    case the reviewer checks, its review (c20). route review is the step between: decided once the review is in."""
+    """what the rules allow, how the case goes, when support may act alone the proposal, and on a
+    case the reviewer checks, its review. route review is the step between: decided once the review is in."""
 
     route: Literal["auto", "review", "person", "nothing_owed", "already_refunded"]
     why: list[str] = []
@@ -494,19 +446,18 @@ class RunState(TypedDict, total=False):
     finding: PromotionFinding | None
     policy: list[PolicySection] | None
     piece: Reply | None
-    plan: Plan | None                 # the plan of the case being worked (c5, c6)
+    plan: Plan | None                 # the plan of the case being worked
     plan_started: float | None        # when the plan started, on the monotonic clock: the case's time budget
     plan_usage: tuple[int, int] | None  # model calls and tokens used before the plan: its model budget starts there
-    follow_ups: list[str] | None      # what the evidence reconciler still needs once the checks are done (c5 revises)
-    fact_sheet: FactSheet | None      # the reconciler's latest sheet for the case being worked (c17)
-    decision: Decision | None         # what the rules allow and how the case goes (c18, c19, c21)
+    fact_sheet: FactSheet | None      # the reconciler's sheet for the case being worked
+    decision: Decision | None         # what the rules allow and how the case goes
     unconfirmed: dict | None          # the action the business did not confirm (operation, key, body, parts)
     acted: dict | None                # the action the business answered (operation, key, body, parts, made)
     # what the run adds up
     pieces: Annotated[list[Reply], add_pieces]
     worked: Annotated[list[Problem], add_problems]  # the chat's problems this run worked or left, in order
     boards: Annotated[dict[str, list[Finding]], add_to_boards]
-    outcomes: Annotated[dict[str, TaskOutcome], add_outcomes]   # keys: "<case id>/<check id>" (c7)
+    outcomes: Annotated[dict[str, TaskOutcome], add_outcomes]   # keys: "<case id>/<check id>"
     # cases this run handed to a person: the chat service opens their tickets once the run is done (ticket_graph),
     # outside this graph, so a paused case never pauses the chat's own run
     handovers: Annotated[list[dict], add_handovers]

@@ -1,9 +1,12 @@
 """connection settings, read from the environment (see example.env)."""
 
 import os
+from typing import Any
 
 import psycopg
 from psycopg.conninfo import make_conninfo
+
+Conn = psycopg.Connection[dict[str, Any]]  # a connection whose rows come as dicts (row_factory=dict_row)
 
 ROLES = {
     "backend": ("hm_backend", "HM_BACKEND_PASSWORD"),
@@ -40,5 +43,12 @@ def conninfo(role: str = "admin", dbname: str | None = None) -> str:
     )
 
 
-def connect(role: str = "admin", dbname: str | None = None, **kwargs) -> psycopg.Connection:
+def found(row: dict[str, Any] | None) -> dict[str, Any]:
+    """the row of a query that always has one (a count, a returning, a row this same transaction holds)."""
+    if row is None:
+        raise LookupError("a query that always has a row gave none")
+    return row
+
+
+def connect(role: str = "admin", dbname: str | None = None, **kwargs) -> psycopg.Connection[Any]:
     return psycopg.connect(conninfo(role, dbname), **kwargs)

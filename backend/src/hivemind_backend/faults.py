@@ -112,7 +112,7 @@ def clear_fault() -> FaultState:
 
 
 async def _read_body(receive: Receive) -> bytes:
-    chunks = []
+    chunks: list[bytes] = []
     while True:
         message = await receive()
         if message["type"] != "http.request":
@@ -154,9 +154,9 @@ class FaultMiddleware:
             await self.app(scope, receive, send)
             return
         if kind in ("busy", "down"):
-            body = {"type": "/problems/unavailable", "title": "the business is unavailable", "status": 503,
-                    "instance": scope["path"]}
-            await JSONResponse(body, status_code=503, media_type="application/problem+json")(scope, receive, send)
+            problem = {"type": "/problems/unavailable", "title": "the business is unavailable", "status": 503,
+                       "instance": scope["path"]}
+            await JSONResponse(problem, status_code=503, media_type="application/problem+json")(scope, receive, send)
             return
         if kind == "no_answer":
             await self._drop(scope, hold_s)

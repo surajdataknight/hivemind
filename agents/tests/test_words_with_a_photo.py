@@ -9,7 +9,7 @@ from hivemind_agents import replies
 from hivemind_agents.capabilities import intake
 from hivemind_agents.contracts import ChatState, Turn
 from hivemind_agents.llm import QuotaUsedUp
-from scripted import NO_EXTRA_CHECKS, calls_of, careful_sheet, draft, issue, photo_reader
+from scripted import calls_of, draft, issue, photo_reader
 from test_tickets_in_the_graph import ticket_of
 
 QUALITY, MISSING = "quality", "item_missing_or_wrong"
@@ -162,8 +162,7 @@ def reads(model, test_db):
     model.photo_reader = photo_reader(test_db)
 
     def script(*drafts):
-        model.intakes[:] = [*drafts, *[NO_EXTRA_CHECKS] * 3]
-        model.reconciles[:] = [careful_sheet] * 4
+        model.intakes[:] = [*drafts]
     return script
 
 

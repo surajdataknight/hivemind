@@ -20,7 +20,7 @@ select p.case_id, p.case_type, p.order_id, p.customer_id, p.conversation_id, p.f
        exists (select 1 from agent.case_leases l where l.case_id = p.case_id and l.expires_at > now()) as running,
        (select count(*) from agent.findings f where f.case_id = p.case_id) as findings,
        (select s.verdict from agent.fact_sheets s where s.case_id = p.case_id
-         order by s.fence desc, s.round desc limit 1) as verdict
+         order by s.fence desc limit 1) as verdict
 from (select distinct on (case_id) * from agent.case_plans order by case_id, fence desc) p
 order by p.updated_at desc
 limit %s
@@ -73,8 +73,8 @@ class PanelReader:
                 "select finding_id, task_id, capability, type, claim, evidence_refs, confidence, confidence_basis, "
                 "facts, fence, created_at from agent.findings where case_id = %s order by seq", (case_id,)).fetchall()
             sheets = conn.execute(
-                "select fence, round, verdict, sheet, created_at from agent.fact_sheets where case_id = %s "
-                "order by fence, round", (case_id,)).fetchall()
+                "select fence, verdict, sheet, created_at from agent.fact_sheets where case_id = %s order by fence",
+                (case_id,)).fetchall()
             reads = conn.execute(
                 "select evidence_id, tool, created_at from agent.evidence_ledger where case_id = %s "
                 "order by created_at", (case_id,)).fetchall()

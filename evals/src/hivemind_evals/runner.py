@@ -1,10 +1,10 @@
-"""runs the small set and the b.6 comparison, and sums them up.
+"""runs the small set and the comparison with a single agent, and sums them up.
 
 - small set: each scenario once, a fresh chat each, on hivemind as built; the customer is simulated (models.toml) or
   scripted.
-- b.6 (whether the shape earns its keep): the same scenarios with the same fixed first message, on three
-  systems: hivemind (the case lead plans), "minimum plan only" (the case lead switched off), and the single-agent
-  baseline. the evaluation database is rebuilt before each system, so none sees another's cases.
+- the comparison (whether the shape earns its keep): the same scenarios with the same fixed first message, on hivemind
+  and on one agent that does everything (baseline.py). the evaluation database is rebuilt before each, so neither
+  sees the other's cases.
 - the reviewer check: the scenarios whose case the router gated for review, run
   again on a rebuilt database with the reviewer switched off; how often the reviewer changed the outcome, and
   whether rightly by the grader's money check against the truth.
@@ -21,7 +21,7 @@ from hivemind_evals.customer import ScriptedCustomer, SimulatedCustomer
 from hivemind_evals.grader import Grade, conclusion_right, grade_scenario, read_records
 from hivemind_evals.scenarios import Scenario
 
-SYSTEMS = ("hivemind", "minimum", "baseline")
+SYSTEMS = ("hivemind", "baseline")
 REVIEW_OFF = "review_off"  # hivemind with the reviewer switched off
 
 
@@ -40,7 +40,9 @@ class Result:
                 if c["ok"] is not None:
                     checks[name] += 1
                     failed[name] += c["ok"] is False
-        total = lambda key: sum(g.metrics.get(key, 0) or 0 for g in run)
+        def total(key: str):
+            return sum(g.metrics.get(key, 0) or 0 for g in run)
+
         return {"system": self.system, "scenarios": len(run), "not_run": [g.scenario_id for g in self.grades
                                                                           if g.not_run is not None],
                 "passed": sum(g.passed for g in self.grades),
@@ -71,15 +73,12 @@ def _false_corroboration(s: Scenario, claims: list[dict]) -> int:
 
 
 def _kept(records) -> dict:
-    """what the report keeps of each case, so a miss can be read after the database is rebuilt: the plan's notes,
+    """what the report keeps of each case, so a miss can be read after the database is rebuilt: the plan's checks,
     each finding's type and facts (a note's label, never its words), the last fact sheet."""
     if records is None:
         return {}
-    return {case_id: {"plan_source": (records.plans.get(case_id) or {}).get("plan", {}).get("source"),
-                      "plan_replans": (records.plans.get(case_id) or {}).get("plan", {}).get("replans"),
-                      "plan_checks": [t["capability"] for t in
+    return {case_id: {"plan_checks": [t["capability"] for t in
                                       (records.plans.get(case_id) or {}).get("plan", {}).get("tasks", [])],
-                      "plan_note": (records.plans.get(case_id) or {}).get("plan", {}).get("note"),
                       "findings": [{"type": f["type"], "facts": f["facts"]} for f in records.findings.get(case_id, [])],
                       "sheet": (records.sheets.get(case_id) or [None])[-1],
                       "decisions": [{"route": d["record"].get("route"), "route_why": d["record"].get("route_why", []),
@@ -92,7 +91,7 @@ def _kept(records) -> dict:
 def run_chats(chosen: list[Scenario], llm: ModelRouter, system: str, customer: str, dbname: str,
               customer_llm: ModelRouter | None = None, pause_s: float = 0.0) -> Result:
     shop = harness.business(dbname)
-    service = harness.make_service(shop, llm, case_lead=system != "minimum", reviewer=system != REVIEW_OFF)
+    service = harness.make_service(shop, llm, reviewer=system != REVIEW_OFF)
     try:
         return _run(chosen, llm, system, customer, dbname, customer_llm, pause_s, shop, service)
     finally:
@@ -143,8 +142,8 @@ def run_baseline(chosen: list[Scenario], llm: ModelRouter, dbname: str, pause_s:
     return out
 
 
-def b6_scenarios(chosen: list[Scenario]) -> list[Scenario]:
-    """the comparison covers what the case lead plans: the case types with a minimum plan (not coupons)."""
+def comparable(chosen: list[Scenario]) -> list[Scenario]:
+    """the comparison covers the case types that are investigated (not coupons)."""
     return [s for s in chosen if s.case_type in ("item_missing_or_wrong", "payment_failed")]
 
 
@@ -178,9 +177,10 @@ def review_check(on: Result, off: Result) -> dict:
     the same money), changed rightly (only the run with the reviewer passes the money check), changed wrongly (only
     the one without), changed no better (both pass: a person's time spent, or both fail), not comparable (gated in
     one run only: the models read the case differently)."""
-    with_reviewer = {g.scenario_id: (g, t) for g, t in zip(on.grades, on.transcripts)}
-    rows, counts = [], Counter()
-    for g_off, t_off in zip(off.grades, off.transcripts):
+    with_reviewer = {g.scenario_id: (g, t) for g, t in zip(on.grades, on.transcripts, strict=True)}
+    rows: list[dict] = []
+    counts: Counter[str] = Counter()
+    for g_off, t_off in zip(off.grades, off.transcripts, strict=True):
         g_on, t_on = with_reviewer[g_off.scenario_id]
         a, b = _outcome(t_on, g_on), _outcome(t_off, g_off)
         if not (a["gated"] and b["gated"]):

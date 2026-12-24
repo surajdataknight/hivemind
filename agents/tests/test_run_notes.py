@@ -7,7 +7,7 @@ import pytest
 
 from hivemind_agents import llm as llm_module, tracing
 from hivemind_agents.llm import LLMUnavailable
-from scripted import NO_EXTRA_CHECKS, draft, issue
+from scripted import draft, issue
 from test_llm import BIG, FALLBACK, LITE, Answer, Flaky, busy, chain_router, used_up
 
 
@@ -16,13 +16,13 @@ def test_two_models_stopping_inside_one_call_are_both_noted_in_fixed_words():
     r, _ = chain_router(provider)
     tracer = r._tracer
     with tracer.run("conv", "cust", "hi") as run:
-        with tracer.capability("case_lead", uses_llm=True):
-            assert r.structured("case_lead", "s", "p", Answer).ok
+        with tracer.capability("big_job", uses_llm=True):
+            assert r.structured("big_job", "s", "p", Answer).ok
         notes = tracer.notes.current()
     (call,) = notes["calls"]
-    assert (call["job"], call["model"]) == ("case_lead", LITE[0])
+    assert (call["job"], call["model"]) == ("big_job", LITE[0])
     assert call["moves"] == [[BIG, "used up"], [FALLBACK, "busy"]]  # never the provider's own words
-    assert [p[0] for p in notes["parts"]] == ["case_lead"] and notes["parts"][0][2] is not None
+    assert [p[0] for p in notes["parts"]] == ["big_job"] and notes["parts"][0][2] is not None
     assert tracer.notes.ran(run.get_span_context().trace_id) is None  # dropped when the run ends
 
 
@@ -70,7 +70,6 @@ def test_an_answer_keeps_how_its_message_ran_and_the_customer_never_sees_it(chat
     fault = data.fault("missing_item", "store_miss")
     model.intakes.append(draft(issues=[issue("item_missing_or_wrong", order_id=fault["order_id"], items=["butter"])],
                                sentiment="negative"))
-    model.intakes.append(NO_EXTRA_CHECKS)
     chat = chat_as(fault["customer_id"])
     done = chat.say(f"Butter was missing from my order {fault['order_id']}.")
     meta = chat.stored()[-1]["meta"]

@@ -6,7 +6,7 @@ communicator replaces only its own part. a reply of one part is sent exactly as 
 `done`.
 """
 
-from typing import Callable
+from collections.abc import Callable
 
 from hivemind_agents.replies import PART_BREAK
 

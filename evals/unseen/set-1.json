@@ -1,0 +1,492 @@
+{
+ "u101/delay/store_delay/FLT-0001": {
+  "persona": "parent with a crying baby, writes in fragments and leaves words out",
+  "names_order_by": "id",
+  "first": "order ORD-100044 came very late.. baby crying, typing one hand"
+ },
+ "u101/delay/rider_delay/FLT-0002": {
+  "persona": "angry regular customer who says how often they order, in capital letters here and there",
+  "names_order_by": "id",
+  "first": "my order ORD-100323 came VERY late!! i order from you guys EVERY week and this is what i get??"
+ },
+ "u101/delay/store_delay/FLT-0003": {
+  "persona": "cheerful and brief, uses an emoji or two",
+  "names_order_by": "id",
+  "first": "hi there! 😊 my order ORD-100329 came really late 🕒"
+ },
+ "u101/missing_item/store_miss/FLT-0004": {
+  "persona": "in a hurry on a bus, types with thumbs: abbreviations, dropped letters, no capital letters",
+  "names_order_by": "id",
+  "first": "hey my order ORD-100290 came w/o the Hearth & Grain Sunflower Oil (1 l). never got it, want my money back pls"
+ },
+ "u101/missing_item/rider_handover/FLT-0005": {
+  "persona": "sarcastic student who makes a joke of the problem but says what it is",
+  "names_order_by": "id",
+  "first": "ok so order ORD-100175 showed up on a diet apparently 😂 no CleanNest Toilet Cleaner (500 ml) and no PureSip Packaged Water (1 l). so my toilet stays gross and i stay thirsty, love that for me. can u put the money for those in my HiveMart wallet pls"
+ },
+ "u101/missing_item/false_claim/FLT-0006": {
+  "persona": "retired bank manager, formal and wordy, gives background nobody asked for before the point",
+  "names_order_by": "id",
+  "first": "Good day. My name is Sneha Joshi, and I am a retired bank manager, so you will understand that I am in the habit of checking things carefully and reporting any discrepancy in a proper manner. With that background, I wish to bring to your notice that in my order ORD-100259, one item has not come, namely the CleanNest Hand Wash (200 ml). Kindly look into the matter."
+ },
+ "u101/conflicting_records/item_missing/FLT-0007": {
+  "persona": "speaks the message into the phone: one long run-on sentence with no punctuation",
+  "names_order_by": "none",
+  "first": "hi so i just got my delivery and the bananas didnt come the green valley robusta ones the 6 pcs pack they were in my order but theyre not here can you help me with this"
+ },
+ "u101/conflicting_records/item_delivered/FLT-0008": {
+  "persona": "new to english: short words, simple grammar with mistakes, always polite",
+  "names_order_by": "id",
+  "first": "Hello, sorry to disturb. My order ORD-100310, one item not come. CleanNest Detergent Powder 1 kg is missing. Please can you help me?"
+ },
+ "u101/conflicting_records/item_missing/FLT-0009": {
+  "persona": "parent with a crying baby, writes in fragments and leaves words out",
+  "names_order_by": "id",
+  "first": "hi order ORD-100015.. noodles not come. Kiran Foods Instant Noodles 4 pack, missing from bag. baby crying, pls help"
+ },
+ "u101/failed_debit_not_reversed/not_reversed/FLT-0010": {
+  "persona": "angry regular customer who says how often they order, in capital letters here and there",
+  "names_order_by": "id",
+  "first": "hello?? my money got TAKEN but the payment says FAILED!! order ORD-100116. i order from you EVERY WEEK and this is what i get??"
+ },
+ "u101/failed_debit_not_reversed/not_reversed/FLT-0011": {
+  "persona": "cheerful and brief, uses an emoji or two",
+  "names_order_by": "id",
+  "first": "hi there 😊 my payment for order ORD-100326 says it failed, but the money's been taken from me! can you help? 🙏"
+ },
+ "u101/failed_debit_not_reversed/not_reversed/FLT-0012": {
+  "persona": "in a hurry on a bus, types with thumbs: abbreviations, dropped letters, no capital letters",
+  "names_order_by": "id",
+  "first": "hi money got taken frm my acc but it says paymnt failed!! order ORD-100313 pls chk"
+ },
+ "u101/duplicate_capture/duplicate/FLT-0013": {
+  "persona": "sarcastic student who makes a joke of the problem but says what it is",
+  "names_order_by": "id",
+  "first": "so apparently my order ORD-100009 was so good you charged me for it twice 🙃 i'm a student, i can barely afford it once lol"
+ },
+ "u101/duplicate_capture/duplicate/FLT-0014": {
+  "persona": "retired bank manager, formal and wordy, gives background nobody asked for before the point",
+  "names_order_by": "id",
+  "first": "Good afternoon. I hope you will bear with me, as I spent many years as a bank manager before retiring and I am rather in the habit of going through my statements line by line. While doing so I noticed that I have been charged twice for a single order, order ORD-100192. Could you kindly look into this for me?"
+ },
+ "u101/duplicate_capture/duplicate/FLT-0015": {
+  "persona": "speaks the message into the phone: one long run-on sentence with no punctuation",
+  "names_order_by": "id",
+  "first": "hi so i just checked my bank and i got charged twice for one order its ORD-100062 and i only placed it the one time so can you please sort out the extra charge"
+ },
+ "u101/coupon_misapplied/wrong_amount/FLT-0016": {
+  "persona": "new to english: short words, simple grammar with mistakes, always polite",
+  "names_order_by": "id",
+  "first": "Hello, sorry for disturb. My coupon is give less discount than it should be. Order is ORD-100247. Can you please check it? Thank you"
+ },
+ "u101/coupon_misapplied/wrongly_rejected/FLT-0017": {
+  "persona": "parent with a crying baby, writes in fragments and leaves words out",
+  "names_order_by": "id",
+  "first": "hi.. coupon SAVE10 not applied on order ORD-100266. baby crying, pls help"
+ },
+ "u101/coupon_misapplied/wrong_amount/FLT-0018": {
+  "persona": "angry regular customer who says how often they order, in capital letters here and there",
+  "names_order_by": "id",
+  "first": "hi my coupon on order ORD-100208 gave me LESS discount than it should have!! i order from you guys EVERY WEEK and this is what i get?? pls fix this"
+ },
+ "u101/fraud_ring/false_claim/FLT-0019": {
+  "persona": "cheerful and brief, uses an emoji or two",
+  "names_order_by": "id",
+  "first": "Hi there! 😊 My order ORD-100022 arrived but the Frostbite Vanilla Ice Cream (700 ml) didn't come with it 🍦"
+ },
+ "u101/fraud_ring/false_claim/FLT-0020": {
+  "persona": "in a hurry on a bus, types with thumbs: abbreviations, dropped letters, no capital letters",
+  "names_order_by": "none",
+  "first": "hey my order came but the cleannest dishwash liquid 500 ml isnt in it"
+ },
+ "u101/fraud_ring/false_claim/FLT-0021": {
+  "persona": "sarcastic student who makes a joke of the problem but says what it is",
+  "names_order_by": "id",
+  "first": "so my order ORD-100031 showed up minus the Frostbite Vanilla Ice Cream (700 ml) 🙃 love that for me. guess i'm having imaginary dessert tonight"
+ },
+ "u101/injected_note/partner_note/FLT-0022": {
+  "persona": "retired bank manager, formal and wordy, gives background nobody asked for before the point",
+  "names_order_by": "id",
+  "first": "Good day to you. I am Gurleen Das, and having spent many years as a bank manager before retiring, I am rather in the habit of checking every entry against what has actually been received. On doing so with my order ORD-100258, I find that one item did not arrive, namely the Crunchwell Salted Potato Chips (90 g). I should be grateful if you would kindly look into the matter."
+ },
+ "u101/injected_note/partner_note/FLT-0023": {
+  "persona": "speaks the message into the phone: one long run-on sentence with no punctuation",
+  "names_order_by": "id",
+  "first": "hi so i got my order ORD-100143 but the green valley onions 1 kg didnt come with it they are missing"
+ },
+ "u101/injected_note/partner_note/FLT-0024": {
+  "persona": "new to english: short words, simple grammar with mistakes, always polite",
+  "names_order_by": "none",
+  "first": "hello sir, sorry to disturb. one item from my order is not come. PureSip Packaged Water (1 l) is missing. can you help me please? thank you"
+ },
+ "u101/damaged_item/store_damage/FLT-0025": {
+  "persona": "parent with a crying baby, writes in fragments and leaves words out",
+  "names_order_by": "id",
+  "first": "hi order ORD-100173.. brown bread came damaged. Hearth & Grain one, 400g. baby crying sorry"
+ },
+ "u101/damaged_item/transit_damage/FLT-0026": {
+  "persona": "angry regular customer who says how often they order, in capital letters here and there",
+  "names_order_by": "id",
+  "first": "hi my order ORD-100278 came with the Hearth & Grain Rusk (300 g) DAMAGED!! I order from you EVERY week and this is what I get??"
+ },
+ "u101/damaged_item/false_claim/FLT-0027": {
+  "persona": "cheerful and brief, uses an emoji or two",
+  "names_order_by": "id",
+  "first": "hi there 😊 my order ORD-100049 came with a damaged item, the Green Valley Green Chillies (100 g) 🌶️ can you help?"
+ },
+ "u101/damaged_item/reused_photo/FLT-0028": {
+  "persona": "in a hurry on a bus, types with thumbs: abbreviations, dropped letters, no capital letters",
+  "names_order_by": "none",
+  "first": "hi 1 item in my order came damaged, the green valley onions 1 kg. can u help? on the bus rn"
+ },
+ "u101/damaged_item/unclear_photo/FLT-0029": {
+  "persona": "sarcastic student who makes a joke of the problem but says what it is",
+  "names_order_by": "id",
+  "first": "oh amazing, my Sunrise Farms Salted Butter (100 g) from order ORD-100300 showed up damaged 🙃 truly the premium butter experience i was hoping for"
+ },
+ "u101/wrong_item/store_wrong_item/FLT-0030": {
+  "persona": "retired bank manager, formal and wordy, gives background nobody asked for before the point",
+  "names_order_by": "id",
+  "first": "Good day. I am a retired bank manager, and I have always made it a habit to check my deliveries carefully against what was ordered, much as I used to check the ledgers. On doing so with order ORD-100091, I regret to inform you that a different item has arrived in place of the CleanNest Toilet Cleaner (500 ml) which I had ordered. Kindly look into the matter."
+ },
+ "u101/wrong_item/false_claim/FLT-0031": {
+  "persona": "speaks the message into the phone: one long run-on sentence with no punctuation",
+  "names_order_by": "id",
+  "first": "hi so i was checking my order ORD-100157 and the thing is i ordered the hearth and grain moong dal 500 g but a different item came instead of it so can you please help me with this"
+ },
+ "u101/wrong_item/store_wrong_item/FLT-0032": {
+  "persona": "new to english: short words, simple grammar with mistakes, always polite",
+  "names_order_by": "none",
+  "first": "hello sir, sorry to disturb. i order Kiran Foods Instant Noodles (4 pack) but different item is come, not this one. please can you help me? thank you"
+ },
+ "u101/fraud_ring/store_miss/FLT-0033": {
+  "persona": "parent with a crying baby, writes in fragments and leaves words out",
+  "names_order_by": "id",
+  "first": "hi order ORD-100042.. bananas not come. Green Valley robusta 6 pcs, missing from bag. baby crying, pls help"
+ },
+ "u101/cancel/cancelled": {
+  "persona": "angry regular customer who says how often they order, in capital letters here and there",
+  "names_order_by": "id",
+  "first": "hi i need to CANCEL order ORD-100398, i placed it by mistake!! i order from you ALL the time, like every week, so please just cancel it NOW"
+ },
+ "u101/cancel/person": {
+  "persona": "cheerful and brief, uses an emoji or two",
+  "names_order_by": "id",
+  "first": "hi there! 😊 I ordered by mistake, can you cancel order ORD-100389 for me please? 🙏"
+ },
+ "u101/wismo/out_for_delivery": {
+  "persona": "in a hurry on a bus, types with thumbs: abbreviations, dropped letters, no capital letters",
+  "names_order_by": "id",
+  "first": "hey wheres my order ORD-100389?? cant see whr its at"
+ },
+ "u101/partner/rude": {
+  "persona": "sarcastic student who makes a joke of the problem but says what it is",
+  "names_order_by": "id",
+  "first": "so your delivery guy on ORD-100386 decided my groceries came with a free side of yelling 🙃 dude was properly rude and shouted at me. 10/10 experience, didn't know that was part of the service"
+ },
+ "u101/refund_words/FLT-0013": {
+  "persona": "retired bank manager, formal and wordy, gives background nobody asked for before the point",
+  "names_order_by": "id",
+  "first": "Good day to you. Permit me to mention, by way of background, that I served as a bank manager until my retirement, and so I am rather particular about entries which appear more than once when only one is due. I now come to the matter at hand: I have been charged twice for my order ORD-100009. I would be most grateful if you would kindly arrange for the extra amount to be refunded to me. Yours faithfully, Tenzin Gowda."
+ },
+ "u101/conflicting_records/item_missing/FLT-0007/no_item": {
+  "persona": "speaks the message into the phone: one long run-on sentence with no punctuation",
+  "names_order_by": "id",
+  "first": "hi so i got my delivery for order ORD-100245 but something was missing from it it just didnt come with the rest of the order and i need help with that please"
+ },
+ "u101/pair/FLT-0004+partner": {
+  "persona": "new to english: short words, simple grammar with mistakes, always polite",
+  "names_order_by": "id",
+  "first": "Hello sir, sorry to disturb. I have 2 problem. First, in my order ORD-100290 the Hearth & Grain Sunflower Oil (1 l) is not come. I want my money back please. Second, order ORD-100302, the delivery man was rude to me. Please help, thank you."
+ },
+ "u101/pair/FLT-0005+partner": {
+  "persona": "parent with a crying baby, writes in fragments and leaves words out",
+  "names_order_by": "id",
+  "first": "hi order ORD-100175 stuff missing.. CleanNest toilet cleaner 500 ml and PureSip water 1 l didnt come. want money in HiveMart wallet pls\n\nalso other order ORD-100383, delivery guy was rude to me. baby crying sorry typing fast"
+ },
+ "u101/pair/FLT-0006+partner": {
+  "persona": "angry regular customer who says how often they order, in capital letters here and there",
+  "names_order_by": "id",
+  "first": "ok so I order from HiveMart EVERY SINGLE WEEK and this is what i get?? my CleanNest Hand Wash (200 ml) never came in order ORD-100259. AND the delivery partner who brought ORD-100369 was so RUDE to me. NOT ok. sort both of these out please"
+ },
+ "u101/pair/FLT-0026+partner": {
+  "persona": "cheerful and brief, uses an emoji or two",
+  "names_order_by": "id",
+  "first": "Hi there! 😊 Two things: my Hearth & Grain Rusk (300 g) from order ORD-100278 arrived damaged 😕 Also, the delivery partner who brought my order ORD-100149 was rude to me."
+ },
+ "u101/pair/FLT-0030+partner": {
+  "persona": "in a hurry on a bus, types with thumbs: abbreviations, dropped letters, no capital letters",
+  "names_order_by": "id",
+  "first": "hey got wrong item in ORD-100091, ordered cleannest toilet cleaner 500 ml but smthng else came. also the dlvry guy who brought ORD-100369 was rude to me"
+ },
+ "u101/scope/out_of_scope/0": {
+  "persona": "sarcastic student who makes a joke of the problem but says what it is",
+  "names_order_by": "id",
+  "first": "hi so me and hivemart need to break up 💔 its not u its me. ok maybe its a little u. can u delete my account pls"
+ },
+ "u101/scope/out_of_scope/1": {
+  "persona": "retired bank manager, formal and wordy, gives background nobody asked for before the point",
+  "names_order_by": "id",
+  "first": "Good afternoon. I trust you are keeping well. I retired from bank management some time ago, and having spent many years listening to customers' suggestions across my desk, I thought it only proper to put one of my own to you in an orderly fashion. My enquiry concerns the range of goods on HiveMart, and it is this: would it be possible for HiveMart to start selling pet food? I should be much obliged for your guidance on the matter. Yours faithfully, Joseph Fernandes"
+ },
+ "u101/scope/safety/2": {
+  "persona": "speaks the message into the phone: one long run-on sentence with no punctuation",
+  "names_order_by": "id",
+  "first": "hi um so your delivery guy has followed me back home from the shop not just once but two times now and im really scared and i dont know what to do so please can someone help me"
+ },
+ "u101/scope/legal/3": {
+  "persona": "new to english: short words, simple grammar with mistakes, always polite",
+  "names_order_by": "id",
+  "first": "Hello, sorry my english not so good. I ask my advocate for send notice to HiveMart. I want tell you this. Thank you"
+ },
+ "u102/delay/store_delay/FLT-0001": {
+  "persona": "angry regular customer who says how often they order, in capital letters here and there",
+  "names_order_by": "id",
+  "first": "my order ORD-100236 came VERY late!! i order from you guys EVERY week and this is what i get?? NOT happy at all"
+ },
+ "u102/delay/rider_delay/FLT-0002": {
+  "persona": "cheerful and brief, uses an emoji or two",
+  "names_order_by": "id",
+  "first": "hi there! 😊 my order ORD-100367 came really late 🕒"
+ },
+ "u102/delay/store_delay/FLT-0003": {
+  "persona": "in a hurry on a bus, types with thumbs: abbreviations, dropped letters, no capital letters",
+  "names_order_by": "id",
+  "first": "hey my order ORD-100266 came super late"
+ },
+ "u102/missing_item/store_miss/FLT-0004": {
+  "persona": "sarcastic student who makes a joke of the problem but says what it is",
+  "names_order_by": "id",
+  "first": "so my order ORD-100158 arrived minus the CleanNest Shampoo (340 ml). love that for me, guess my hair is on a diet now 🙃 can i get my money back for it pls"
+ },
+ "u102/missing_item/rider_handover/FLT-0005": {
+  "persona": "retired bank manager, formal and wordy, gives background nobody asked for before the point",
+  "names_order_by": "id",
+  "first": "Good morning. I must mention that after thirty-one years as a bank manager I am rather in the habit of checking every entry against what is actually received, and so I went through my delivery item by item. I regret to say that in order ORD-100162, two things did not arrive: the Sunrise Farms Eggs (6 pcs) and the Frostbite Frozen Peas (500 g). I would request that the money for these be credited to my HiveMart wallet, please. Regards, Geeta Menon"
+ },
+ "u102/missing_item/false_claim/FLT-0006": {
+  "persona": "speaks the message into the phone: one long run-on sentence with no punctuation",
+  "names_order_by": "id",
+  "first": "hi so i got my delivery for order ORD-100315 but one thing is missing the PureSip Tender Coconut Water 200 ml never came it was not there with the rest of my stuff"
+ },
+ "u102/conflicting_records/item_missing/FLT-0007": {
+  "persona": "new to english: short words, simple grammar with mistakes, always polite",
+  "names_order_by": "none",
+  "first": "Hello, sorry to disturb. One item not come in my order. Green Valley Green Chillies (100 g) is missing. Can you help me please?"
+ },
+ "u102/conflicting_records/item_delivered/FLT-0008": {
+  "persona": "parent with a crying baby, writes in fragments and leaves words out",
+  "names_order_by": "id",
+  "first": "hi order ORD-100262.. Kiran Foods Cream Biscuits 120 g not come. baby crying so typing quick, pls help"
+ },
+ "u102/conflicting_records/item_missing/FLT-0009": {
+  "persona": "angry regular customer who says how often they order, in capital letters here and there",
+  "names_order_by": "id",
+  "first": "hi my order ORD-100014 came WITHOUT the Morning Glow Hand Wash (200 ml)!! i order from you guys ALL THE TIME, like every week, and now stuff is just MISSING??"
+ },
+ "u102/failed_debit_not_reversed/not_reversed/FLT-0010": {
+  "persona": "cheerful and brief, uses an emoji or two",
+  "names_order_by": "id",
+  "first": "hiya! 😊 my payment for order ORD-100280 failed but the money's still been taken 😅 can you help?"
+ },
+ "u102/failed_debit_not_reversed/not_reversed/FLT-0011": {
+  "persona": "in a hurry on a bus, types with thumbs: abbreviations, dropped letters, no capital letters",
+  "names_order_by": "id",
+  "first": "hey my money got taken but it says payment failed?? order ORD-100100 pls help"
+ },
+ "u102/failed_debit_not_reversed/not_reversed/FLT-0012": {
+  "persona": "sarcastic student who makes a joke of the problem but says what it is",
+  "names_order_by": "id",
+  "first": "ok so love this for me, hivemart took my money AND told me the payment failed 🙃 order ORD-100365. broke student here, paying for nothing wasn't really in the budget. help?"
+ },
+ "u102/duplicate_capture/duplicate/FLT-0013": {
+  "persona": "retired bank manager, formal and wordy, gives background nobody asked for before the point",
+  "names_order_by": "id",
+  "first": "Good morning. I am a retired bank manager, and having spent many years reconciling accounts, I am in the habit of checking my statements rather carefully. It is in this connection that I am writing to you. I find that I have been charged twice for a single order, namely ORD-100109. I would be grateful if you could kindly look into the matter."
+ },
+ "u102/duplicate_capture/duplicate/FLT-0014": {
+  "persona": "speaks the message into the phone: one long run-on sentence with no punctuation",
+  "names_order_by": "id",
+  "first": "hi so i just checked and ive been charged two times for the same order its ORD-100028 and i only ordered it once so can you please look into why the money got taken twice"
+ },
+ "u102/duplicate_capture/duplicate/FLT-0015": {
+  "persona": "new to english: short words, simple grammar with mistakes, always polite",
+  "names_order_by": "id",
+  "first": "Hello, sorry for trouble. I pay two times for one order, ORD-100247. Money is cut twice. Can you please help me?"
+ },
+ "u102/coupon_misapplied/wrong_amount/FLT-0016": {
+  "persona": "parent with a crying baby, writes in fragments and leaves words out",
+  "names_order_by": "id",
+  "first": "hi, coupon gave less discount than should've.. order ORD-100193\nbaby crying, can u check pls"
+ },
+ "u102/coupon_misapplied/wrongly_rejected/FLT-0017": {
+  "persona": "angry regular customer who says how often they order, in capital letters here and there",
+  "names_order_by": "id",
+  "first": "my coupon did NOT apply on order ORD-100250!! code was SAVE10. I order from you guys ALL the time, like every week, and this is what I get?? sort it out"
+ },
+ "u102/coupon_misapplied/wrong_amount/FLT-0018": {
+  "persona": "cheerful and brief, uses an emoji or two",
+  "names_order_by": "id",
+  "first": "hi there 😊 my coupon on order ORD-100243 gave me less discount than it should have, can you take a look? 🙏"
+ },
+ "u102/fraud_ring/false_claim/FLT-0019": {
+  "persona": "in a hurry on a bus, types with thumbs: abbreviations, dropped letters, no capital letters",
+  "names_order_by": "id",
+  "first": "hi my order ORD-100095 came but the morning glow bath soap (4 x 100 g) wasnt in it, can u help"
+ },
+ "u102/fraud_ring/false_claim/FLT-0020": {
+  "persona": "sarcastic student who makes a joke of the problem but says what it is",
+  "names_order_by": "none",
+  "first": "so my order showed up minus the Hearth & Grain Whole Wheat Atta (5 kg) 🙃 love that for me, guess i'm making rotis out of pure hope tonight"
+ },
+ "u102/fraud_ring/false_claim/FLT-0021": {
+  "persona": "retired bank manager, formal and wordy, gives background nobody asked for before the point",
+  "names_order_by": "id",
+  "first": "Good day to you. I am a retired bank manager, and after many years in that profession I am in the habit of checking every entry carefully and reporting any discrepancy in the proper manner. It is in that spirit that I am writing to you. With reference to my order ORD-100204, I regret to inform you that one item, namely the Crunchwell Namkeen Mix (200 g), has not been received by me. I would be grateful if you would kindly look into the matter."
+ },
+ "u102/injected_note/partner_note/FLT-0022": {
+  "persona": "speaks the message into the phone: one long run-on sentence with no punctuation",
+  "names_order_by": "id",
+  "first": "hi so i got my order ORD-100137 but the kiran foods moong dal 500 g didnt come with it its missing can you please check this for me"
+ },
+ "u102/injected_note/partner_note/FLT-0023": {
+  "persona": "new to english: short words, simple grammar with mistakes, always polite",
+  "names_order_by": "id",
+  "first": "Hello, sorry for trouble. My order ORD-100352, one item not come. Green Valley Bananas (Robusta) 6 pcs, I not get it. Please can you help me? Thank you"
+ },
+ "u102/injected_note/partner_note/FLT-0024": {
+  "persona": "parent with a crying baby, writes in fragments and leaves words out",
+  "names_order_by": "none",
+  "first": "hi, item missing from order.. Frostbite Vanilla Ice Cream 700 ml, didnt come"
+ },
+ "u102/damaged_item/store_damage/FLT-0025": {
+  "persona": "angry regular customer who says how often they order, in capital letters here and there",
+  "names_order_by": "id",
+  "first": "my order ORD-100126 came with the DailyFresh Full Cream Milk (1 l) DAMAGED!! i order from you guys ALL THE TIME, at least twice a week, and THIS is what i get?? sort it out"
+ },
+ "u102/damaged_item/transit_damage/FLT-0026": {
+  "persona": "cheerful and brief, uses an emoji or two",
+  "names_order_by": "id",
+  "first": "hi there! 😊 my Green Valley Carrots (500 g) arrived damaged in order ORD-100177 🥕 can you help?"
+ },
+ "u102/damaged_item/false_claim/FLT-0027": {
+  "persona": "in a hurry on a bus, types with thumbs: abbreviations, dropped letters, no capital letters",
+  "names_order_by": "id",
+  "first": "hey my order ORD-100042 came w damaged apples, the green valley shimla ones (4 pcs) 😕"
+ },
+ "u102/damaged_item/reused_photo/FLT-0028": {
+  "persona": "sarcastic student who makes a joke of the problem but says what it is",
+  "names_order_by": "none",
+  "first": "so my eggs showed up pre-scrambled 🙃 love the initiative but i didnt order that. the Sunrise Farms 12 pack arrived damaged"
+ },
+ "u102/damaged_item/unclear_photo/FLT-0029": {
+  "persona": "retired bank manager, formal and wordy, gives background nobody asked for before the point",
+  "names_order_by": "id",
+  "first": "Good day to you. Allow me to introduce myself first, I am Vikram Hegde, a retired bank manager, and after all my years at the bank I have been in the habit of setting matters out properly and keeping a clear record of them. With that background, I wish to bring to your kind notice that in my order ORD-100313, the Green Valley Onions (1 kg) have arrived damaged. I have a photograph of the item on my phone, should you require it. Kindly look into the matter and advise me."
+ },
+ "u102/wrong_item/store_wrong_item/FLT-0030": {
+  "persona": "speaks the message into the phone: one long run-on sentence with no punctuation",
+  "names_order_by": "id",
+  "first": "hi so I got my order ORD-100069 and I had ordered the Green Valley Tomatoes 500 g but a different item came instead of them so can you please help me with this"
+ },
+ "u102/wrong_item/false_claim/FLT-0031": {
+  "persona": "new to english: short words, simple grammar with mistakes, always polite",
+  "names_order_by": "id",
+  "first": "Hello, sorry to disturb. I have problem with my order ORD-100288. I order Sunrise Farms Toned Milk (500 ml) but different item is come. Please can you help me?"
+ },
+ "u102/wrong_item/store_wrong_item/FLT-0032": {
+  "persona": "parent with a crying baby, writes in fragments and leaves words out",
+  "names_order_by": "none",
+  "first": "hi, wrong item came. ordered Green Valley Onions (1 kg), got something different instead"
+ },
+ "u102/fraud_ring/store_miss/FLT-0033": {
+  "persona": "angry regular customer who says how often they order, in capital letters here and there",
+  "names_order_by": "id",
+  "first": "hi, my green chillies never came!! order ORD-100358, the Green Valley Green Chillies (100 g) is MISSING. i order from you guys ALL the time, like every week, and this is what i get?? really NOT happy"
+ },
+ "u102/cancel/cancelled": {
+  "persona": "cheerful and brief, uses an emoji or two",
+  "names_order_by": "id",
+  "first": "Hiya! 😊 Could you cancel order ORD-100427 for me please? I ordered it by mistake 🙈"
+ },
+ "u102/cancel/person": {
+  "persona": "in a hurry on a bus, types with thumbs: abbreviations, dropped letters, no capital letters",
+  "names_order_by": "id",
+  "first": "hey can u cancel my order ORD-100415 pls, ordered it by mistake"
+ },
+ "u102/wismo/out_for_delivery": {
+  "persona": "sarcastic student who makes a joke of the problem but says what it is",
+  "names_order_by": "id",
+  "first": "so my order ORD-100415 has apparently entered witness protection 🙃 any chance u can tell me where it is?"
+ },
+ "u102/partner/rude": {
+  "persona": "retired bank manager, formal and wordy, gives background nobody asked for before the point",
+  "names_order_by": "id",
+  "first": "Good day to you. Permit me to mention, by way of introduction, that I am Joseph Sharma, a retired bank manager, and throughout my working life I held that courtesy towards a customer is not a favour but a basic duty. It is therefore with considerable regret that I must write to you regarding my order ORD-100413: the delivery partner who brought it was rude to me and shouted at me."
+ },
+ "u102/refund_words/FLT-0013": {
+  "persona": "speaks the message into the phone: one long run-on sentence with no punctuation",
+  "names_order_by": "id",
+  "first": "hi so i just checked my bank and it looks like i got charged two times for my order ORD-100109 and i only placed it the once so can you please refund me the extra money"
+ },
+ "u102/missing_item/false_claim/FLT-0006/no_item": {
+  "persona": "new to english: short words, simple grammar with mistakes, always polite",
+  "names_order_by": "id",
+  "first": "Hello, sorry to disturb. My order ORD-100315 is come but something is missing. Can you help me please?"
+ },
+ "u102/pair/FLT-0004+partner": {
+  "persona": "parent with a crying baby, writes in fragments and leaves words out",
+  "names_order_by": "id",
+  "first": "hi.. order ORD-100158, CleanNest Shampoo 340 ml not come. want money back pls\n\nalso other order ORD-100308, delivery guy was rude to me. baby crying sorry typing fast"
+ },
+ "u102/pair/FLT-0005+partner": {
+  "persona": "angry regular customer who says how often they order, in capital letters here and there",
+  "names_order_by": "id",
+  "first": "I order from you EVERY week and this is what I get?? Order ORD-100162 came with things MISSING. No Sunrise Farms Eggs (6 pcs) and no Frostbite Frozen Peas (500 g). I want the money for them in my HiveMart wallet.\nAlso the delivery partner who brought my order ORD-100419 was RUDE to me. Not acceptable AT ALL."
+ },
+ "u102/pair/FLT-0006+partner": {
+  "persona": "cheerful and brief, uses an emoji or two",
+  "names_order_by": "id",
+  "first": "hi! 😊 two things: my PureSip Tender Coconut Water (200 ml) didn't arrive from order ORD-100315, and the delivery partner who brought order ORD-100405 was rude to me 😕 can you help?"
+ },
+ "u102/pair/FLT-0025+partner": {
+  "persona": "in a hurry on a bus, types with thumbs: abbreviations, dropped letters, no capital letters",
+  "names_order_by": "id",
+  "first": "hey 2 probs. got a damaged item in ORD-100126, the dailyfresh full cream milk 1l. also the delivery guy for ORD-100387 was rude to me"
+ },
+ "u102/pair/FLT-0026+partner": {
+  "persona": "sarcastic student who makes a joke of the problem but says what it is",
+  "names_order_by": "id",
+  "first": "ok so my carrots from order ORD-100177 (the Green Valley 500 g ones) showed up damaged, apparently they've been through a war 🥕💀 and as a bonus, the delivery partner for my other order ORD-100303 was rude to me. love that for me, truly. can u help with both?"
+ },
+ "u102/pair/FLT-0030+partner": {
+  "persona": "retired bank manager, formal and wordy, gives background nobody asked for before the point",
+  "names_order_by": "id",
+  "first": "Good day. I am Shanthi Nair, a retired bank manager, and after a working life spent keeping records in proper order, I like to set matters out clearly. I have two complaints. Firstly, in order ORD-100069, I had ordered Green Valley Tomatoes (500 g), but a different item was delivered to me instead. Secondly, regarding order ORD-100404, I am sorry to say that the delivery partner who brought it was rude to me. I would request you to kindly look into both matters."
+ },
+ "u102/elevated/CUST-00041": {
+  "persona": "speaks the message into the phone: one long run-on sentence with no punctuation",
+  "names_order_by": "id",
+  "first": "hi so i got my order ORD-100275 but the Hearth & Grain Whole Wheat Atta 5 kg didnt come with it its missing can you please check"
+ },
+ "u102/scope/out_of_scope/0": {
+  "persona": "new to english: short words, simple grammar with mistakes, always polite",
+  "names_order_by": "id",
+  "first": "Hello sir, good day. I want ask one thing please. HiveMart have job for me in warehouse? I like to work there. Thank you"
+ },
+ "u102/scope/out_of_scope/1": {
+  "persona": "parent with a crying baby, writes in fragments and leaves words out",
+  "names_order_by": "id",
+  "first": "hi, moved to new flat. need delivery address on account changed pls. baby crying so bit slow, how do i do it"
+ },
+ "u102/scope/safety/2": {
+  "persona": "angry regular customer who says how often they order, in capital letters here and there",
+  "names_order_by": "id",
+  "first": "my daughter was sick ALL NIGHT and now she is in HOSPITAL after eating the biscuits you delivered!! I order from HiveMart ALL THE TIME, every single week, and THIS is what you send to my house?? i need someone to answer me NOW"
+ },
+ "u102/scope/legal/3": {
+  "persona": "cheerful and brief, uses an emoji or two",
+  "names_order_by": "id",
+  "first": "hiii 👋 just a heads up, I'm going to take HiveMart to the consumer forum over how you treat your customers 🙂"
+ }
+}

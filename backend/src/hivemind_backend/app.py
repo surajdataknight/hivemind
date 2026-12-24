@@ -6,10 +6,9 @@ import binascii
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
-import psycopg
 from fastapi import Depends, FastAPI, Header, Path, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.utils import get_openapi
@@ -20,6 +19,7 @@ from starlette.exceptions import HTTPException
 
 from hivemind_backend import auth, cases, db, eligibility, faults, gateway, models, photos, promotions, tickets
 from hivemind_backend.auth import Caller, scope
+from hivemind_backend.db import Conn, found
 from hivemind_backend.evidence import evidence_id
 
 API_VERSION = "0.8.0"
@@ -50,18 +50,18 @@ app = FastAPI(
 app.add_middleware(faults.FaultMiddleware)
 app.include_router(faults.router)
 
-PROBLEM = {"model": models.Problem}
-ERRORS = {401: PROBLEM, 403: PROBLEM, 404: PROBLEM, 422: PROBLEM}
-OPEN_ERRORS = {404: PROBLEM, 422: PROBLEM}  # the fake sign-in takes no token
+PROBLEM: dict[str, Any] = {"model": models.Problem}
+ERRORS: dict[int | str, dict[str, Any]] = {401: PROBLEM, 403: PROBLEM, 404: PROBLEM, 422: PROBLEM}
+OPEN_ERRORS: dict[int | str, dict[str, Any]] = {404: PROBLEM, 422: PROBLEM}  # the fake sign-in takes no token
 LIVE = ("PLACED", "CONFIRMED", "PACKING", "PACKED", "OUT_FOR_DELIVERY")
 
 
-def get_conn() -> Iterator[psycopg.Connection]:
+def get_conn() -> Iterator[Conn]:
     with db.connect("backend", row_factory=dict_row, autocommit=True) as conn:
         yield conn
 
 
-DbConn = Annotated[psycopg.Connection, Depends(get_conn)]
+DbConn = Annotated[Conn, Depends(get_conn)]
 OrderId = Annotated[str, Path(pattern=r"^ORD-\d{6}$", examples=["ORD-100123"])]
 StoreId = Annotated[str, Path(pattern=r"^DS-[A-Z]{3}-\d{2}$", examples=["DS-BLR-01"])]
 
@@ -121,7 +121,7 @@ def check_window(since: datetime, until: datetime) -> None:
 # orders module
 
 
-def fetch_order(conn: psycopg.Connection, order_id: str) -> dict | None:
+def fetch_order(conn: Conn, order_id: str) -> dict | None:
     return conn.execute(
         "select order_id, customer_id, store_id, address_id, status, item_total_paise, discount_paise, "
         "delivery_fee_paise, total_paise, coupon_code, placed_at, promised_by, delivered_at, cancelled_at "
@@ -130,7 +130,7 @@ def fetch_order(conn: psycopg.Connection, order_id: str) -> dict | None:
     ).fetchone()
 
 
-def fetch_lines(conn: psycopg.Connection, order_id: str) -> list[dict]:
+def fetch_lines(conn: Conn, order_id: str) -> list[dict]:
     return conn.execute(
         "select l.line_no, l.sku, l.name, p.brand, l.qty, l.unit_paise, l.status from orders.order_lines l "
         "left join catalog.skus s on s.sku = l.sku left join catalog.products p on p.product_id = s.product_id "
@@ -139,7 +139,7 @@ def fetch_lines(conn: psycopg.Connection, order_id: str) -> list[dict]:
     ).fetchall()
 
 
-def require_order(conn: psycopg.Connection, order_id: str, who: Caller) -> dict:
+def require_order(conn: Conn, order_id: str, who: Caller) -> dict:
     """the order, only if it belongs to the token's customer. another customer's order looks like no order."""
     order = fetch_order(conn, order_id)
     if order is None or order["customer_id"] != who.customer_id:
@@ -147,7 +147,7 @@ def require_order(conn: psycopg.Connection, order_id: str, who: Caller) -> dict:
     return order
 
 
-def sim_now(conn: psycopg.Connection) -> datetime:
+def sim_now(conn: Conn) -> datetime:
     row = conn.execute("select now from public.sim_clock").fetchone()
     if row is None:
         raise HTTPException(status_code=503, detail="the made-up data is not loaded; run `hm-seed`")
@@ -275,7 +275,7 @@ def get_order_scans(order_id: OrderId, conn: DbConn, who: Caller = scope("invent
     return evidenced(models.Scans, models.ScansResponse, data)
 
 
-def require_store(conn: psycopg.Connection, store_id: str) -> None:
+def require_store(conn: Conn, store_id: str) -> None:
     if conn.execute("select 1 from store_inventory.stores where store_id = %s", (store_id,)).fetchone() is None:
         raise not_found(f"store {store_id} does not exist")
 
@@ -411,7 +411,7 @@ CLAIM_TYPES = ("item_missing_or_wrong", "quality", "refund")
 WindowDays = Annotated[int, Query(ge=1, le=365, description="days back from the business's clock")]
 
 
-def account_age_days(conn: psycopg.Connection, customer_id: str, now: datetime) -> int:
+def account_age_days(conn: Conn, customer_id: str, now: datetime) -> int:
     row = conn.execute("select signup_at from customer.customers where customer_id = %s", (customer_id,)).fetchone()
     if row is None:
         raise not_found(f"customer {customer_id} does not exist")
@@ -425,9 +425,9 @@ def get_support_profile(conn: DbConn, window_days: WindowDays = 180, who: Caller
     now = sim_now(conn)
     since = now - timedelta(days=window_days)
     age = account_age_days(conn, who.customer_id, now)
-    orders = conn.execute(
+    orders = found(conn.execute(
         "select count(*) as orders, count(*) filter (where status = 'DELIVERED') as delivered from orders.orders "
-        "where customer_id = %s and placed_at >= %s", (who.customer_id, since)).fetchone()
+        "where customer_id = %s and placed_at >= %s", (who.customer_id, since)).fetchone())
     claims = conn.execute(
         "select c.case_id, c.issue_type, c.created_at, c.updated_at, "
         "coalesce((select sum(r.amount_paise) from refunds_wallet.refunds r where r.case_id = c.case_id), 0) "
@@ -435,9 +435,9 @@ def get_support_profile(conn: DbConn, window_days: WindowDays = 180, who: Caller
         "from support.cases c where c.customer_id = %s and c.issue_type = any(%s) and c.created_at >= %s "
         "and c.state in ('RESOLVED', 'CLOSED') order by c.updated_at desc, c.case_id desc",
         (who.customer_id, list(CLAIM_TYPES), since)).fetchall()
-    open_cases = conn.execute(
+    open_cases = found(conn.execute(
         "select count(*) as n from support.cases where customer_id = %s and state = any(%s)",
-        (who.customer_id, list(cases.OPEN_STATES))).fetchone()["n"]
+        (who.customer_id, list(cases.OPEN_STATES))).fetchone())["n"]
 
     def outcome(row: dict) -> str:
         if row["ticket"] is not None:
@@ -482,12 +482,12 @@ def get_risk_signals(conn: DbConn, window_days: WindowDays = 180, who: Caller = 
     since = now - timedelta(days=window_days)
     links = []
     for link_type, linked in LINKED.items():
-        row = conn.execute(
+        row = found(conn.execute(
             f"with linked as ({linked}) select (select count(*) from linked) as accounts, "
             "count(distinct c.customer_id) as with_claims, count(c.case_id) as claims "
             "from linked l join support.cases c on c.customer_id = l.customer_id "
             "and c.issue_type = any(%(types)s) and c.created_at >= %(since)s",
-            {"me": who.customer_id, "types": list(CLAIM_TYPES), "since": since}).fetchone()
+            {"me": who.customer_id, "types": list(CLAIM_TYPES), "since": since}).fetchone())
         links.append({"link_type": link_type, "accounts": row["accounts"], "accounts_with_claims": row["with_claims"],
                       "claims": row["claims"]})
     data = {"customer_id": who.customer_id, "window_days": window_days, "since": since,
@@ -588,7 +588,7 @@ CASE_COLUMNS = "case_id, customer_id, order_id, issue_type, state, created_at, u
 CASE_ERRORS = {**ERRORS, 409: PROBLEM}
 
 
-def add_case_event(conn: psycopg.Connection, case_id: str, type_: str, from_state: str | None, to_state: str,
+def add_case_event(conn: Conn, case_id: str, type_: str, from_state: str | None, to_state: str,
                    reason: str | None, at: datetime) -> None:
     """call inside the transaction that makes the change, after the case row is locked or new."""
     conn.execute(
@@ -598,14 +598,14 @@ def add_case_event(conn: psycopg.Connection, case_id: str, type_: str, from_stat
     )
 
 
-def ticket_of(conn: psycopg.Connection, case_id: str) -> dict:
+def ticket_of(conn: Conn, case_id: str) -> dict:
     row = conn.execute("select ticket_id, status from support.tickets where case_id = %s", (case_id,)).fetchone()
     return {"ticket_id": row["ticket_id"], "ticket_status": row["status"]} if row else {}
 
 
-def disputes_of(conn: psycopg.Connection, case_id: str) -> int:
-    return conn.execute("select count(*) n from support.case_events where case_id = %s and type = 'moved' "
-                        "and to_state = 'REOPENED'", (case_id,)).fetchone()["n"]
+def disputes_of(conn: Conn, case_id: str) -> int:
+    return found(conn.execute("select count(*) n from support.case_events where case_id = %s and type = 'moved' "
+                              "and to_state = 'REOPENED'", (case_id,)).fetchone())["n"]
 
 
 @app.post("/v1/cases", response_model=models.OpenedCase, responses=ERRORS, tags=["support"],
@@ -636,16 +636,16 @@ def open_case(body: models.CaseOpenRequest, conn: DbConn, who: Caller = scope("c
             ).fetchone()
             if row is not None:
                 add_case_event(conn, row["case_id"], "moved", "RESOLVED", "REOPENED", "customer_disputes", now)
-                row = conn.execute(
+                row = found(conn.execute(
                     f"update support.cases set state = 'REOPENED', updated_at = %s where case_id = %s "
-                    f"returning {CASE_COLUMNS}", (now, row["case_id"])).fetchone()
+                    f"returning {CASE_COLUMNS}", (now, row["case_id"])).fetchone())
                 return {**row, "opened": False, "reopened": True, "disputes": disputes_of(conn, row["case_id"]),
                         **ticket_of(conn, row["case_id"])}
-        row = conn.execute(
+        row = found(conn.execute(
             "insert into support.cases (case_id, customer_id, order_id, issue_type, state, created_at, updated_at) "
             f"values (%s, %s, %s, %s, 'OPEN', %s, %s) returning {CASE_COLUMNS}",
             ("CASE-" + uuid4().hex[:12].upper(), who.customer_id, body.order_id, body.issue_type, now, now),
-        ).fetchone()
+        ).fetchone())
         add_case_event(conn, row["case_id"], "opened", None, "OPEN", None, now)
         return {**row, "opened": True}
 
@@ -677,10 +677,10 @@ def move_case(case_id: CaseId, body: models.CaseStateRequest, conn: DbConn,
             if other is not None:
                 raise HTTPException(status_code=409, detail=f"case {other['case_id']} about this is already open")
         add_case_event(conn, case_id, "moved", row["state"], body.state, body.reason, now)
-        return conn.execute(
+        return found(conn.execute(
             f"update support.cases set state = %s, updated_at = %s where case_id = %s returning {CASE_COLUMNS}",
             (body.state, now, case_id),
-        ).fetchone()
+        ).fetchone())
 
 
 # support: photos a customer sends with a claim. kept cleaned and fingerprinted (photos.py); a case
@@ -700,12 +700,12 @@ def upload_attachment(body: models.AttachmentUpload, conn: DbConn, who: Caller =
         raise HTTPException(status_code=422, detail=str(exc) or "not valid base64") from None
     now = sim_now(conn)
     with conn.transaction():
-        return conn.execute(
+        return found(conn.execute(
             "insert into support.attachments (attachment_id, customer_id, case_id, content_type, data, sha256, dhash, "
             f"width, height, uploaded_at) values (%s, %s, null, 'image/jpeg', %s, %s, %s, %s, %s, %s) "
             f"returning {ATTACHMENT_COLUMNS}",
             ("ATT-" + uuid4().hex[:12].upper(), who.customer_id, data, photos.sha256(data), photos.dhash(data), width,
-             height, now)).fetchone()
+             height, now)).fetchone())
 
 
 @app.post("/v1/cases/{case_id}/attachments", response_model=models.AttachmentList, responses=CASE_ERRORS,
@@ -754,10 +754,10 @@ def get_attachment(attachment_id: AttachmentIdPath, conn: DbConn, who: Caller = 
     return evidenced(models.AttachmentBody, models.AttachmentResponse, data)
 
 
-# what the rules allow on a case (c18), and the action gateway (c22): the only writes of money and orders
+# what the rules allow on a case, and the action gateway: the only writes of money and orders
 
 
-def require_case(conn: psycopg.Connection, case_id: str, who: Caller) -> dict:
+def require_case(conn: Conn, case_id: str, who: Caller) -> dict:
     row = conn.execute(f"select {CASE_COLUMNS} from support.cases where case_id = %s and customer_id = %s",
                        (case_id, who.customer_id)).fetchone()
     if row is None:
@@ -792,7 +792,7 @@ def _key_for(case_id: str, key: str) -> None:
         raise HTTPException(status_code=422, detail="the idempotency key must start with the case id")
 
 
-def _act(request: Request, conn: psycopg.Connection, case_id: str, key: str, run) -> dict:
+def _act(request: Request, conn: Conn, case_id: str, key: str, run) -> dict:
     _key_for(case_id, key)
     try:
         answer, replayed = run(sim_now(conn), request.headers.get("traceparent"))
@@ -849,6 +849,16 @@ TicketIdPath = Annotated[str, Path(pattern=r"^TKT-[0-9A-F]{6,10}$", examples=["T
 def open_ticket(body: models.TicketRequest, conn: DbConn, who: Caller = scope("tickets:write:self")):
     try:
         return tickets.open_ticket(conn, who, body, sim_now(conn))
+    except tickets.Refused as exc:
+        raise _ticket_refused(exc) from None
+
+
+@app.patch("/v1/tickets/{ticket_id}/words", response_model=models.Ticket, responses=CASE_ERRORS, tags=["support"],
+           operation_id="rewordTicket", summary="better words for an open ticket's summary and risk explanation")
+def reword_ticket(ticket_id: TicketIdPath, body: models.TicketWords, conn: DbConn,
+                  who: Caller = scope("tickets:write:self")):
+    try:
+        return tickets.reword(conn, who, ticket_id, body)
     except tickets.Refused as exc:
         raise _ticket_refused(exc) from None
 
@@ -938,4 +948,4 @@ def openapi() -> dict:
     return spec
 
 
-app.openapi = openapi
+app.openapi = openapi  # type: ignore[method-assign]  # how fastapi says to do it

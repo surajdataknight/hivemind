@@ -4,13 +4,14 @@ before any work: no model is asked and nothing is stored.
 
 there is no limit per customer: the sign-in is made up, so anyone can sign in as any customer and such a limit would
 not hold. tests and evaluation runs call the chat service directly and are not limited. the counts live in memory, so
-a restart clears them; a run's model calls are counted when it ends, so the runs going on can pass the day's budget.
+a restart clears them; a run's model calls are counted when its reply is out (its ticket's words when they are
+written), so the runs going on can pass the day's budget.
 """
 
 import threading
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-from typing import Callable
+from collections.abc import Callable
 
 from hivemind_agents.settings import BUSINESS_NAME
 
@@ -67,6 +68,12 @@ class Limits:
         """a message let in has ended, after this many model calls."""
         with self._guard:
             self._running -= 1
+            self._roll(self._now())
+            self._calls += model_calls
+
+    def count(self, model_calls: int) -> None:
+        """model calls made after their message had ended."""
+        with self._guard:
             self._roll(self._now())
             self._calls += model_calls
 

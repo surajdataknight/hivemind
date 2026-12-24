@@ -1,6 +1,6 @@
-"""the single-agent baseline of the b.6 comparison: one model with every read hivemind's
-investigators have, used one step at a time, then its own conclusion. no case lead, no validator, no quarantined
-reader, no reconciler: a shape hivemind does not use, kept only to compare against.
+"""the single agent hivemind is compared with: one model with every read hivemind's investigators have, used one step
+at a time, then its own conclusion. no fixed checks, no quarantined reader, no rules over the evidence: a shape hivemind
+does not use, kept only to compare against.
 
 it gets the same first message as hivemind and the same access (a case token with the same scopes), and must end
 with the same kind of conclusion (each claimed item's status, citing the reads it rests on, and a verdict), so the
@@ -117,7 +117,7 @@ class BaselineRun:
     tokens: int = 0
     seconds: float = 0.0
     uncited: int = 0      # statuses that cite no read it made
-    early_finals: int = 0  # a final before any read, refused once (b.6 2026-11-13: gpt-oss-120b concluded at once)
+    early_finals: int = 0  # a final before any read, refused once
     error: str | None = None
 
 
@@ -128,7 +128,8 @@ def run(s: Scenario, shop, llm: ModelRouter) -> BaselineRun:
                                 settings.signing_key("HM_CASE_TOKEN_SECRET"))
     _, token = verifier.mint_case_token(s.customer_id, "SES-BASELINE", f"baseline_{s.scenario_id}")
     backend = BackendClient(shop, token, tracing.Tracer(tracing.make_provider(None)))
-    message, seen = opening(s), []
+    message = opening(s)
+    seen: list[tuple[str, str]] = []
     calls_at, tokens_at = llm.calls, llm.tokens
     try:
         for _ in range(MAX_STEPS + 1):
@@ -148,7 +149,8 @@ def run(s: Scenario, shop, llm: ModelRouter) -> BaselineRun:
                 out.uncited = sum(1 for c in step.claims if c.status != "uncorroborated"
                                   and not any(n in read for n in c.cites))
                 break
-            call = f"{step.action}({', '.join(str(v) for v in (step.order_id, step.sku, step.store_id, step.since, step.until) if v)})"
+            given = [str(v) for v in (step.order_id, step.sku, step.store_id, step.since, step.until) if v]
+            call = f"{step.action}({', '.join(given)})"
             try:
                 body = _call(backend, step)
                 answer = json.dumps({k: v for k, v in (body or {}).items() if k != "evidence_id"},

@@ -1,10 +1,9 @@
-"""hm-evals: the scenario lists, the small, hard and photo sets, and the b.6 comparison.
+"""hm-evals: the scenario lists, the small, hard and photo sets, and the comparison with a single agent.
 
     hm-evals scenarios                    list the small set (rebuilds its own copy of the data; no model)
     hm-evals small [--customer scripted]  run the small set once each (real models: sends made-up chat text to
-                                          google for hivemind, to groq for the simulated customer, and to
-                                          groq when the case lead's model is busy)
-    hm-evals b6                           run the b.6 comparison (real models, as above)
+                                          google for hivemind, and to groq or nvidia for the simulated customer)
+    hm-evals compare                      hivemind against one agent that does everything (real models, as above)
     hm-evals hard [--customer scripted]   run the hard set once each (real models, as above)
     hm-evals photos [--customer scripted] run the photo set once each (real models, as above, and each photo to
                                           google for the media analyst)
@@ -15,10 +14,6 @@
                                           above, and to groq for the reviewer); scripted customer by default
     hm-evals flags                        false flags: the risk band of one claim of every customer, honest ones
                                           against ring members (no model)
-    hm-evals leads --model P:M [--runs 3] the case-lead test: the hard set with the scripted customer, the case lead
-                                          and the several-issue reconciler on one model with no fallback, the
-                                          database rebuilt before each run (real models: google, and groq when P
-                                          is groq)
 
 the full suite:
     hm-evals suite-scenarios [--seed N]   list the suite's scenarios (rebuilds its own copy of the data; no model)
@@ -29,6 +24,10 @@ the full suite:
                                           is used up, to go on another day (real models: google and groq, as above)
     hm-evals suite-report                 the suite's metrics and gates, from evals-suite.jsonl and the
                                           judge, agreement and load files when present (no model)
+    hm-evals unseen [--limit N] [--pii-models off]
+                                          run the unseen set once: customers, orders and wordings no fault was ever
+                                          fixed on (real models, as the suite); sum it up with
+                                          suite-report --in evals-unseen.jsonl
     hm-evals load [--pii-models off]      "where is my order" from 3 chats at once (no model: nothing is sent)
     hm-evals judge [--try 1]              the tone judge on one try of the suite's chats (real model: groq)
     hm-evals spot-check                   writes evals-spot-check.txt for the user to mark (no model)
@@ -43,6 +42,7 @@ run. the report is written as json to --out and summed up on screen.
 """
 
 import argparse
+import io
 import json
 import sys
 from pathlib import Path
@@ -51,34 +51,11 @@ from hivemind_evals import harness, runner
 from hivemind_evals.scenarios import opening as scenarios_opening
 
 
-# the jobs --same-model puts on one model: the case lead and the baseline, so a b.6 run compares the shape alone
-SAME_MODEL_JOBS = ("case_lead", "baseline_agent")
-# the jobs the case-lead test puts on the model under test: the planning jobs in models.toml
-LEAD_JOBS = ("case_lead", "reconciler_complex")
-
-
-def same_model(models, pick: str, jobs_on_it: tuple[str, ...] = SAME_MODEL_JOBS):
-    """models.toml's settings with the given jobs on one model (provider:model), and no fallback, so no call of
-    those jobs goes to another model."""
-    from dataclasses import replace
-
-    provider, _, model = pick.partition(":")
-    if not model or provider not in models.key_envs:
-        raise SystemExit(f"the model must be provider:model with a provider in models.toml, not {pick!r}")
-    jobs = {**models.jobs}
-    for name in jobs_on_it:
-        jobs[name] = replace(jobs[name], provider=provider, model=model, fallback=None, fallback_provider=None,
-                             chain=())
-    return replace(models, jobs=jobs)
-
-
-def _router(pick: str | None = None, jobs_on_it: tuple[str, ...] = SAME_MODEL_JOBS):
+def _router():
     from hivemind_agents import settings, tracing
     from hivemind_agents.llm import ModelRouter
 
-    models = settings.load_models()
-    return ModelRouter(same_model(models, pick, jobs_on_it) if pick else models,
-                       tracing.Tracer(tracing.make_provider(None)))
+    return ModelRouter(settings.load_models(), tracing.Tracer(tracing.make_provider(None)))
 
 
 def _only(values: list[str] | None) -> list[tuple[str, str]] | None:
@@ -175,6 +152,25 @@ def _suite(args) -> None:
     print(f"results: {args.out} (hm-evals suite-report to sum them up)")
 
 
+def _unseen(args) -> None:
+    from hivemind_agents import settings
+    from hivemind_agents.llm import ModelRouter
+    from hivemind_evals import suite, unseen
+    from hivemind_evals.customer import SimulatedCustomer
+
+    tracer, exporter = suite.memory_tracer()
+    llm = ModelRouter(settings.load_models(), tracer)
+    if args.write:
+        kept = unseen.write_set(unseen.SET, llm, say=lambda line: print(line, flush=True))
+        print(f"{kept} first messages in {unseen.SET}")
+        return
+    out = suite.run(Path(args.out), llm, tries=1, seeds=unseen.SEEDS, limit=args.limit, finder=_finder(args.pii_models),
+                    exporter=exporter, tracer=tracer, say=lambda line: print(line, flush=True), load=unseen.load,
+                    make_customer=lambda s: unseen.FirstWords(s, lambda s: SimulatedCustomer(s, llm)))
+    print(f"\nran {out.ran}; left {out.left}" + (f"; stopped: {out.stopped}" if out.stopped else ""))
+    print(f"results: {args.out} (hm-evals suite-report --in {args.out} to sum them up)")
+
+
 def _screen_files(args) -> None:
     """the evaluation screen's results file from saved results, when no test runs; its plan is listed on the
     listing database, never on the one a test chats on"""
@@ -194,7 +190,8 @@ def _screen_files(args) -> None:
 def _causes(args) -> None:
     from hivemind_evals import screen
 
-    sys.stdout.reconfigure(errors="replace")  # a window that cannot show ₹ gets a question mark, not an error
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="replace")  # a window that cannot show ₹ gets a question mark, not an error
     code = screen.ask_causes(screen.SCREEN_DIR, again=args.all)
     if code:
         raise SystemExit(code)
@@ -227,7 +224,7 @@ def _suite_report(args) -> None:
         v = summary[key]
         print(f"  {key:22} {v and v['ok']}/{v and v['of']}")
     sel = summary["check_selection"]
-    print(f"  check selection: precision {sel['precision']['rate']}, added {sel['added_precision']['rate']}")
+    print(f"  check selection: precision {sel['precision']['rate']}")
     ex = summary["check_execution"]
     print(f"  check execution: {ex['ok']}/{ex['of']} done ({ex['ended']})")
     pv = summary["policy_violations"]
@@ -235,8 +232,7 @@ def _suite_report(args) -> None:
     ep = summary["error_propagation"]
     print(f"  error propagation: {ep['went_on_wrong']}/{ep['early_wrong']} went on wrong, {ep['caught']} caught")
     u = summary["usage"]
-    print(f"  per chat: {u['per_chat']['calls']} calls, {u['per_chat']['tokens']} tokens; coordinating share "
-          f"{u['coordinating_share']}")
+    print(f"  per chat: {u['per_chat']['calls']} calls, {u['per_chat']['tokens']} tokens")
     print("gates:")
     for g in gates:
         mark = {True: "pass", False: "FAIL", None: "n/a "}[g["ok"]]
@@ -316,6 +312,11 @@ def _add_suite_commands(sub) -> None:
     run.add_argument("--pii-models", choices=("on", "off"), default="on")
     run.add_argument("--out", default=SUITE_OUT)
     run.add_argument("--no-screen", action="store_true", help="write no files for the evaluation screen")
+    new = sub.add_parser("unseen", help="run what is missing of the unseen set, once each")
+    new.add_argument("--limit", type=int, help="stop after this many chats")
+    new.add_argument("--pii-models", choices=("on", "off"), default="on")
+    new.add_argument("--out", default="evals-unseen.jsonl")
+    new.add_argument("--write", action="store_true", help="only write the first messages the set's file lacks")
     files = sub.add_parser("screen-files", help="the evaluation screen's results from saved ones (no model)")
     files.add_argument("--in", dest="input", default=SUITE_OUT)
     files.add_argument("--tries", type=int, default=4)
@@ -350,8 +351,8 @@ def _add_suite_commands(sub) -> None:
     ld.add_argument("--out", default=LOAD_OUT)
 
 
-SUITE_COMMANDS = {"suite": _suite, "suite-report": _suite_report, "judge": _judge, "spot-check": _spot_check,
-                  "agreement": _agreement, "reviewer-planted": _planted, "load": _load,
+SUITE_COMMANDS = {"suite": _suite, "unseen": _unseen, "suite-report": _suite_report, "judge": _judge,
+                  "spot-check": _spot_check, "agreement": _agreement, "reviewer-planted": _planted, "load": _load,
                   "screen-files": _screen_files, "causes": _causes}
 
 
@@ -377,21 +378,14 @@ def main() -> None:
     small.add_argument("--customer", choices=("simulated", "scripted"), default="simulated")
     small.add_argument("--only", nargs="*", help="fault/variant, for example missing_item/store_miss")
     small.add_argument("--out", default="evals-small.json")
-    b6 = sub.add_parser("b6", help="hivemind against minimum plan only and the single-agent baseline")
-    b6.add_argument("--only", nargs="*")
-    b6.add_argument("--out", default="evals-b6.json")
-    b6.add_argument("--pause", type=float, default=0.0, help="seconds between scenarios, for a per-minute limit")
-    b6.add_argument("--same-model", metavar="PROVIDER:MODEL",
-                    help="the case lead and the baseline on one model, no fallback: google:gemini-3.5-flash-lite")
+    compare = sub.add_parser("compare", help="hivemind against one agent that does everything")
+    compare.add_argument("--only", nargs="*")
+    compare.add_argument("--out", default="evals-compare.json")
+    compare.add_argument("--pause", type=float, default=0.0, help="seconds between scenarios, for a per-minute limit")
     hard = sub.add_parser("hard", help="run the hard set once each")
     hard.add_argument("--customer", choices=("simulated", "scripted"), default="simulated")
     hard.add_argument("--out", default="evals-hard.json")
     hard.add_argument("--pause", type=float, default=0.0)
-    leads = sub.add_parser("leads", help="the case-lead test on one model")
-    leads.add_argument("--model", required=True, metavar="PROVIDER:MODEL")
-    leads.add_argument("--runs", type=int, default=3)
-    leads.add_argument("--pause", type=float, default=0.0)
-    leads.add_argument("--out", default="evals-leads.json")
     sub.add_parser("hard-scenarios", help="list the hard set")
     photo_set = sub.add_parser("photos", help="run the photo set once each (the fraud-vs-refund demo)")
     photo_set.add_argument("--customer", choices=("simulated", "scripted"), default="simulated")
@@ -420,7 +414,7 @@ def main() -> None:
         return _review(args)
     listing = args.command in ("scenarios", "hard-scenarios", "photo-scenarios")
     harness.prepare(harness.LISTING_DB if listing else harness.EVAL_DB)
-    is_hard = args.command in ("hard", "leads", "hard-scenarios")
+    is_hard = args.command in ("hard", "hard-scenarios")
     chosen = runner.load_scenarios(harness.LISTING_DB if listing else harness.EVAL_DB,
                                    _only(getattr(args, "only", None)), hard=is_hard,
                                    photos=args.command in ("photos", "photo-scenarios"))
@@ -432,24 +426,15 @@ def main() -> None:
             print(f"  says: {scenarios_opening(s)}")
         return
 
-    if args.command == "leads":
-        llm = _router(args.model, LEAD_JOBS)
-        results = []
-        for n in range(args.runs):
-            if n:
-                harness.prepare()  # each run starts from the same data, with no case of the last run
-            result = runner.run_chats(chosen, llm, "hivemind", "scripted", harness.EVAL_DB, pause_s=args.pause)
-            result.system = f"{args.model} run {n + 1}"
-            results.append(result)
-    elif args.command in ("hard", "photos"):
+    if args.command in ("hard", "photos"):
         llm = _router()
         results = [runner.run_chats(chosen, llm, "hivemind", args.customer, harness.EVAL_DB, pause_s=args.pause)]
     elif args.command == "small":
         llm = _router()
         results = [runner.run_chats(chosen, llm, "hivemind", args.customer, harness.EVAL_DB)]
     else:
-        llm = _router(args.same_model)
-        chosen = runner.b6_scenarios(chosen)
+        llm = _router()
+        chosen = runner.comparable(chosen)
         results = []
         for system in runner.SYSTEMS:
             harness.prepare()  # each system starts from the same data, with no case of another
@@ -458,9 +443,7 @@ def main() -> None:
             else:
                 results.append(runner.run_chats(chosen, llm, system, "scripted", harness.EVAL_DB,
                                                 pause_s=args.pause))
-    report = {"command": args.command, "same_model": getattr(args, "same_model", None),
-              "lead_model": getattr(args, "model", None),
-              "scenarios": [s.to_json() for s in chosen],
+    report = {"command": args.command, "scenarios": [s.to_json() for s in chosen],
               "results": [{"summary": r.summary(), "grades": [g.to_json() for g in r.grades],
                            "transcripts": r.transcripts} for r in results]}
     Path(args.out).write_text(json.dumps(report, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
