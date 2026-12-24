@@ -4,19 +4,29 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { ApiError } from "./api";
+import { Door } from "./Door";
+import { Mark } from "./Mark";
+import "./desk.css";
 import {
   MAX_QUESTION,
-  WAYS,
+  PARTS,
+  allTickets,
   consoleSignIn,
   decideTicket,
   decisionBody,
-  emptyDraft,
   eventLine,
   executives,
-  listTickets,
+  listReason,
   loadTicket,
+  newDraft,
+  plain,
+  reasonWords,
   rejectReasons,
+  ruleLine,
   rupees,
+  shownTicket,
+  time,
+  waysFor,
   type ConsoleSession,
   type Draft,
   type Executive,
@@ -28,7 +38,12 @@ const KEY = "hivemind.console";
 const EVERY_MS = 3000;
 
 const words = (value: unknown) => String(value ?? "").replace(/_/g, " ");
-const time = (iso: string) => new Date(iso).toLocaleString();
+const sentence = (value: unknown) => words(value).replace(/^./, (first) => first.toUpperCase());
+const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+// an id is never broken over two lines
+const keepIds = (text: string) =>
+  text.split(/\b([A-Z]{2,5}-[A-Z0-9]+)\b/).map((part, i) => (i % 2 ? <span key={i} className="id">{part}</span> : part));
+const plainName = (name: string) => name.replace(/ \(made up\)$/, ""); // the sign-in says it once for all of them
 
 function savedSession(): ConsoleSession | null {
   try {
@@ -86,44 +101,54 @@ function StaffSignIn({ onSignedIn }: { onSignedIn: (session: ConsoleSession) => 
   };
 
   return (
-    <main className="sign-in">
-      <h1>HiveMart customer care console</h1>
-      <p className="note muted">Made-up staff for the demo; no password is asked.</p>
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-      <div className="customers">
-        {staff.map((person) => (
-          <button key={person.executive_id} type="button" onClick={() => void pick(person.executive_id)}>
-            <span className="name">{person.name}</span>
-            <span className="id">{person.executive_id}</span>
-          </button>
-        ))}
-      </div>
-    </main>
+    <Door
+      room="desk"
+      title="HiveMart customer care"
+      note="The executive's console. Made-up staff for the demo; no password is asked."
+      ask="Who is on duty?"
+      say={
+        error ? (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        ) : (
+          <p>Pick a name to see the tickets that need a person.</p>
+        )
+      }
+      groups={
+        staff.length
+          ? [{ title: "", people: staff.map((p) => ({ id: p.executive_id, name: plainName(p.name) })) }]
+          : []
+      }
+      onPick={(id) => void pick(id)}
+    />
   );
 }
 
 function Desk({ session, onSignOut }: { session: ConsoleSession; onSignOut: () => void }) {
   const token = session.console_token;
-  const [which, setWhich] = useState<"open" | "all">("open");
-  const [rows, setRows] = useState<TicketRow[]>([]);
-  const [chosen, setChosen] = useState<string | null>(null);
+  const [rows, setRows] = useState<TicketRow[] | null>(null); // null until the first look
+  const [shown, setShown] = useState<{ id: string | null; byHand: boolean }>({ id: null, byHand: false });
   const [ticket, setTicket] = useState<TicketView | null>(null);
+  const [staff, setStaff] = useState<Record<string, string>>({ [session.executive_id]: plainName(session.name) });
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0); // a decision made here: look again at once
+
+  useEffect(() => {
+    executives()
+      .then((all) => setStaff(Object.fromEntries(all.map((p) => [p.executive_id, plainName(p.name)]))))
+      .catch(() => {}); // the others then go by their id
+  }, []);
 
   useEffect(() => {
     let stopped = false;
     const look = async () => {
       try {
-        const found = await listTickets(token, which);
+        const found = await allTickets(token);
         if (stopped) return;
         setRows(found);
-        const pick = chosen ?? found[0]?.ticket_id ?? null;
-        if (pick !== chosen) setChosen(pick);
+        const pick = shownTicket(found, shown.id, shown.byHand);
+        if (pick !== shown.id) setShown({ id: pick, byHand: false });
         const view = pick ? await loadTicket(token, pick) : null;
         if (!stopped) setTicket(view);
         setError(null);
@@ -139,233 +164,278 @@ function Desk({ session, onSignOut }: { session: ConsoleSession; onSignOut: () =
       stopped = true;
       window.clearInterval(timer);
     };
-  }, [token, which, chosen, tick, onSignOut]);
+  }, [token, shown, tick, onSignOut]);
 
   return (
-    <main className="panel">
-      <aside className="case-list">
+    <main className="hive desk">
+      <aside className="rail">
         <header>
-          <strong>Tickets</strong>
-          <button type="button" onClick={onSignOut}>
+          <Mark />
+          <h1>HiveMart customer care</h1>
+        </header>
+        <p className="who">
+          <span>
+            {plainName(session.name)} <span className="id">({session.executive_id})</span>
+          </span>
+          <button type="button" className="link" onClick={onSignOut}>
             Sign out
           </button>
-        </header>
-        <p className="muted">
-          {session.name} ({session.executive_id})
         </p>
-        <div className="which" role="group" aria-label="Which tickets">
-          <button type="button" aria-pressed={which === "open"} onClick={() => setWhich("open")}>
-            Open
-          </button>
-          <button type="button" aria-pressed={which === "all"} onClick={() => setWhich("all")}>
-            All
-          </button>
-        </div>
         {error && (
           <p className="error" role="alert">
             {error}
           </p>
         )}
-        {!rows.length && !error && <p className="muted">No tickets {which === "open" ? "waiting" : "yet"}.</p>}
-        {rows.map((row) => (
-          <button
-            key={row.ticket_id}
-            type="button"
-            className={`case-row${row.ticket_id === chosen ? " chosen" : ""}`}
-            onClick={() => setChosen(row.ticket_id)}
-          >
-            <span>
-              <strong>{row.ticket_id}</strong> <span className={`tag ${row.status.toLowerCase()}`}>{words(row.status)}</span>
-              {row.priority === "high" && <span className="tag high">high</span>}
-            </span>
-            <span>{words(row.issue_type)}</span>
-            <span className="muted">
-              {row.customer_name} · {row.order_id ?? "no order"} · {words(row.reason)}
-            </span>
-          </button>
-        ))}
+        <div className="tickets">
+          {rows &&
+            PARTS.map(({ title, holds }, i) => {
+              const part = rows.filter((row) => holds.includes(row.status));
+              if (!part.length && i > 0) return null; // the first is always there: it answers "is anything waiting?"
+              return (
+                <section key={title} aria-label={title}>
+                  <h2>{title}</h2>
+                  {!part.length && <p className="soft">Nothing right now.</p>}
+                  <ul>
+                    {part.map((row) => (
+                      <li key={row.ticket_id}>
+                        <Row row={row} chosen={row.ticket_id === shown.id} onPick={() => setShown({ id: row.ticket_id, byHand: true })} />
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              );
+            })}
+        </div>
       </aside>
-      <section className="case-detail">
+      <section className="sheet" key={ticket?.ticket_id ?? "none"}>
         {ticket ? (
-          <TicketDetail ticket={ticket} token={token} onDecided={() => setTick((n) => n + 1)} />
+          <TicketDetail
+            ticket={ticket}
+            token={token}
+            staff={staff}
+            onDecided={() => {
+              setShown({ id: ticket.ticket_id, byHand: true }); // what was decided stays in view
+              setTick((n) => n + 1);
+            }}
+          />
         ) : (
-          <p className="muted">Pick a ticket.</p>
+          rows?.length === 0 &&
+          !error && (
+            <div className="file">
+              <h2>No tickets yet</h2>
+              <p>When HiveMind needs a person to decide a case, its ticket shows up here by itself.</p>
+            </div>
+          )
         )}
       </section>
     </main>
   );
 }
 
-function TicketDetail({ ticket, token, onDecided }: { ticket: TicketView; token: string; onDecided: () => void }) {
+function Row({ row, chosen, onPick }: { row: TicketRow; chosen: boolean; onPick: () => void }) {
+  const reason = listReason(row.reason);
+  return (
+    <button type="button" className={`ticket${chosen ? " chosen" : ""}`} aria-current={chosen} onClick={onPick}>
+      <span className="line">
+        <strong>{row.customer_name}</strong>
+        <span>{day(row.updated_at)}</span>
+      </span>
+      <span className="line">
+        <span>{sentence(row.issue_type)}</span>
+        {row.status === "APPROVED" && <Ended mark="M2.5 6.5 5 9l4.5-6" word="Approved" />}
+        {row.status === "REJECTED" && <Ended mark="M3 3l6 6M9 3l-6 6" word="Rejected" />}
+        {row.status === "CLOSED" && <span>Closed</span>}
+        {row.priority === "high" && row.status === "OPEN" && <span className="urgent">High priority</span>}
+      </span>
+      {reason && row.status === "OPEN" && <span>{sentence(reason)}</span>}
+    </button>
+  );
+}
+
+const Ended = ({ mark, word }: { mark: string; word: string }) => (
+  <span className="ended">
+    <svg viewBox="0 0 12 12" aria-hidden="true">
+      <path d={mark} />
+    </svg>
+    {word}
+  </span>
+);
+
+// whose records a finding comes from, as the executive would say it
+const SOURCES: Record<string, string> = {
+  inventory_store: "Store",
+  customer_history: "Customer",
+  media: "Photos",
+};
+
+function TicketDetail({ ticket, token, staff, onDecided }: {
+  ticket: TicketView;
+  token: string;
+  staff: Record<string, string>;
+  onDecided: () => void;
+}) {
   const file = ticket.handoff;
   const rules = (file["rules"] as Record<string, unknown>[] | undefined) ?? [];
   const checked = (file["checked"] as Record<string, unknown>[] | undefined) ?? [];
-  const open = (file["open_questions"] as string[] | undefined) ?? [];
+  const unanswered = (file["open_questions"] as string[] | undefined) ?? [];
   const records = file["records"] as { verdict?: string; facts?: string[]; contradictions?: string[] } | undefined;
   const claimed = file["claimed"] as { items?: string[]; amount_paise?: number | null; money_to?: string | null } | undefined;
   const trip = file["trip"] as Record<string, unknown> | undefined;
+  const said = typeof file["customer_words"] === "string" ? file["customer_words"] : null;
+  const who = (id: string) => (id === "hivemind" ? "HiveMind" : id === "customer" ? ticket.case.customer_name : (staff[id] ?? id));
+
+  // everything the executive decides on, each thing once: what is not settled first, then each source's records
+  const proof: { from: string; note?: string; text: string; warn?: boolean }[] = [
+    ...(records?.contradictions ?? []).map((why) => ({ from: "In conflict", text: sentence(plain(why)), warn: true })),
+    ...unanswered.map((q) => ({ from: "Still open", text: sentence(q) })),
+    ...checked.map((one) => ({
+      from: SOURCES[String(one["check"])] ?? sentence(one["check"]),
+      text: plain(String(one["claim"] ?? "")),
+    })),
+    ...(trip ? [{ from: "Delivery trip", text: tripLine(trip) }] : []),
+    ...rules.map((part) => ({ from: "The rules", text: ruleLine(part) })),
+    ...(ticket.risk_explanation
+      ? [{ from: "Risk check", note: "for you only, never told to the customer", text: ticket.risk_explanation }]
+      : []),
+  ];
+
+  const bare = !proof.length && !said; // an old claim the business kept without one
 
   return (
-    <>
-      <h2>
-        {ticket.ticket_id} · {words(ticket.case.issue_type)}{" "}
-        <span className={`tag ${ticket.status.toLowerCase()}`}>{words(ticket.status)}</span>
-        {ticket.priority === "high" && <span className="tag high">high priority</span>}
-      </h2>
-      <p className="muted">
-        {ticket.case.customer_name} ({ticket.case.customer_id}) · order {ticket.case.order_id ?? "none"} · case{" "}
-        {ticket.case.case_id} ({words(ticket.case.state)}) · opened {time(ticket.created_at)}
-      </p>
-
-      <h3>Why it is with you</h3>
-      <p>{words(file["reason_words"])}</p>
-      <p>
-        <strong>Next step:</strong> {words(file["next_step"])}
-      </p>
-
-      <h3>Summary</h3>
-      <p className="summary">{ticket.summary}</p>
-
-      {ticket.risk_explanation && (
-        <>
-          <h3>Risk check (for you only; never told to the customer)</h3>
-          <p className="summary">{ticket.risk_explanation}</p>
-        </>
-      )}
-
-      {typeof file["customer_words"] === "string" && (
-        <>
-          <h3>The customer's words</h3>
-          <blockquote>{file["customer_words"] as string}</blockquote>
-        </>
-      )}
-
-      {claimed && (claimed.items?.length || claimed.amount_paise) ? (
-        <p>
-          <strong>Claimed:</strong> {claimed.items?.join(", ") || "—"}
-          {claimed.amount_paise ? ` · ${rupees(claimed.amount_paise)}` : ""}
-          {claimed.money_to ? ` · to the ${words(claimed.money_to)}` : ""}
+    <div className="case">
+      <article className="file">
+        <h2>{ticket.case.customer_name}</h2>
+        <p className="facts">
+          <strong>{sentence(ticket.case.issue_type)}</strong>
+          {ticket.status !== "OPEN" && !ticket.decision && <strong>{sentence(ticket.status.toLowerCase())}</strong>}
+          {ticket.priority === "high" && <span className="urgent">High priority</span>}
+          <span>{ticket.case.order_id ?? "No order"}</span>
+          <span>{ticket.case.customer_id}</span>
+          <span>{ticket.ticket_id}</span>
+          <span>Opened {time(ticket.created_at)}</span>
         </p>
-      ) : null}
 
-      {rules.length > 0 && (
-        <>
-          <h3>What the rules said</h3>
-          <table className="rules">
-            <thead>
-              <tr>
-                <th>Part</th>
-                <th>Outcome</th>
-                <th>Most</th>
-                <th>Why</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rules.map((part) => (
-                <tr key={String(part["part"])}>
-                  <td>{String(part["name"] ?? part["part"])}</td>
-                  <td>{words(part["outcome"])}</td>
-                  <td>
-                    {typeof part["max_amount_paise"] === "number" && part["outcome"] !== "person"
-                      ? rupees(part["max_amount_paise"])
-                      : "—"}
-                  </td>
-                  <td>{words(part["why"])}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </>
-      )}
+        {said && <blockquote aria-label="The customer's words">{keepIds(said)}</blockquote>}
 
-      {checked.length > 0 && (
-        <>
-          <h3>What HiveMind checked</h3>
-          <ul>
-            {checked.map((one, i) => (
-              <li key={i}>
-                <strong>{words(one["check"])}</strong>: {String(one["claim"] ?? "")}
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
+        {ticket.status === "OPEN" && !!file["next_step"] && (
+          <>
+            <h3>Next step</h3>
+            <p className="next">{sentence(file["next_step"])}</p>
+            <p className="why">Why it is with you: {reasonWords(ticket.reason)}</p>
+          </>
+        )}
 
-      {records && (
-        <>
-          <h3>The records ({words(records.verdict)})</h3>
-          <ul>
-            {(records.facts ?? []).map((fact, i) => (
-              <li key={`f${i}`}>{fact}</li>
-            ))}
-            {(records.contradictions ?? []).map((why, i) => (
-              <li key={`c${i}`} className="warn">
-                In conflict: {why}
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
+        {proof.length > 0 && (
+          <>
+            <h3>What the records show</h3>
+            <table>
+              <tbody>
+                {proof.map((one, i) => {
+                  const again = i > 0 && proof[i - 1].from === one.from; // a source is named once
+                  return (
+                    <tr key={i} className={`${again ? "same" : ""}${one.warn ? " warn" : ""}`}>
+                      <th scope="row">
+                        {!again && one.from}
+                        {one.note && <small>{one.note}</small>}
+                      </th>
+                      <td>{keepIds(one.text)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </>
+        )}
 
-      {open.length > 0 && (
-        <>
-          <h3>Still open</h3>
-          <ul>
-            {open.map((q, i) => (
-              <li key={i}>{q}</li>
-            ))}
-          </ul>
-        </>
-      )}
+        {/* hivemind's own telling of all this: worth having, not worth reading twice */}
+        {bare ? (
+          <p className="pre bare">{keepIds(plain(ticket.summary).replace(/\.?$/, "."))} No case file came with this ticket.</p>
+        ) : (
+          <details>
+            <summary>HiveMind&apos;s write-up</summary>
+            <p className="pre">{keepIds(plain(ticket.summary))}</p>
+            {!!claimed && !!(claimed.items?.length || claimed.amount_paise) && (
+              <p>
+                Claimed: {claimed.items?.join(", ") || "no item named"}
+                {claimed.amount_paise ? `, ${rupees(claimed.amount_paise)}` : ""}
+                {claimed.money_to ? `, to the ${words(claimed.money_to)}` : ""}
+              </p>
+            )}
+            {!!records?.facts?.length && (
+              <>
+                <p>Its reading of the records ({words(records.verdict)}):</p>
+                <ul>
+                  {records.facts.map((fact, i) => (
+                    <li key={i}>{keepIds(plain(fact))}</li>
+                  ))}
+                </ul>
+              </>
+            )}
+            <p>{ticket.case.case_id}</p>
+          </details>
+        )}
+      </article>
 
-      {trip && (
-        <>
-          <h3>The delivery trip</h3>
-          {trip["assigned"] ? (
-            <p>
-              Rider {String(trip["rider_id"])} · trip {String(trip["trip_id"])} · {words(trip["status"])} · delivered{" "}
-              {trip["delivered_at"] ? time(String(trip["delivered_at"])) : "—"} · partner notes {String(trip["partner_notes"] ?? 0)}
-            </p>
+      {(ticket.status === "OPEN" || ticket.decision || ticket.events.length > 0) && (
+        <aside className="side" aria-label="Decision and history">
+          {ticket.status === "OPEN" ? (
+            <DecisionForm ticket={ticket} token={token} onDecided={onDecided} />
           ) : (
-            <p>No trip was assigned.</p>
+            ticket.decision && (
+              <>
+                <h3>{ticket.status === "INFO_REQUESTED" ? "Waiting for the customer's answer" : "The decision"}</h3>
+                <p className="decided">
+                  {sentence(eventLine({ type: "decided", payload: ticket.decision, at: "", by_whom: "" }))}
+                </p>
+                <p className="why">By {who(ticket.decided_by ?? "")}</p>
+              </>
+            )
           )}
-        </>
-      )}
 
-      {ticket.status === "OPEN" ? (
-        <DecisionForm ticket={ticket} token={token} onDecided={onDecided} />
-      ) : (
-        ticket.decision && (
-          <p className="decided">
-            Decided by {ticket.decided_by}: {eventLine({ type: "decided", payload: ticket.decision, at: "", by_whom: "" })}
-          </p>
-        )
+          {/* that it was opened, and when, stands over the case already */}
+          {ticket.events.length > 1 && (
+            <>
+              <h3>History</h3>
+              <ol className="events">
+                {ticket.events.map((event, i) => {
+                  const line = event.type === "opened" ? reasonWords(event.payload["reason"]) : eventLine(event);
+                  return (
+                    <li key={i}>
+                      <strong>{event.type === "decided" ? sentence(line) : sentence(event.type)}</strong>
+                      {event.type !== "decided" && line && `: ${line}`}
+                      <small>
+                        {who(event.by_whom)}, {time(event.at)}
+                      </small>
+                    </li>
+                  );
+                })}
+              </ol>
+            </>
+          )}
+        </aside>
       )}
+    </div>
+  );
+}
 
-      <h3>History</h3>
-      <ul className="events">
-        {ticket.events.map((event, i) => (
-          <li key={i}>
-            <span className="muted">{time(event.at)}</span> <strong>{words(event.type)}</strong> ({event.by_whom})
-            {eventLine(event) && <> · {eventLine(event)}</>}
-          </li>
-        ))}
-      </ul>
-    </>
+function tripLine(trip: Record<string, unknown>): string {
+  if (!trip["assigned"]) return "No trip was assigned.";
+  const notes = Number(trip["partner_notes"] ?? 0);
+  const delivered = trip["delivered_at"] ? `, delivered ${time(String(trip["delivered_at"]))}` : `, ${words(trip["status"]).toLowerCase()}`;
+  return (
+    `Trip ${String(trip["trip_id"])} by rider ${String(trip["rider_id"])}${delivered}. ` +
+    `The partner left ${notes === 0 ? "no notes" : notes === 1 ? "1 note" : `${notes} notes`}.`
   );
 }
 
 function DecisionForm({ ticket, token, onDecided }: { ticket: TicketView; token: string; onDecided: () => void }) {
-  const [draft, setDraft] = useState<Draft>(emptyDraft);
+  const fresh = () => newDraft(ticket.claimable, ticket.can_cancel);
+  const [draft, setDraft] = useState<Draft>(fresh); // the sheet is keyed by ticket, so each ticket starts a new form
   const [problem, setProblem] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
 
-  useEffect(() => {
-    setDraft(emptyDraft); // a new ticket starts a new form
-    setProblem(null);
-  }, [ticket.ticket_id]);
-
-  const ways = WAYS.filter((w) => w.value !== "cancel" || ticket.can_cancel);
+  const ways = waysFor(ticket.claimable, ticket.can_cancel);
+  const offered = ways.some((w) => w.value === draft.way); // the records can change while the form is open
   const paying = draft.way === "refund_to_source" || draft.way === "wallet_credit";
 
   const submit = async (event: FormEvent) => {
@@ -376,7 +446,7 @@ function DecisionForm({ ticket, token, onDecided }: { ticket: TicketView; token:
     try {
       await decideTicket(token, ticket.ticket_id, body);
       setProblem(null);
-      setDraft(emptyDraft);
+      setDraft(fresh());
       onDecided();
     } catch (exc) {
       setProblem(exc instanceof Error ? exc.message : "the decision was not saved");
@@ -388,7 +458,7 @@ function DecisionForm({ ticket, token, onDecided }: { ticket: TicketView; token:
   return (
     <form className="decide" onSubmit={(event) => void submit(event)}>
       <h3>Your decision</h3>
-      <div role="radiogroup" aria-label="Decision" className="which">
+      <div role="radiogroup" aria-label="Decision" className="ways">
         {(["approve", "reject", "ask"] as const).map((d) => (
           <button
             key={d}
@@ -402,50 +472,48 @@ function DecisionForm({ ticket, token, onDecided }: { ticket: TicketView; token:
         ))}
       </div>
 
-      {draft.decision === "approve" && (
-        <>
-          <label>
-            How
-            <select value={draft.way} onChange={(e) => setDraft({ ...draft, way: e.target.value as Draft["way"] })}>
-              {ways.map((w) => (
-                <option key={w.value} value={w.value}>
-                  {w.label}
-                </option>
+      {draft.decision === "approve" &&
+        (offered && ways.length === 1 ? (
+          <p className="only">
+            <strong>{ways[0].label}</strong>
+            There is nothing to refund here. The customer is told that a person has taken it up.
+          </p>
+        ) : (
+          <>
+            <label>
+              How
+              <select
+                value={offered ? draft.way : ""}
+                onChange={(e) => setDraft({ ...draft, way: e.target.value as Draft["way"] })}
+              >
+                {!offered && <option value="">Pick one</option>}
+                {ways.map((w) => (
+                  <option key={w.value} value={w.value}>
+                    {w.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {paying &&
+              ticket.claimable.map((item) => (
+                <label key={item.part} className="pay">
+                  <span>
+                    {item.name}
+                    <small>Most the records allow: {rupees(item.max_amount_paise)}</small>
+                  </span>
+                  <span className="rs">
+                    ₹
+                    <input
+                      inputMode="decimal"
+                      aria-label={`Amount for ${item.name}`}
+                      value={draft.amounts[item.part] ?? ""}
+                      onChange={(e) => setDraft({ ...draft, amounts: { ...draft.amounts, [item.part]: e.target.value } })}
+                    />
+                  </span>
+                </label>
               ))}
-            </select>
-          </label>
-          {paying &&
-            (ticket.claimable.length ? (
-              <table className="rules">
-                <thead>
-                  <tr>
-                    <th>Part</th>
-                    <th>Most the records allow</th>
-                    <th>Amount (₹)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {ticket.claimable.map((item) => (
-                    <tr key={item.part}>
-                      <td>{item.name}</td>
-                      <td>{rupees(item.max_amount_paise)}</td>
-                      <td>
-                        <input
-                          inputMode="decimal"
-                          aria-label={`Amount for ${item.name}`}
-                          value={draft.amounts[item.part] ?? ""}
-                          onChange={(e) => setDraft({ ...draft, amounts: { ...draft.amounts, [item.part]: e.target.value } })}
-                        />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : (
-              <p className="muted">Nothing on this order is left to refund.</p>
-            ))}
-        </>
-      )}
+          </>
+        ))}
 
       {draft.decision === "reject" && (
         <label>
@@ -463,7 +531,7 @@ function DecisionForm({ ticket, token, onDecided }: { ticket: TicketView; token:
 
       {draft.decision === "ask" && (
         <label>
-          Question (goes into the customer's chat as you type it)
+          Question (the customer reads it word for word)
           <textarea
             rows={3}
             value={draft.question}
@@ -478,7 +546,7 @@ function DecisionForm({ ticket, token, onDecided }: { ticket: TicketView; token:
           {problem}
         </p>
       )}
-      <button type="submit" disabled={sending}>
+      <button type="submit" className="save" disabled={sending}>
         {sending ? "Saving…" : "Save decision"}
       </button>
     </form>

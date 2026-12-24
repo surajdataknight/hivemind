@@ -2,12 +2,11 @@
 // screen; the map shows the real run of the message picked (the latest, or one clicked), behind the panel key. three
 // saved runs can be watched too: the chat then shows the example's chat, in step with the map.
 
-import "@fontsource-variable/mona-sans/standard.css";
-import "./hive.css";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, MAX_PHOTOS, PHOTO_TYPES, type Session } from "./api";
+import { Receipt, Working } from "./ChatParts";
 import type { Message } from "./chatState";
-import type { Paid } from "./sse";
+import { Mark } from "./Mark";
 import { createMap, type LiveMap } from "./map/engine";
 import { EXAMPLES, exampleChat, type Example } from "./map/examples";
 import { PANEL_KEY, loadStories } from "./map/live";
@@ -17,8 +16,6 @@ import { AI_NOTICE, MAX_CHARS, QUICK, useChat } from "./useChat";
 const HOLD_MS = 12000; // the longest a reply waits, after it arrived, for its drop to land on the map
 const FIND_MS = 2000; // how long a reply that came before its story waits for the story to show up
 const LOOK_MS = { busy: 400, running: 2000, idle: 4000 };
-
-export const rupees = (paise: number) => "₹" + (paise % 100 ? (paise / 100).toFixed(2) : String(paise / 100));
 
 function savedKey(): string {
   try {
@@ -33,30 +30,6 @@ function askedBy(messages: Message[], i: number): string | null {
   for (let j = i - 1; j >= 0; j--) if (messages[j].role === "customer") return messages[j].clientMsgId;
   return null;
 }
-
-function Receipt({ paid }: { paid: Paid }) {
-  return (
-    <div className="paid">
-      <strong>{rupees(paid.amount_paise)}</strong>
-      {paid.cancelled ? `Order ${paid.order_id} is cancelled. ` : ""}
-      {paid.to === "wallet" ? "In your HiveMart wallet." : "On its way back to how you paid."}
-    </div>
-  );
-}
-
-const Working = ({ lines, reply }: { lines: string[]; reply?: string }) => (
-  <div className="now lines" data-reply={reply} aria-label="HiveMind is working on it">
-    {lines.length ? (
-      lines.map((line) => <p key={line}>{line}…</p>)
-    ) : (
-      <span className="dots">
-        <i />
-        <i />
-        <i />
-      </span>
-    )}
-  </div>
-);
 
 const without = (set: ReadonlySet<string>, id: string) => {
   if (!set.has(id)) return set;
@@ -292,16 +265,12 @@ export function Hive({ session, onSignOut, onNoMap }: { session: Session; onSign
 
       <section className="shop" aria-label="Customer chat">
         <header>
-          <svg viewBox="0 0 36 36" aria-hidden="true">
-            <path d="M18 2 32 10v16L18 34 4 26V10z" fill="#f7b52c" />
-            <path d="M11 15h14l-1.6 9.5H12.6z" fill="#0b6e4f" />
-            <path d="M14 15c0-6 8-6 8 0" fill="none" stroke="#0b6e4f" strokeWidth="2.4" />
-          </svg>
+          <Mark />
           <h1>HiveMart support</h1>
         </header>
         <p className="who">
           <span>
-            Signed in as {session.name} ({session.customer_id})
+            {session.name} <span className="id">({session.customer_id})</span>
           </span>
           <button type="button" className="link" onClick={() => void c.open(true)} disabled={chat.busy}>
             New chat

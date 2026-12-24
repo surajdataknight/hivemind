@@ -22,9 +22,8 @@ const PHOTO_WORDS = "Here is the photo."; // what goes with photos sent with no 
 const LOOK_EVERY_MS = 4000; // while idle: a message hivemind writes later (a person's decision) shows up
 
 export const AI_NOTICE =
-  "You are chatting with HiveMind, an AI assistant, not a person. It reads your orders, deliveries and coupons to " +
-  "answer you. When it can't settle something itself, a person in customer care reviews it and the answer comes " +
-  "back here.";
+  "HiveMind is an AI assistant. It reads your orders, deliveries and coupons to answer you. What it can't settle " +
+  "goes to a person in customer care, and the answer comes back here.";
 
 // buttons that already know what the customer wants, so no model has to read the message
 export const QUICK: { label: string; intent: Intent }[] = [

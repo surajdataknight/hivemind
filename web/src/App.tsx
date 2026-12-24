@@ -1,11 +1,14 @@
+import "@fontsource-variable/mona-sans/standard.css";
+import "./styles.css";
+import "./hive.css";
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import type { Session } from "./api";
 import { Chat } from "./Chat";
 import { Console } from "./Console";
+import { Hallway } from "./Door";
 import { Panel } from "./Panel";
 import { SignIn } from "./SignIn";
 import { CONVERSATION_KEY } from "./useChat";
-import "./styles.css";
 
 const SESSION_KEY = "hivemind.session";
 const WIDE = "(min-width: 1000px)"; // the live map needs a computer's screen; a narrower one gets the plain chat
@@ -63,7 +66,7 @@ function CustomerChat() {
   if (!session) return <SignIn onSignedIn={signedIn} />;
   if (!wide || noMap) return <Chat session={session} onSignOut={signOut} />;
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<Hallway />}>
       <Hive session={session} onSignOut={signOut} onNoMap={mapFailed} />
     </Suspense>
   );

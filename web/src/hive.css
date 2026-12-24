@@ -1,4 +1,5 @@
-/* the customer chat beside the live map. everything is under .hive, so today's screens keep their own look */
+/* the look of the screens (colours, font, buttons, focus), the customer chat, and the live map beside it. everything
+   is under .hive; the sign-ins and the console build on it in door.css and desk.css */
 .hive {
   --pine: #0f3a2d; --ink: #10271e; --mist: #a9c8ba; --coral: #ff8468; --milk: #fffdf7; --honey: #f7b52c;
   --leaf: #0b6e4f; --line: #e4e8dd; --quiet: #5a6d63; --soft: #eff3ea; --chat: 380px; --sheet: 0px;
@@ -66,8 +67,10 @@
 .hive .shop > header { display: flex; align-items: center; gap: 10px; padding: 18px 24px 4px; }
 .hive .shop > header svg { width: 30px; height: 30px; flex: none; }
 .hive .shop h1 { font-size: 17px; font-weight: 700; flex: 1; white-space: nowrap; }
-.hive .who { padding: 0 24px; font-size: 13.5px; color: var(--quiet); display: flex; gap: 14px; }
-.hive .who span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hive .who { padding: 0 24px; font-size: 13.5px; color: var(--quiet); display: flex; align-items: baseline; gap: 14px; }
+.hive .who > span { flex: 1; }
+.hive .who .link { flex: none; }
+.hive .id { white-space: nowrap; } /* an id is never broken over two lines */
 .hive .link {
   font-size: 14px; color: var(--leaf); font-weight: 620; text-decoration: underline; text-decoration-thickness: 1.5px;
   text-underline-offset: 4px;
@@ -138,13 +141,18 @@
 .hive .box { display: flex; align-items: flex-end; gap: 8px; background: var(--soft); border-radius: 16px; padding: 8px 8px 8px 12px; }
 .hive .box textarea {
   flex: 1; border: 0; background: none; resize: none; font: inherit; color: var(--ink); line-height: 1.4;
-  padding: 6px 0; outline: none;
+  padding: 6px 0; outline: none; field-sizing: content; max-height: calc(8.4em + 12px);
+  scrollbar-width: thin; scrollbar-color: #b4c4b6 #0000;
 }
 .hive .box:focus-within { box-shadow: 0 0 0 3px #f7b52c99; }
 .hive .box .add { font-size: 22px; line-height: 1; width: 34px; height: 34px; text-align: center; border-radius: 10px; color: var(--leaf); }
 .hive .box .send {
   background: var(--leaf); color: #fff; border-radius: 12px; height: 36px; padding: 0 14px; font-weight: 650;
 }
+
+/* the chat with no map beside it: the same paper, across a narrow window */
+.hive.plain { --chat: 100%; background: var(--milk); }
+.hive.plain .shop { right: 0; max-width: 720px; margin: 0 auto; }
 
 /* the hive's words */
 .hive .top { position: fixed; left: calc(var(--chat) + 36px); top: 22px; color: #f1f7f1; pointer-events: none; }

@@ -1,0 +1,139 @@
+/* the executive's console: the tickets on the green, the chosen one a tab of the paper its case file is on, and the
+   decision in a pane of its own beside the file, always in view when the window has room. a work tool: nothing here
+   moves on its own */
+.hive.desk { display: grid; grid-template-columns: var(--chat) minmax(0, 1fr); }
+/* the paper's shadow is drawn here, not by the paper, so it never falls on the chosen tab */
+.desk .rail {
+  display: flex; flex-direction: column; min-height: 0; color: #f1f7f1;
+  background: linear-gradient(90deg, #0000 calc(100% - 20px), #04160f80);
+}
+.desk .rail > header { display: flex; align-items: center; gap: 10px; padding: 18px 24px 4px; }
+.desk .rail > header svg { width: 30px; height: 30px; flex: none; }
+.desk h1 { font-size: 17px; font-weight: 700; }
+.desk .who { color: var(--mist); }
+.desk .rail .link { color: var(--honey); }
+.desk .rail > .error { color: #ffa38d; padding: 12px 24px 0; }
+.desk .tickets {
+  flex: 1; margin-top: 10px; padding: 0 0 34px 8px; overflow: hidden auto; scrollbar-width: none;
+  -webkit-mask: linear-gradient(#0000, #000 14px calc(100% - 34px), #0000);
+  mask: linear-gradient(#0000, #000 14px calc(100% - 34px), #0000);
+}
+.desk .tickets h2 { padding: 18px 16px 6px; font-size: 14px; font-weight: 620; color: #f1f7f1; }
+.desk .tickets .soft { padding: 0 16px 6px; color: var(--mist); }
+.desk ul { list-style: none; margin: 0; padding: 0; }
+.desk .ticket {
+  display: grid; width: 100%; gap: 2px; padding: 9px 24px 10px 16px; border-radius: 12px 0 0 12px; font-size: 14px;
+  line-height: 1.4; color: var(--mist); transition: background .2s;
+}
+.desk .ticket strong { font-size: 16px; font-weight: 640; color: #f1f7f1; }
+.desk .ticket .line { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.desk .ticket .line > :last-child { flex: none; }
+.desk .ticket:hover { background: #1a4b3b; }
+.desk .ticket:focus-visible { outline-offset: -3px; border-radius: 12px; }
+.desk .ticket.chosen { background: var(--milk); color: var(--quiet); }
+.desk .ticket.chosen strong { color: var(--ink); }
+.desk .ended { display: inline-flex; align-items: center; gap: 6px; }
+.desk .ended svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.desk .urgent { font-weight: 660; color: #ffa38d; }
+.desk :is(.chosen, .sheet) .urgent { color: #a3361f; }
+
+.desk .sheet { background: var(--milk); overflow: hidden; }
+.desk .case { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.desk .file { padding: 34px 44px 60px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #cfd8cc #0000; }
+.desk .file > * { max-width: 900px; }
+.desk .file h2 {
+  font-size: clamp(30px, 2.3vw, 44px); line-height: 1.04; font-weight: 760; letter-spacing: -.028em; text-wrap: balance;
+}
+.desk .file h2 + p { margin-top: 12px; color: var(--quiet); }
+.desk .file .facts { display: flex; flex-wrap: wrap; gap: 2px 20px; }
+.desk .facts strong { font-weight: 640; color: var(--ink); }
+.desk .file blockquote {
+  margin: 26px 0 0; width: fit-content; max-width: min(60ch, 100%); padding: 12px 17px; border-radius: 18px;
+  border-bottom-left-radius: 5px; background: var(--leaf); color: #fff; line-height: 1.45; white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.desk h3 { font-size: 16px; line-height: 1.3; font-weight: 700; margin: 30px 0 8px; }
+.desk .next, .desk .decided {
+  font-size: 20px; line-height: 1.36; font-weight: 600; letter-spacing: -.01em; text-wrap: pretty; overflow-wrap: anywhere;
+}
+.desk .why { margin-top: 6px; color: var(--quiet); }
+.desk table { border-collapse: collapse; width: 100%; }
+.desk :is(th, td) { border-top: 1px solid var(--line); padding: 9px 0; vertical-align: top; text-align: left; line-height: 1.45; }
+.desk th { width: 176px; padding-right: 24px; font-weight: 640; }
+.desk th small { display: block; font-size: 14px; font-weight: 450; line-height: 1.35; color: var(--quiet); }
+.desk tr:last-child > * { border-bottom: 1px solid var(--line); }
+.desk tr.same > * { border-top-color: #0000; padding-top: 0; }
+.desk tr.warn { color: #a3361f; font-weight: 600; }
+.desk details { margin-top: 22px; }
+.desk summary {
+  width: fit-content; cursor: pointer; list-style: none; font-size: 14px; font-weight: 620; color: var(--leaf);
+  text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 4px;
+}
+.desk summary::-webkit-details-marker { display: none; }
+.desk details :is(p, ul) { margin-top: 12px; max-width: 72ch; color: var(--quiet); }
+.desk details li { padding: 3px 0; }
+.desk .bare { margin-top: 26px; }
+.desk .pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.desk .pre::first-letter { text-transform: uppercase; }
+
+.desk .side { width: 388px; overflow-y: auto; padding: 38px 28px 40px; background: var(--soft); scrollbar-width: none; }
+.desk .side h3:first-child { margin-top: 0; }
+.desk .decide { display: flex; flex-direction: column; gap: 18px; }
+.desk .decide h3 { margin: 0; font-size: 20px; letter-spacing: -.012em; }
+.desk .ways { display: flex; gap: 2px; padding: 3px; border-radius: 14px; background: #d9e3d4; }
+.desk .ways button {
+  flex: 1 1 auto; padding: 8px 9px; border-radius: 11px; text-align: center; font-size: 14px; font-weight: 640;
+  color: #40554a; white-space: nowrap; transition: background .2s, color .2s;
+}
+.desk .ways button:hover { color: var(--ink); }
+.desk .ways button[aria-checked="true"] { background: var(--milk); color: var(--ink); box-shadow: 0 0 0 1.5px var(--leaf); }
+.desk .decide label { display: block; font-size: 14px; font-weight: 640; }
+.desk .decide :is(select, textarea) {
+  display: block; width: 100%; margin-top: 7px; font: inherit; font-weight: 450; color: var(--ink);
+  background: var(--milk); border: 1.5px solid #c6d2c4; border-radius: 12px; padding: 9px 8px;
+}
+.desk .decide textarea { resize: vertical; line-height: 1.4; }
+.desk .only { font-size: 14px; line-height: 1.45; color: var(--quiet); }
+.desk .only strong { display: block; font-size: 16px; font-weight: 640; color: var(--ink); }
+.desk .decide .pay { display: flex; align-items: center; gap: 14px; }
+.desk .pay + .pay { border-top: 1px solid #d6dfd2; padding-top: 12px; margin-top: -4px; }
+.desk .pay > span:first-child { flex: 1; line-height: 1.3; text-wrap: balance; }
+.desk .pay small { display: block; font-size: 14px; font-weight: 450; color: var(--quiet); margin-top: 2px; }
+.desk .pay .rs {
+  display: flex; align-items: center; gap: 4px; width: 104px; padding: 0 11px; background: var(--milk);
+  border: 1.5px solid #c6d2c4; border-radius: 12px; font-size: 16px; font-weight: 620;
+}
+.desk .pay input { width: 100%; border: 0; background: none; font: inherit; color: var(--ink); padding: 8px 0; outline: none; }
+.desk .decide :is(select, textarea):focus-visible, .desk .rs:focus-within {
+  outline: 3px solid var(--honey); outline-offset: 1px; border-radius: 12px;
+}
+.desk .save {
+  height: 46px; border-radius: 12px; background: var(--leaf); color: #fff; text-align: center; font-weight: 660;
+  transition: background .2s;
+}
+.desk .save:hover:not(:disabled) { background: #095a41; }
+.desk .events { list-style: none; margin: 0; padding: 0; line-height: 1.42; }
+.desk .events li { padding: 10px 0; border-top: 1px solid #d6dfd2; overflow-wrap: anywhere; }
+.desk .events strong { font-weight: 640; }
+.desk .events small { display: block; margin-top: 2px; font-size: 14px; color: var(--quiet); }
+
+@media (max-width: 1439px) { .hive.desk { grid-template-columns: 332px minmax(0, 1fr); } }
+/* no room for a third column: the decision goes under the case file */
+@media (max-width: 1239px) {
+  .hive.desk { grid-template-columns: 300px minmax(0, 1fr); }
+  .desk .sheet { overflow-y: auto; scrollbar-width: thin; scrollbar-color: #cfd8cc #0000; }
+  .desk .case { display: block; height: auto; }
+  .desk .file { padding: 30px 32px 40px; overflow: visible; }
+  .desk .side { width: auto; padding: 28px 32px 50px; overflow: visible; }
+  .desk .side > * { max-width: 520px; }
+}
+@media (max-width: 760px) {
+  .hive.desk { display: flex; flex-direction: column; overflow-y: auto; }
+  .desk .tickets { max-height: 40vh; padding: 0 8px 34px; }
+  .desk .rail { background: none; flex: none; }
+  .desk .ticket { border-radius: 12px; padding-right: 16px; }
+  .desk .sheet { overflow: visible; flex: 1 0 auto; }
+  .desk .file { padding: 24px 20px 30px; }
+  .desk .side { padding: 24px 20px 40px; }
+  .desk th { width: 108px; padding-right: 14px; }
+}
