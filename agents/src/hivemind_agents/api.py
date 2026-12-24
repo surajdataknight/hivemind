@@ -37,7 +37,7 @@ from hivemind_agents.backend_client import ActionRefused
 from hivemind_agents.capabilities.identity import NotSignedIn
 from hivemind_agents.capabilities.input_guard import MAX_MESSAGE_CHARS
 from hivemind_agents.chat import Busy, ChatService, NotYours
-from hivemind_agents.contracts import IntentHint
+from hivemind_agents.contracts import MAX_PHOTOS, IntentHint
 from hivemind_agents.limits import Limits
 from hivemind_agents.live_map import LiveMap
 from hivemind_agents.panel import PanelReader
@@ -53,7 +53,8 @@ class MessageIn(BaseModel):
                                description="made by the screen for each send; a repeat gets the first reply again")
     intent: IntentHint | None = Field(default=None, description="set when the customer pressed a button")
     photo_ids: list[Annotated[str, Field(pattern=r"^ATT-[0-9A-F]{12}$")]] = Field(
-        default_factory=list, max_length=3, description="photos sent first (POST .../photos), going with this message")
+        default_factory=list, max_length=MAX_PHOTOS,
+        description="photos sent first (POST .../photos), going with this message")
 
 
 class PhotoIn(BaseModel):

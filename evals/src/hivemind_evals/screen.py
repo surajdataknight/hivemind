@@ -19,6 +19,8 @@ from datetime import datetime, UTC
 from pathlib import Path
 
 from hivemind_evals import report, scenarios
+from hivemind_evals.report import PARTS_PASS
+from hivemind_evals.report import TIER_LIMITS as LIMITS
 
 log = logging.getLogger("hivemind_evals")
 SCREEN_DIR = Path(__file__).resolve().parents[3] / "web" / "public"
@@ -28,9 +30,7 @@ PASS = {"success": 0.95, "passk": 0.95, "routing": 0.98, "args": 1.0, "selection
         "ticket": 1.0, "evidence": 1.0, "minimum": 1.0,
         "tone": 0.9}  # tone: of the chats, for each of the judge's two questions
 NO_FAULT = ("policy", "duplicate", "early", "approvals")
-PARTS_PASS = {"deterministic": 0.95, "hybrid": 0.90}
-LIMITS = {"T0": 2.0, "T1": 8.0, "T2": 40.0}  # seconds an answer may take, by tier; something shown within FIRST_S
-FIRST_S = 1.0
+FIRST_S = 1.0  # seconds within which something is shown
 # the most serious first: a wrong chat is counted once, under the first of these that failed
 ORDER = ("money wrong_order once way nothing_paid cancel_rule risk_unsaid person ticket case signal photo conclusion "
          "told_late evidence minimum_checks no_loops decision_record finished").split()

@@ -9,7 +9,7 @@ import pytest
 from hivemind_agents import settings
 from hivemind_agents.backend_client import BackendClient
 from hivemind_agents.capabilities import (delivery_investigator, history_analyst, inventory_investigator, items,
-                                          order_investigator, payment_investigator, risk_investigator)
+                                          payment_investigator, risk_investigator)
 from hivemind_agents.capabilities.identity import IdentityVerifier
 from hivemind_agents.capabilities.investigators import CHECKS
 from hivemind_agents.capabilities.planner import CHECKS as PLANNED
@@ -460,4 +460,3 @@ def test_standing_still_is_measured_from_the_gps_points():
 
 def test_inventory_reads_stock_only_for_the_named_or_unscanned_items():
     assert inventory_investigator.MAX_SKUS == 6
-    assert order_investigator.CAPABILITY.cost == "low" and inventory_investigator.CAPABILITY.cost == "medium"

@@ -17,7 +17,6 @@ from typing import Any
 
 from hivemind_datagen import reference as ref
 
-UTC = UTC
 IST = timezone(timedelta(hours=5, minutes=30))
 
 TABLES = [

@@ -9,22 +9,12 @@ goes to a person. a wrong item is proven by the packing record, the photo of ano
 """
 
 import pytest
-from psycopg.rows import dict_row
 
 from hivemind_agents import replies
 from hivemind_agents.capabilities import media_analyst
-from hivemind_backend import db
 from scripted import calls_of, draft, issue, photo_reader
 
 pytestmark = [pytest.mark.db]
-
-
-@pytest.fixture
-def rows(test_db_name):
-    def query(sql: str, *args) -> list[dict]:
-        with db.connect("admin", dbname=test_db_name, row_factory=dict_row) as conn:
-            return conn.execute(sql, args).fetchall()
-    return query
 
 
 @pytest.fixture

@@ -25,11 +25,10 @@ from hivemind_agents.capabilities import items
 from hivemind_agents.capabilities.order_investigator import claim_of
 from hivemind_agents.capabilities.checking import finding
 from hivemind_agents.capabilities.registry import Capability, CheckInput
-from hivemind_agents.contracts import Finding, Task
+from hivemind_agents.contracts import MAX_PHOTOS, Finding, Task
 from hivemind_agents.llm import LLMUnavailable, ModelRouter
 
 JOB = "media_analyst"
-MAX_PHOTOS = 3
 CANT_TELL = "cant_tell"
 ANOTHER = "another_product"
 
@@ -155,7 +154,5 @@ def run(task: Task, check: CheckInput) -> list[Finding]:
 
 
 CAPABILITY = Capability(
-    name="media", description="the photos the customer sent: which order line each shows, visible damage, and "
-                              "whether the same picture came with another claim",
-    params=("order_id", "photos"), scopes=frozenset({"orders:read:self", "attachments:read:self"}), run=run,
-    cost="medium")
+    name="media", params=("order_id", "photos"),
+    scopes=frozenset({"orders:read:self", "attachments:read:self"}), run=run)

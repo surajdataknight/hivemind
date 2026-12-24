@@ -14,10 +14,10 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from hivemind_agents import settings, tracing
+from hivemind_agents import tracing
 from hivemind_agents.backend_client import BackendClient, BackendError, NotFound
-from hivemind_agents.capabilities.identity import IdentityVerifier
 from hivemind_agents.llm import LLMUnavailable, ModelRouter
+from hivemind_evals import harness
 from hivemind_evals.scenarios import Scenario, opening
 
 MAX_STEPS = 10
@@ -124,9 +124,7 @@ class BaselineRun:
 def run(s: Scenario, shop, llm: ModelRouter) -> BaselineRun:
     out = BaselineRun(s.scenario_id)
     started = time.monotonic()
-    verifier = IdentityVerifier(settings.signing_key("HM_SESSION_SECRET"),
-                                settings.signing_key("HM_CASE_TOKEN_SECRET"))
-    _, token = verifier.mint_case_token(s.customer_id, "SES-BASELINE", f"baseline_{s.scenario_id}")
+    _, token = harness.verifier().mint_case_token(s.customer_id, "SES-BASELINE", f"baseline_{s.scenario_id}")
     backend = BackendClient(shop, token, tracing.Tracer(tracing.make_provider(None)))
     message = opening(s)
     seen: list[tuple[str, str]] = []

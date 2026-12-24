@@ -95,6 +95,4 @@ def run(task: Task, check: CheckInput) -> list[Finding]:
 
 CAPABILITY = Capability(
     name="delivery",
-    description="the delivery trip against the promised time, where the partner stood still, the handover (otp, "
-                "bags) and the partner's notes",
-    params=("order_id",), scopes=frozenset({"delivery:read:self"}), run=run, cost="medium")
+    params=("order_id",), scopes=frozenset({"delivery:read:self"}), run=run)

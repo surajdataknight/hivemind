@@ -308,8 +308,6 @@ def write(customer_text: str, facts: str, must: set[int], template: str, llm: Mo
 
 # the reply once support has put something right alone: what was paid, how, and when it arrives
 
-DESTINATION_WORDS = {"source": "your original payment method", "wallet": "your HiveMart wallet"}
-
 
 def _items(parts: list[dict]) -> str:
     named = [p["name"] for p in parts if p.get("name")]

@@ -9,9 +9,8 @@ that took money) is named from the payment check's findings; the business checks
 
 from hivemind_agents.backend_client import BackendClient
 from hivemind_agents.capabilities import reconciler
-from hivemind_agents.contracts import FactSheet, Finding, Issue
+from hivemind_agents.contracts import ITEM_CLAIMS, FactSheet, Finding, Issue
 
-PAYMENT_FINDINGS = ("payment.duplicate_capture", "payment.failed_debit_not_reversed")
 
 
 def risk_band(board: list[Finding]) -> str | None:
@@ -41,7 +40,7 @@ def inputs_for(issue: Issue, sheet: FactSheet | None, board: list[Finding]) -> d
     """the request to the rules. a case with no investigation (a cancellation) sends no claims."""
     if sheet is None:
         return {"claims": []}
-    claims = line_claims(sheet, board) if issue.case_type in ("item_missing_or_wrong", "quality") else []
+    claims = line_claims(sheet, board) if issue.case_type in ITEM_CLAIMS else []
     if issue.case_type in ("payment_failed", "refund"):
         claims = payment_claims(board)
     seen, unique = set(), []

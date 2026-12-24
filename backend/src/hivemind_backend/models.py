@@ -528,8 +528,7 @@ CaseState = Literal["OPEN", "INVESTIGATING", "DECIDING", "AWAITING_CUSTOMER", "A
 
 # a case is about one of the case types, or is a safety or legal message a person takes up, or a
 # message support could not read because every free model's daily quota was used up
-CaseIssueType = Literal["where_is_my_order", "item_missing_or_wrong", "quality", "cancellation", "refund",
-                        "payment_failed", "delivery_partner_behaviour", "offers_coupons", "safety", "legal", "unread"]
+CaseIssueType = Literal[IssueType, "safety", "legal", "unread"]
 
 
 class CaseOpenRequest(BaseModel):
@@ -769,7 +768,6 @@ class AttachmentResponse(AttachmentBody, Evidenced):
 
 # support: tickets and the customer care executive's console
 
-TicketId = Annotated[str, Field(pattern=r"^TKT-[0-9A-F]{6,10}$", examples=["TKT-0123456789"])]
 TicketStatus = Literal["OPEN", "INFO_REQUESTED", "APPROVED", "REJECTED", "CLOSED"]
 
 

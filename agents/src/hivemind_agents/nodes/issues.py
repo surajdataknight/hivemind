@@ -4,7 +4,7 @@ from hivemind_agents import conversation, replies
 from hivemind_agents.backend_client import ActionRefused, BackendClient
 from hivemind_agents.capabilities import case_manager, order_status, planner, triage
 from hivemind_agents.capabilities.checking import at
-from hivemind_agents.contracts import CaseRef, Issue, Reply, RunState
+from hivemind_agents.contracts import WITH_A_PERSON, CaseRef, Issue, Reply, RunState
 from hivemind_agents.nodes.run import (answer_the_person, case_of, chat_of, claim_words, issue_of, question_of, Run,
                                        RunContext, words_for_ticket)
 from hivemind_agents.tracing import set_output
@@ -174,7 +174,7 @@ def case_manager_node(state: RunState, runtime: Run) -> dict:
         span.set_attribute("hivemind.case.disputes", case.disputes)
         if case.state == "AWAITING_CUSTOMER" and case.ticket_id:
             return _asked_meanwhile(state, ctx, span, case)
-        if case.state in case_manager.WITH_A_PERSON:
+        if case.state in WITH_A_PERSON:
             return {"case": case, "piece": Reply(kind="already_with_person", text=_add_to_ticket(
                 state, ctx, span, case.case_id, case.ticket_id))}
         issue = issue_of(state)

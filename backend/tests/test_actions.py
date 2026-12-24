@@ -23,11 +23,6 @@ from test_contract import (bearer, check_body, check_problem, deciding_case, ext
 pytestmark = pytest.mark.db
 
 
-@pytest.fixture(scope="module")
-def client(test_db):
-    return TestClient(app)
-
-
 @pytest.fixture(autouse=True)
 def clean(clean_chat_state, clean_actions):
     """each test opens its own cases: one case per issue would otherwise hand it a case an earlier test moved on."""

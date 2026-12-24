@@ -47,7 +47,6 @@ from hivemind_agents.tracing import Tracer, set_output
 
 Pool = ConnectionPool[psycopg.Connection[dict[str, Any]]]  # its rows come as dicts
 
-SETTLES = {"source": "3-5 business days", "wallet": "right away"}
 OPEN_FOR = timedelta(days=1)  # how long a hand-over whose ticket would not open is tried again
 CARRY_FOR = timedelta(days=7)  # and a decision that could not be carried out: longer, as the person sees it as done
 PAY_FOR = timedelta(days=1)  # how long an approved action with no answer is sent again before the person hears of it
@@ -73,6 +72,11 @@ class TicketState(TypedDict, total=False):
     seen: list[str]             # events carried, so one read twice is carried once
     outcome: str | None         # approved, cancelled, rejected, taken_up, asked, refused
     detail: str | None
+
+
+def _fresh(state: TicketState) -> dict:
+    """the state a hand-over starts from: no ticket, event or outcome yet."""
+    return {**state, "ticket_id": None, "event": None, "outcome": None}
 
 
 @dataclass
@@ -346,8 +350,8 @@ class Tickets:
         left as it is."""
         self._begin(state["case_id"])
         if self.waiting(state["case_id"]) is None:
-            self.graph.invoke({**state, "ticket_id": None, "event": None, "outcome": None},
-                              self.config(state["case_id"]), context=self.ctx, interrupt_before=["write"])
+            self.graph.invoke(_fresh(state), self.config(state["case_id"]), context=self.ctx,
+                              interrupt_before=["write"])
 
     def let_go(self, case_id: str) -> None:
         """a prepared case whose run went no further: the sweep may take it."""
@@ -368,8 +372,7 @@ class Tickets:
                 if prepared and self.graph.get_state(self.config(case_id)).next:
                     self.graph.invoke(None, self.config(case_id), context=self.ctx)
                 else:
-                    self.graph.invoke({**state, "ticket_id": None, "event": None, "outcome": None},
-                                      self.config(case_id), context=self.ctx)
+                    self.graph.invoke(_fresh(state), self.config(case_id), context=self.ctx)
         finally:
             self._end(case_id)
         return self.waiting(case_id) or {}

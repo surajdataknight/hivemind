@@ -14,7 +14,8 @@ from hivemind_agents.backend_client import ActionRefused, BackendClient, Backend
 from hivemind_agents.capabilities import case_manager, input_guard, investigators
 from hivemind_agents.capabilities.registry import Capability
 from hivemind_agents.case_store import CaseStore, LeaseLost
-from hivemind_agents.contracts import CaseRef, ChatState, Chip, Decision, Issue, Plan, Reply, RunState
+from hivemind_agents.contracts import (CaseRef, ChatState, Chip, Decision, Issue, Plan, Reply, RunState,
+                                       photo_list)
 from hivemind_agents.llm import ModelRouter
 from hivemind_agents.reply_stream import ReplyStream
 from hivemind_agents.tracing import Tracer
@@ -95,7 +96,7 @@ def chat_of(state: RunState) -> ChatState:
 
 def photos_of(state: RunState) -> list[str]:
     """the photos sent with the message, then those an earlier one left waiting."""
-    return list(dict.fromkeys((state.get("photos") or []) + chat_of(state).photos))[:3]
+    return photo_list(state.get("photos") or [], chat_of(state).photos)
 
 
 def photos_left(state: RunState, ctx: RunContext) -> list[str]:

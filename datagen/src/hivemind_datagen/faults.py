@@ -130,10 +130,8 @@ class FaultInjector:
 
     # missing item
 
-    def missing_item__store_miss(self) -> None:
-        rec = self.take("missing_item/store_miss",
-                        lambda r: len(r.lines) >= 2 and self.single_payment(r) and self.quiet_line(r) is not None)
-        line = self.its_line(rec)
+    def miss_at_store(self, rec: OrderRec, line: dict) -> None:
+        """the line was never picked: no scans of it, and the store out of stock while the order was packed."""
         for scan in [s for s in rec.scans if s["sku"] == line["sku"]]:
             rec.scans.remove(scan)
             self.gen.t["store_inventory.pick_pack_scans"].remove(scan)
@@ -143,6 +141,12 @@ class FaultInjector:
         self.gen.stockouts[(store_id, line["sku"])].append((out_at, back_at))
         self.gen.add_stock_event(store_id, line["sku"], "stock_out", -1, out_at)
         self.gen.add_stock_event(store_id, line["sku"], "restock", self.rng.randint(20, 40), back_at)
+
+    def missing_item__store_miss(self) -> None:
+        rec = self.take("missing_item/store_miss",
+                        lambda r: len(r.lines) >= 2 and self.single_payment(r) and self.quiet_line(r) is not None)
+        line = self.its_line(rec)
+        self.miss_at_store(rec, line)
         self.truth(rec, "missing_item", "store_miss",
                    {"cause": "store_miss", "missing": [self.missing_line(rec, line)]},
                    {"summary": "an item from my order did not come", "skus": [line["sku"]]},

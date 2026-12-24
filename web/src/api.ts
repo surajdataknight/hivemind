@@ -15,7 +15,7 @@ export class ApiError extends Error {
   }
 }
 
-async function json<T>(response: Response): Promise<T> {
+export async function json<T>(response: Response): Promise<T> {
   if (!response.ok) {
     let detail = `request failed (${response.status})`;
     try {
@@ -29,7 +29,21 @@ async function json<T>(response: Response): Promise<T> {
   return (await response.json()) as T;
 }
 
-const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
+export const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
+
+// a sign-in lives in this browser tab only, so a reload keeps it and closing the tab signs out
+export function savedSession<T extends { expires_at: string }>(key: string): T | null {
+  try {
+    const raw = sessionStorage.getItem(key);
+    const session = raw ? (JSON.parse(raw) as T) : null;
+    return session && new Date(session.expires_at) > new Date() ? session : null;
+  } catch {
+    return null;
+  }
+}
+
+// money in paise, shown as rupees: 14900 -> ₹149, 1250 -> ₹12.50
+export const rupees = (paise: number) => "₹" + (paise % 100 ? (paise / 100).toFixed(2) : String(paise / 100));
 
 // what the chat says when a message could not be sent; a refusal over the service's limits (429) has its own words
 export function sendProblem(problem: unknown): string {

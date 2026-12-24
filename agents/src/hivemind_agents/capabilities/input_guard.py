@@ -19,6 +19,7 @@ import re
 from collections.abc import Callable, Iterable
 
 from hivemind_agents.backend_client import BackendError, NotFound
+from hivemind_agents.capabilities.pii_finder import EDGE
 from hivemind_agents.capabilities.surnames import SURNAMES
 from hivemind_agents.contracts import GuardResult
 
@@ -449,7 +450,6 @@ def neutralise_markup(text: str) -> str:
 
 
 Finder = Callable[[str], list]  # text -> finds with .start, .end and .kind (pii_finder.PiiFinder)
-_EDGE = " \t\r\n.,;:!?'\"()"
 
 
 def _expand(token: str, vault: PiiVault) -> str:
@@ -499,7 +499,7 @@ def _with_finds(original: str, text: str, finds: list, vault: PiiVault, swap: Ca
     if pieces is None:  # the finds cannot be placed: each one's words are hidden wherever they are written
         words = keep() if keep and finds else set()
         for find in sorted(finds, key=lambda f: f.start - f.end):
-            value = original[find.start:find.end].strip(_EDGE)
+            value = original[find.start:find.end].strip(EDGE)
             if value and not _only_words(value, words):
                 text = re.sub(rf"(?<![\w<]){re.escape(value)}(?![\w>])", _swapped(swap, find.kind), text)
         return text
@@ -508,9 +508,9 @@ def _with_finds(original: str, text: str, finds: list, vault: PiiVault, swap: Ca
         for start, end, token in pieces:
             if token is None and start < find.end and find.start < end:
                 a, b = max(start, find.start), min(end, find.end)
-                while a < b and original[a] in _EDGE:
+                while a < b and original[a] in EDGE:
                     a += 1
-                while b > a and original[b - 1] in _EDGE:
+                while b > a and original[b - 1] in EDGE:
                     b -= 1
                 if re.search(r"[A-Za-z0-9]", original[a:b]):
                     parts.append((a, b, find))
@@ -553,47 +553,46 @@ def guard(text: str, vault: PiiVault, known: Known = (), finder: Finder | None =
     for kind, value in sorted({(k, v) for k, v in known if v}, key=lambda kv: -len(kv[1])):
         text = re.sub(rf"(?i)(?<!\w){re.escape(value)}(?!\w)", _swapped(swap, kind), text)
 
+    def payment_credential() -> None:
+        if "contains_payment_credential" not in flags:
+            flags.append("contains_payment_credential")
+
+    def after_words(kind: str):  # keeps the words that named the value, swaps the value
+        return lambda m: m.group(0)[: m.start(1) - m.start(0)] + swap(kind, m.group(1))
+
     def card(match: re.Match) -> str:
         digits = re.sub(r"\D", "", match.group(0))
         if not 13 <= len(digits) <= 19 or not luhn_ok(digits):
             return match.group(0)
-        if "contains_payment_credential" not in flags:
-            flags.append("contains_payment_credential")
+        payment_credential()
         return swap("CARD", match.group(0))
 
     def last4(match: re.Match) -> str:
-        if match.group(1):  # "card ending 1234": keep the words, swap the digits
-            return match.group(0)[: match.start(1) - match.start(0)] + swap("CARD_LAST4", match.group(1))
+        if match.group(1):  # "card ending 1234"
+            return after_words("CARD_LAST4")(match)
         return swap("CARD_LAST4", match.group(2))
 
     def cvv(match: re.Match) -> str:
-        if "contains_payment_credential" not in flags:
-            flags.append("contains_payment_credential")
-        return match.group(0)[: match.start(1) - match.start(0)] + swap("CVV", match.group(1))
-
-    def pincode(match: re.Match) -> str:
-        return match.group(0)[: match.start(1) - match.start(0)] + swap("PINCODE", match.group(1))
+        payment_credential()
+        return after_words("CVV")(match)
 
     # cards first: a card number holds runs of digits a phone pattern could take
     text = _CARD.sub(card, text)
-    text = _EMAIL.sub(lambda m: swap("EMAIL", m.group(0)), text)
+    text = _EMAIL.sub(_swapped(swap, "EMAIL"), text)
     parts, at = [], 0
     for start, end in upi_spans(text):
         parts += [text[at:start], swap("UPI", text[start:end])]
         at = end
     text = "".join(parts) + text[at:]
-    text = _PHONE.sub(lambda m: swap("PHONE", m.group(0)), text)
+    text = _PHONE.sub(_swapped(swap, "PHONE"), text)
     text = _CARD_LAST4.sub(last4, text)
     text = _CVV.sub(cvv, text)
-    text = _PINCODE.sub(pincode, text)
+    text = _PINCODE.sub(after_words("PINCODE"), text)
 
     def aadhaar(match: re.Match) -> str:
         near = _AADHAAR_WORD.search(text[max(0, match.start() - 40):match.end() + 20])
         real = match.group(1)[0] not in "01" and verhoeff_ok("".join(match.groups()))
         return swap("AADHAAR", match.group(0)) if real or near else match.group(0)
-
-    def after_words(kind: str):  # keeps the words that named the value, swaps the value
-        return lambda m: m.group(0)[: m.start(1) - m.start(0)] + swap(kind, m.group(1))
 
     def name(match: re.Match) -> str:
         words = match.group(1).split()
@@ -631,7 +630,7 @@ def guard(text: str, vault: PiiVault, known: Known = (), finder: Finder | None =
         phone = (10 <= len(re.sub(r"\D", "", value)) <= 13 and not _NOT_PHONE_WORD.search(before)
                  and (_PHONE_WORD.search(before) or _PHONE_WORD.search(after)))
         if not (phone or _id_shaped(value)):  # "on 12 3885297969": the long run inside is still hidden
-            return re.sub(r"(?<!\d)\d{9,19}(?!\d)", lambda m: swap("NUMBER", m.group(0)), value)
+            return re.sub(r"(?<!\d)\d{9,19}(?!\d)", _swapped(swap, "NUMBER"), value)
         return swap("PHONE" if phone else "NUMBER", value)
 
     def any_pincode(match: re.Match) -> str:  # "my order number is 100311" is an order, not a pincode
@@ -646,12 +645,12 @@ def guard(text: str, vault: PiiVault, known: Known = (), finder: Finder | None =
 
     text = _AADHAAR.sub(aadhaar, text)
     text = _ACCOUNT.sub(after_words("BANK_ACCOUNT"), text)
-    text = _PAN.sub(lambda m: swap("PAN", m.group(0)), text)
-    text = _IFSC.sub(lambda m: swap("IFSC", m.group(0)), text)
+    text = _PAN.sub(_swapped(swap, "PAN"), text)
+    text = _IFSC.sub(_swapped(swap, "IFSC"), text)
     text = _BIRTH.sub(after_words("BIRTH_DATE"), text)
     text = _DIGITS.sub(long_number, text)
-    text = _SPELLED_EMAIL.sub(lambda m: swap("EMAIL", m.group(0)), text)
-    text = _SPELLED_PHONE.sub(lambda m: swap("PHONE", m.group(0)), text)
+    text = _SPELLED_EMAIL.sub(_swapped(swap, "EMAIL"), text)
+    text = _SPELLED_PHONE.sub(_swapped(swap, "PHONE"), text)
     for start, end in reversed(address_spans(text)):
         text = text[:start] + swap("ADDRESS", text[start:end]) + text[end:]
     text = _PLACE_PINCODE.sub(place_pincode, text)

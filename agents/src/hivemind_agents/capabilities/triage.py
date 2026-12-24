@@ -13,15 +13,15 @@ one, or a problem a person has, is asked nothing.
 """
 
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
 from hivemind_agents import conversation
 from hivemind_agents.backend_client import BackendClient, NotFound
 from hivemind_agents.capabilities import items
-from hivemind_agents.contracts import ChatState, Issue, OrderRef
+from hivemind_agents.capabilities.checking import at
+from hivemind_agents.contracts import ITEM_CLAIMS, LIVE, ChatState, Issue, OrderRef
 from hivemind_agents.wording import IST
 
-LIVE = ("PLACED", "CONFIRMED", "PACKING", "PACKED", "OUT_FOR_DELIVERY")
 DELIVERED = ("DELIVERED", "PARTIALLY_FULFILLED")
 RECENT_ORDERS = 5
 
@@ -36,9 +36,6 @@ FITS: dict[str, tuple[str, ...] | None] = {
 }
 
 
-# the case types that are about particular items of the order: when the customer named none, or a word fits two
-# lines, they are asked which
-NAMES_ITEMS = conversation.NAMES_ITEMS
 MAX_ITEM_CHIPS = 12  # buttons shown; a typed answer may name any line
 
 
@@ -59,12 +56,8 @@ class Triage:
 
 def recent_orders(backend: BackendClient) -> list[OrderRef]:
     rows = backend.my_orders(RECENT_ORDERS)["orders"]
-    return [OrderRef(order_id=r["order_id"], status=r["status"], placed_at=_at(r["placed_at"]),
-                     delivered_at=_at(r.get("delivered_at"))) for r in rows]
-
-
-def _at(value: str | None) -> datetime | None:
-    return datetime.fromisoformat(value.replace("Z", "+00:00")) if value else None
+    return [OrderRef(order_id=r["order_id"], status=r["status"], placed_at=at(r["placed_at"]),
+                     delivered_at=at(r.get("delivered_at"))) for r in rows]
 
 
 def _owned(order_id: str, recent: list[OrderRef], backend: BackendClient) -> bool:
@@ -98,7 +91,7 @@ def triage(issue: Issue, recent: list[OrderRef], backend: BackendClient, chat: C
     if settled.to_confirm and settled.order_id and not result.ask and not any(
             o.order_id == settled.order_id and o.status not in LIVE for o in recent):
         return Triage(settled, ask="cancel")
-    if result.ask or result.no_orders or not settled.order_id or settled.case_type not in NAMES_ITEMS:
+    if result.ask or result.no_orders or not settled.order_id or settled.case_type not in ITEM_CLAIMS:
         return result
     lines = backend.order(settled.order_id)["lines"]
     names = list(dict.fromkeys(line["name"] for line in lines))
@@ -159,7 +152,7 @@ WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", 
 
 def business_today(backend: BackendClient) -> date:
     """today on the business's clock (seeded time, never this computer's), as a day in india."""
-    return datetime.fromisoformat(backend.clock()["now"].replace("Z", "+00:00")).astimezone(IST).date()
+    return at(backend.clock()["now"]).astimezone(IST).date()
 
 
 def resolve_day(word: str, today: date) -> date | None:

@@ -106,13 +106,16 @@ def _review(args) -> None:
         results += [on, off]
         print(f"\n{name}: {check['gated']} gated of {len(chosen)}; " + ", ".join(
             f"{v} {check[v]}" for v in runner.REVIEW_VERDICTS))
-    report = {"command": "review", "sets": sets,
-              "results": [{"summary": r.summary(), "grades": [g.to_json() for g in r.grades],
-                           "transcripts": r.transcripts} for r in results]}
-    Path(args.out).write_text(json.dumps(report, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+    _write_report(args.out, {"command": "review", "sets": sets}, results)
+
+
+def _write_report(out: str, head: dict, results: list) -> None:
+    report = {**head, "results": [{"summary": r.summary(), "grades": [g.to_json() for g in r.grades],
+                                   "transcripts": r.transcripts} for r in results]}
+    Path(out).write_text(json.dumps(report, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
     for r in results:
         _show(r.summary())
-    print(f"\nreport: {args.out}")
+    print(f"\nreport: {out}")
 
 
 # the full suite
@@ -426,14 +429,11 @@ def main() -> None:
             print(f"  says: {scenarios_opening(s)}")
         return
 
-    if args.command in ("hard", "photos"):
-        llm = _router()
-        results = [runner.run_chats(chosen, llm, "hivemind", args.customer, harness.EVAL_DB, pause_s=args.pause)]
-    elif args.command == "small":
-        llm = _router()
-        results = [runner.run_chats(chosen, llm, "hivemind", args.customer, harness.EVAL_DB)]
+    llm = _router()
+    if args.command in ("small", "hard", "photos"):
+        results = [runner.run_chats(chosen, llm, "hivemind", args.customer, harness.EVAL_DB,
+                                    pause_s=getattr(args, "pause", 0.0))]  # the small set takes no pause
     else:
-        llm = _router()
         chosen = runner.comparable(chosen)
         results = []
         for system in runner.SYSTEMS:
@@ -443,13 +443,7 @@ def main() -> None:
             else:
                 results.append(runner.run_chats(chosen, llm, system, "scripted", harness.EVAL_DB,
                                                 pause_s=args.pause))
-    report = {"command": args.command, "scenarios": [s.to_json() for s in chosen],
-              "results": [{"summary": r.summary(), "grades": [g.to_json() for g in r.grades],
-                           "transcripts": r.transcripts} for r in results]}
-    Path(args.out).write_text(json.dumps(report, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
-    for r in results:
-        _show(r.summary())
-    print(f"\nreport: {args.out}")
+    _write_report(args.out, {"command": args.command, "scenarios": [s.to_json() for s in chosen]}, results)
     sys.exit(0)
 
 

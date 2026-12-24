@@ -66,15 +66,30 @@ def record(case: CaseRef, issue: Issue, sheet: FactSheet | None, decision: Decis
     return body
 
 
-def again(call: Callable[[], dict], sleep: Callable[[float], None], request: dict | None = None) -> dict:
-    for attempt in range(1, TRIES + 1):
+def refund_of(made: dict | None) -> dict | None:
+    """the refund in the business's answer to an action: a cancellation carries it inside."""
+    return made.get("refund") if made and made.get("status") == "CANCELLED" else made
+
+
+def refund_kind(refund: dict) -> str:
+    return "wallet_credited" if refund["destination"] == "wallet" else "refunded"
+
+
+def retried(call: Callable[[], dict], sleep: Callable[[float], None]) -> dict:
+    """the call, tried up to TRIES times with a wait between; the last BackendError when none got an answer."""
+    for attempt in range(1, TRIES):
         try:
             return call()
-        except BackendError as exc:
-            if attempt == TRIES:
-                raise StillPending(str(exc), request) from exc
+        except BackendError:
             sleep(WAITS[attempt - 1])
-    raise AssertionError("unreachable")
+    return call()
+
+
+def again(call: Callable[[], dict], sleep: Callable[[float], None], request: dict | None = None) -> dict:
+    try:
+        return retried(call, sleep)
+    except BackendError as exc:
+        raise StillPending(str(exc), request) from exc
 
 
 def send(backend: BackendClient, request: dict) -> dict:

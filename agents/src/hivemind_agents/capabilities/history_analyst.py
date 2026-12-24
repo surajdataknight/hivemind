@@ -35,5 +35,4 @@ def run(task: Task, check: CheckInput) -> list[Finding]:
 
 CAPABILITY = Capability(
     name="customer_history",
-    description="the customer's orders and earlier claims in 180 days, counted, and the account's age",
-    params=(), scopes=frozenset({"history:read:self"}), run=run, cost="low")
+    params=(), scopes=frozenset({"history:read:self"}), run=run)

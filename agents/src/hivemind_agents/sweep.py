@@ -158,7 +158,7 @@ def _try_again(service: ChatService, kept: dict) -> str:
         if kept["operation"] == "cancel":
             kind, done = "cancelled", replies.cancelled(made["order_id"], made["refund"])
         else:
-            kind = "wallet_credited" if made["destination"] == "wallet" else "refunded"
+            kind = action_gateway.refund_kind(made)
             done = communicator.refund_in_words(made, kept["parts"])
         deps.store.tell_confirmed(conversation_id, case_id, replies.confirmed(done), kind,
                                   {"action": made, "decision_record_id": made["decision_record_id"],

@@ -8,7 +8,7 @@ import { daysOf, percent, type Results, type Run, type Tier } from "./data";
 import { makeOutages, modelsOf, modelsSeen, ordinaryRuns, testChats, testGoing, type LRun, type Models,
   type Outage, type TChat } from "./feed";
 import type { Shared } from "./page";
-import { faultWords, passWords, styleOf, typeOf } from "./words";
+import { ABOUT, and, faultWords, many, num, passWords, styleOf, typeOf } from "./words";
 
 export type LiveSide = {
   readonly on: boolean; step: (dt: number) => void; enter: (h?: string[]) => void; leave: () => void;
@@ -21,13 +21,13 @@ type Sub = [string, string][];
 type Look = { a: number; b: number; at: number; name: string; u0?: number; u1?: number; chat?: TChat; old?: boolean };
 type Card = { p?: string; r?: LRun; ch?: TChat; look?: Look; key?: string; at?: number; done?: boolean };
 type Graph = {
-  id: string; res?: 1; name: string | (() => string); term: string; n: (ch: TChat) => Res | null; live?: number;
-  val: () => string; big: () => (string | number)[]; sub: Sub | (() => Sub); say: () => string; need?: number;
+  id: string; res?: 1; name: string | (() => string); term: string; n: (ch: TChat) => Res | null;
+  val: () => string; big: () => (string | number)[]; sub: () => Sub; say: () => string; need?: number;
   late?: () => boolean | number; draw: (g: Graph) => void; faults?: 1; per?: () => Record<string, number>;
   hive?: string; text?: (v: number) => string; red?: 1; items?: () => [number, number, number][]; words?: 1;
   al: number; p: Box; to: Box; on?: boolean; card: HTMLElement; b: HTMLButtonElement; s: HTMLElement;
   why?: HTMLElement & { key?: string }; box: [number, number, number, number]; w: number; head?: number;
-  key?: string | null; over?: boolean; hits?: [number, number, LRun | undefined][]; Y?: (v: number) => number;
+  key?: string | null; over?: boolean; hits?: [number, number, LRun | undefined][];
 };
 type Numbers = {
   done: TChat[]; res: Record<string, Res>; all: LRun[]; hour: LRun[]; win: LRun[]; quick: LRun[]; full: LRun[];
@@ -38,21 +38,16 @@ type Slot = { b: HTMLButtonElement; t: HTMLElement; p: HTMLElement; s: HTMLEleme
   ch?: TChat | null };
 
 const FONT = '500 12.5px "Mona Sans Variable"';
-const num = (n: number) => Math.round(n).toLocaleString("en-IN");
 const sec = (s: number) => (s < 9.95 ? s.toFixed(1) : String(Math.round(s))) + "\u00a0s";
 const clock = (t: number, s = 1) => new Date(t * 1000).toLocaleTimeString("en-GB", { hour: "2-digit",
   minute: "2-digit", ...(s ? { second: "2-digit" } : {}), hour12: false });
-const many = (n: number, w: string) => `${num(n)} ${w}${n === 1 ? "" : "s"}`;
 const total = <T>(l: T[], f: (x: T) => number) => l.reduce((a, x) => a + f(x), 0);
-const and = (l: string[]) => (l.length > 1 ? l.slice(0, -1).join(", ") + " and " + l[l.length - 1] : l[0] || "");
 const middle = (l: number[]) => {
   if (!l.length) return 0;
   const s = [...l].sort((a, b) => a - b);
   return s[Math.floor((s.length - 1) / 2)];
 };
-const partName = (p: string) => nameOf(p);
 const cap1 = (s: string) => s[0].toUpperCase() + s.slice(1);
-const SETTLED_NOT = new Set(["trouble"]);
 // the stretch of time every graph shows, and how long one column of it is
 const RANGES: [string, number, number, string][] = [["Last 10 minutes", 600, 60, "in the last 10 minutes"],
   ["Last hour", 3600, 300, "in the last hour"], ["Today", 0, 900, "today"]];
@@ -148,7 +143,7 @@ export function makeLive(sh: Shared): LiveSide {
   const base = { al: 0, p: { x0: 0, x1: 1, y0: 0, y1: 1 }, to: { x0: 0, x1: 1, y0: 0, y1: 1 }, box: [0, 0, 1, 1],
     w: 1 } as Pick<Graph, "al" | "p" | "to" | "box" | "w">;
   const rate = (id: string, sub: string, say: string, more: Partial<Graph> = {}): Spec => ({
-    id, res: 1, name: termOf(id), term: termOf(id), n: flag(id), live: 1,
+    id, res: 1, name: termOf(id), term: termOf(id), n: flag(id),
     val: () => {
       const [a, b] = S!.res[id];
       return b ? `${num(a)} of ${num(b)}` : "none yet";
@@ -220,7 +215,7 @@ export function makeLive(sh: Shared): LiveSide {
       failed: win.filter(r => r.failed), person: win.filter(r => r.person && !r.failed), bad: byAi(win, "bad"),
       asked: total(win, r => total(Object.values(r.ai), a => a.n)),
       handed: today.filter(r => r.person && !r.failed).length,
-      answered: today.filter(r => !r.person && !SETTLED_NOT.has(r.kind) && !r.failed).length,
+      answered: today.filter(r => !r.person && !r.failed).length,
       out: MODELS().map((_, m) => outNow(m)), today: !!sh.feed().running,
     };
   }
@@ -247,7 +242,7 @@ export function makeLive(sh: Shared): LiveSide {
       "chats … broke a rule: about money, about cancelling, or by acting on another order."),
     rate("parts", "found the proof it should", "times …, the part that should find the proof found it. The white marks "
       + "are the pass marks.", { n: ch => (ch.run.part ? [ch.run.bad.includes("signal") ? 0 : 1, 1] : null),
-      late: () => partScore().some(p => p.low), draw: bars, live: 0,
+      late: () => partScore().some(p => p.low), draw: bars,
       per: () => Object.fromEntries(partScore().filter(p => p.of).map(p => [p.p, p.ok / p.of])),
       hive: "Times each part found its proof", text: v => `${Math.round(v * 100)}%` }),
     rate("selection", "checks the case could use", "checks it planned … were ones the case could use. A red chat had "
@@ -309,7 +304,7 @@ export function makeLive(sh: Shared): LiveSide {
       big: () => [outs().length ? `${outs().length} of ${MODELS().length} out` : "All answering"],
       say: () => (outs().length ? outs().map(([m, x]) => `${short(m)} ${x.why}.`).join(" ")
         : "No model is resting or at its free limit. When one is, the next in line takes its work."),
-      live: 1, draw: lanes, n: () => null },
+      draw: lanes, n: () => null },
   ] as Spec[]).map(g => ({ ...base, ...g } as Graph))];
   const WALL = ["routing", "args", "policy", "speed"];
   // a small graph of the wall: no strip of chats under it, the big one has it
@@ -384,7 +379,7 @@ export function makeLive(sh: Shared): LiveSide {
   // ---- where everything goes: the first result over the whole width, four small ones under it; or one graph big.
   // the words stand on the left
   let x2 = 0;
-  function layout(first?: boolean | "glide") {
+  function layout(glide?: "glide") {
     if (!on || !cv) return;
     F = $("field").getBoundingClientRect();
     W = F.width;
@@ -430,7 +425,7 @@ export function makeLive(sh: Shared): LiveSide {
       g.card.classList.toggle("lead", lead);
     });
     words(true);
-    GRAPHS.forEach(g => { if (g.on) plot(g, first === "glide"); });
+    GRAPHS.forEach(g => { if (g.on) plot(g, !!glide); });
   }
   // the room inside a graph's card that is left for drawing, under its words
   const LEFT = (g: Graph) => (g.draw === shares ? 42 : g.draw === heights ? 48 : g.draw === speeds ? 36 : 24),
@@ -671,8 +666,8 @@ export function makeLive(sh: Shared): LiveSide {
   const spoilt = (id: string) => !!(G[id].late && G[id].late!());
   const where = (r: LRun) => {
     const p = [...new Set(r.spans.filter(s => s[1] <= T && T < s[2]).map(s => s[0]))];
-    if (p.length) r.was = p.length > 1 ? `in ${p.length} parts at once` : partName(p[0]);
-    return r.was || (r.going ? "starting" : partName("identity"));
+    if (p.length) r.was = p.length > 1 ? `in ${p.length} parts at once` : nameOf(p[0]);
+    return r.was || (r.going ? "starting" : nameOf("identity"));
   };
   function sheetNow() {
     if (whole) {
@@ -791,7 +786,7 @@ export function makeLive(sh: Shared): LiveSide {
       i.style.width = (v[p] / v[l[0]]) * 100 + "%";
       if (m.red) i.className = "red";
       u.append(i);
-      b.append(el("span", "", partName(p)), el("b", "", text(v[p])), u);
+      b.append(el("span", "", nameOf(p)), el("b", "", text(v[p])), u);
       b.onclick = c => openPart(p, false, c.clientX, c.clientY);
       e.append(b);
     });
@@ -833,7 +828,7 @@ export function makeLive(sh: Shared): LiveSide {
         (n.lastChild as HTMLElement).textContent = k ? k[2] : "";
       }
       g.card.classList.toggle("late", !!(g.late && g.late()));
-      const l = typeof g.sub === "function" ? g.sub() : g.sub, key = l.length + l.map(x => x[0]).join();
+      const l = g.sub(), key = l.length + l.map(x => x[0]).join();
       if (g.key !== key) {
         g.key = key;
         g.s.replaceChildren(...l.map(([i, t]) => {
@@ -1109,7 +1104,7 @@ export function makeLive(sh: Shared): LiveSide {
       th = Math.min(sel ? 20 : 10, h * 0.5);
     l.forEach((p, i) => {
       const y = y0 + (i + 0.5) * h, v = p.of ? ez("part" + p.p, p.ok / p.of) : 0, c = p.low ? "#ff9d88" : "#e6f0e8";
-      txt(slim ? partName(p.p).split(" ")[0] : partName(p.p), x0, y, "left", c);
+      txt(slim ? nameOf(p.p).split(" ")[0] : nameOf(p.p), x0, y, "left", c);
       cx.fillStyle = "#0a2a20";
       rr(xb, y - th / 2, xe - xb, th, 3);
       cx.fillStyle = p.low ? RED1 : GOLD;
@@ -1145,7 +1140,7 @@ export function makeLive(sh: Shared): LiveSide {
       r: undefined as LRun | undefined })) : S!.win.filter(r => !r.failed).map(r => ({ x: X(g, r.b), v: r.s / limitOf(r),
       s: r.s, t: r.b, r }));
     const top = ez("top" + g.id, Math.max(1.25, Math.min(2, Math.max(0, ...it.map(q => q.v)))) * 1.08),
-      Y = (g.Y = (v: number) => y1 - (Math.min(v, top * 0.97) / top) * (y1 - y0)), on1 = one(), r0 = sel ? 5 : 3;
+      Y = (v: number) => y1 - (Math.min(v, top * 0.97) / top) * (y1 - y0), on1 = one(), r0 = sel ? 5 : 3;
     if (sel) {
       cx.globalAlpha = g.al * 0.7;
       line(x0, x1, Y(0.5), LINE);
@@ -1280,7 +1275,6 @@ export function makeLive(sh: Shared): LiveSide {
       grown = 0;
     }
     GRAPHS.forEach(g => {
-      if (!g.draw) return;
       const k = calm ? 1 : Math.min(1, dt * 11);
       for (const i of ["x0", "x1", "y0", "y1"] as const) g.p[i] += (g.to[i] - g.p[i]) * k;
       g.al += ((g.on ? 1 : 0) - g.al) * (calm ? 1 : Math.min(1, dt * (g.on ? 7 : 16)));
@@ -1364,7 +1358,7 @@ export function makeLive(sh: Shared): LiveSide {
   const tell = (ch: TChat, id?: string) => {
     const w = ch.run.wrong;
     if (!w || !w.say.length) return "It went wrong.";
-    const about = ({ routing: "case", args: "wrong_order", policy: "wrong_order" } as Record<string, string>)[id || ""];
+    const about = ABOUT[id || ""];
     return (w.say.find(s => s[0] === about) || w.say[0])[1];
   };
   // what the line or the column stands on, in words
@@ -1394,13 +1388,8 @@ export function makeLive(sh: Shared): LiveSide {
     t.replaceChildren(el("b", "", b), ...l.map(s => el("span", "", s)));
     t.hidden = false;
     const r = t.getBoundingClientRect();
-    if (side) {
-      t.style.transform = `translate(${x + r.width + 22 > innerWidth ? x - r.width - 12 : x + 12}px,${Math.max(8,
-        Math.min(side === 2 ? y - r.height : y, innerHeight - r.height - 8))}px)`;
-      return;
-    }
-    t.style.transform = `translate(${Math.min(innerWidth - r.width - 12, Math.max(8, x - r.width / 2))}px,${
-      y - r.height - 12 < 8 ? y + 18 : y - r.height - 12}px)`;
+    t.style.transform = `translate(${x + r.width + 22 > innerWidth ? x - r.width - 12 : x + 12}px,${Math.max(8,
+      Math.min(side === 2 ? y - r.height : y, innerHeight - r.height - 8))}px)`;
   }
 
   // ---- one part, or one message, on the paper
@@ -1442,7 +1431,7 @@ export function makeLive(sh: Shared): LiveSide {
   };
   function openPart(p: string, still: boolean, x: number, y: number) {
     card = { p };
-    const f = sheet(partName(p), `${P[p]?.[3] === "agent" ? "An AI agent." : "Plain code, no AI."} ${P[p]?.[4] || ""}`,
+    const f = sheet(nameOf(p), `${P[p]?.[3] === "agent" ? "An AI agent." : "Plain code, no AI."} ${P[p]?.[4] || ""}`,
       still, x, y, !!state(p));
     fillPart(f);
     hash2();
@@ -1467,7 +1456,7 @@ export function makeLive(sh: Shared): LiveSide {
         : sec(Math.max(...t))) : "not used"], ["Messages" + day1, `${all.length} of ${S!.all.length}`]];
     const ai = S!.all.filter(r => r.ai[p]);
     if (a || ai.length) {
-      const c = total(S!.all, r => (r.ai[p] ? r.ai[p].asked : 0)), b = total(S!.all, r => (r.ai[p] ? r.ai[p].bad : 0));
+      const c = total(S!.all, r => (r.ai[p] ? r.ai[p].n : 0)), b = total(S!.all, r => (r.ai[p] ? r.ai[p].bad : 0));
       l.push(["AI calls" + day1, b ? `${c}, ${b} failed` : c], ["Tokens" + day1, num(total(S!.all, r => (r.ai[p]
         ? r.ai[p].tok : 0)))]);
       if (a) l.push(["Its model", short(a[0])], ["Its backup", a[1] === undefined ? "none" : short(a[1])]);
@@ -1520,7 +1509,7 @@ export function makeLive(sh: Shared): LiveSide {
         return;
       }
       const d = el("div"), i = el("i");
-      d.append(el("span", "", partName(p)), el("u"), el("b", "", sec(e - a)));
+      d.append(el("span", "", nameOf(p)), el("u"), el("b", "", sec(e - a)));
       i.style.left = (a / Math.max(r.s, 0.1)) * 100 + "%";
       i.style.width = Math.max(1.5, ((e - a) / r.s) * 100) + "%";
       if (e < b) i.className = "go";
@@ -1782,7 +1771,6 @@ export function makeLive(sh: Shared): LiveSide {
       on = true;
       testing = read();
       sel = G[h[1]] ? h[1] : "";
-      if (sel && !testing && !G[sel].draw) sel = "";
       range = /^[0-2]$/.test(h[2] || "") ? +h[2] : 0;
       asList = h[3] === "list";
       document.body.classList.add("live");
@@ -1797,7 +1785,7 @@ export function makeLive(sh: Shared): LiveSide {
       build();
       words(true);
       foot();
-      layout(true);
+      layout();
       rowsList();
       if (h[3] && h[3].startsWith("part-") && P[h[3].slice(5)]) openPart(h[3].slice(5), true, 0, 0);
       if (h[3] && h[3].startsWith("chat-") && TESTS()[+h[3].slice(5) - 1])

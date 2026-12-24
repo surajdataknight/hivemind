@@ -16,9 +16,8 @@
 """
 
 from hivemind_agents.backend_client import ActionRefused, BackendClient
-from hivemind_agents.contracts import CaseRef, Issue
+from hivemind_agents.contracts import CaseRef, Issue, photo_list
 
-WITH_A_PERSON = ("AWAITING_HUMAN", "ESCALATED")  # a person decides next; hivemind does not touch it
 STARTS_AGAIN = ("OPEN", "REOPENED", "AWAITING_CUSTOMER", "PENDING_SYSTEM")
 # INVESTIGATING or DECIDING: a run before this one stopped part-way; this run carries on from there
 # the claims whose outcome a customer can dispute; a question (where is my order, a coupon) or a cancellation is
@@ -71,7 +70,7 @@ def link_photos(case: CaseRef, issue: Issue, backend: BackendClient) -> Issue:
 def photos_before(case_id: str, cases) -> list[str]:
     """the photos an earlier look at the case read, oldest first (at most three, as a message brings)."""
     seen = [f.facts.get("attachment_id") for f in cases.findings(case_id) if f.type == "media.photo"]
-    return list(dict.fromkeys(a for a in seen if a))[:3]
+    return photo_list(a for a in seen if a)
 
 
 def second_dispute(case: CaseRef) -> bool:

@@ -10,15 +10,8 @@ from datetime import datetime, timedelta, UTC
 import jwt
 import psycopg
 import pytest
-from fastapi.testclient import TestClient
 
 from hivemind_backend import auth, db, models
-from hivemind_backend.app import app
-
-
-@pytest.fixture(scope="module")
-def client(test_db):
-    return TestClient(app)
 
 
 def bearer(customer_id: str, scopes=("policy:read",)) -> dict:

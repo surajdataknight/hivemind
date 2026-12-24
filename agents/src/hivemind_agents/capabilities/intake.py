@@ -23,8 +23,8 @@ from pydantic import BaseModel
 
 from hivemind_agents import conversation
 from hivemind_agents.capabilities import items
-from hivemind_agents.contracts import (CaseType, ChatState, IntakeV1, IntentHint, Issue, OrderRef, Problem, Scope,
-                                       Turn)
+from hivemind_agents.contracts import (ITEM_CLAIMS, CaseType, ChatState, IntakeV1, IntentHint, Issue, OrderRef,
+                                       Problem, Scope, Turn, photo_list)
 from hivemind_agents.conversation import Topic
 from hivemind_agents.llm import LLMUnavailable, ModelRouter
 from hivemind_agents.wording import IST
@@ -70,7 +70,7 @@ _PLAIN = frozenset(
     "image "
     "images".split())
 # the case types a photo is asked for (a wrong item only, not a missing one)
-PHOTO_TYPES = ("quality", "item_missing_or_wrong")
+PHOTO_TYPES = ITEM_CLAIMS
 # the customer's own words that leave a problem: without them a reading of "stop" does not count, code reads no answer
 # from a message that has them, and they name no item ("leave it" is not the coriander leaves)
 STOP_WORDS = re.compile(
@@ -297,7 +297,7 @@ def from_button(hint: IntentHint, pending: dict[str, Any] | None = None) -> Inta
     if asked.get("asks") == "cancel":  # "yes, cancel it"
         claim["to_confirm"] = False
     issue = Issue(case_type=hint.case_type, order_id=hint.order_id, coupon_code=hint.coupon_code, **claim)
-    return IntakeV1(scope="in_scope", issues=[issue] + (waiting(asked) if asked else []), source="button")
+    return IntakeV1(scope="in_scope", issues=[issue] + waiting(asked), source="button")
 
 
 def our_question(pending: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -311,7 +311,7 @@ def photo_sent(pending: dict[str, Any] | None, photos: list[str] | None) -> dict
     worked, whatever else the message says."""
     if not photos or not pending or pending.get("asks") != "photo":
         return pending
-    return {**pending, "photo_ids": list(dict.fromkeys(list(photos) + list(pending.get("photo_ids") or [])))[:3]}
+    return {**pending, "photo_ids": photo_list(photos, pending.get("photo_ids") or [])}
 
 
 def _straight(text: str) -> str:
@@ -548,9 +548,8 @@ def fold_same(issues: list[Issue]) -> list[Issue]:
             kept.append(issue)
             continue
         kept[kept.index(into)] = into.model_copy(update={
-            "items_mentioned": into.items_mentioned + [w for w in issue.items_mentioned
-                                                       if w not in into.items_mentioned],
-            "photo_ids": list(dict.fromkeys(into.photo_ids + issue.photo_ids))[:3],
+            "items_mentioned": _also_named(into, issue),
+            "photo_ids": photo_list(into.photo_ids, issue.photo_ids),
             "all_items": into.all_items or issue.all_items,
             "wrong_item": into.wrong_item or issue.wrong_item,
             "to_confirm": into.to_confirm or issue.to_confirm,
@@ -561,6 +560,11 @@ def fold_same(issues: list[Issue]) -> list[Issue]:
             "money_to": into.money_to or issue.money_to,
             "injection_suspect": into.injection_suspect or issue.injection_suspect})
     return kept
+
+
+def _also_named(into: Issue, other: Issue) -> list[str]:
+    """the item words of one problem, then those of the other it does not have yet."""
+    return into.items_mentioned + [w for w in other.items_mentioned if w not in into.items_mentioned]
 
 
 def fold_refunds(issues: list[Issue]) -> list[Issue]:
@@ -576,8 +580,7 @@ def fold_refunds(issues: list[Issue]) -> list[Issue]:
             continue
         into = same[0]
         kept[kept.index(into)] = into.model_copy(update={
-            "items_mentioned": into.items_mentioned + [w for w in refund.items_mentioned
-                                                       if w not in into.items_mentioned],
+            "items_mentioned": _also_named(into, refund),
             "claimed_amount_paise": into.claimed_amount_paise or refund.claimed_amount_paise,
             "money_to": into.money_to or refund.money_to})
         kept.remove(refund)
@@ -592,7 +595,7 @@ def with_photos(result: IntakeV1, photos: list[str] | None) -> IntakeV1:
     issues = list(result.issues)
     for i, issue in enumerate(issues):
         if issue.case_type in PHOTO_TYPES and not (issue.follows and issue.wants in ("update", "why")):
-            kept = list(dict.fromkeys(issue.photo_ids + list(photos)))[:3]
+            kept = photo_list(issue.photo_ids, photos)
             issues[i] = issue.model_copy(update={"photo_ids": kept})
             break
     return result.model_copy(update={"issues": issues})

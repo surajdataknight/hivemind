@@ -17,15 +17,15 @@ from typing import Any
 from pydantic import ValidationError
 
 from hivemind_agents import live_words as words
+from hivemind_agents.capabilities.action_gateway import refund_of
 from hivemind_agents.capabilities.planner import CHECKS
 from hivemind_agents.capabilities.resolver import WALLET
-from hivemind_agents.contracts import Finding
+from hivemind_agents.contracts import WITH_A_PERSON, Finding
 from hivemind_agents.live_words import CASE, CELL, NAME, listed, many, number, short
 from hivemind_agents.wording import rupees
 
 ALWAYS, WORDS, AI, FOUND, PERSON = ("Always goes this way", "The customer's words decided", "The AI decided",
                                     "The findings decided", "A person decides")
-WITH_A_PERSON = ("AWAITING_HUMAN", "ESCALATED")
 BOARD_LINES = 7
 TICKET = "Ticket"
 BY_CODE = "Code wrote the summary. "
@@ -508,12 +508,10 @@ class _Teller:
                 rows.append((line[0], i, _line(line[1], strong=f.type == "risk.assessment")))
         rows += [(9, 1000 + i, _line(f"{NAME.get(c, c)}: no answer", strong=True)) for i,
                  c in enumerate(self.no_answer)]
-        kept = sorted(sorted(rows, key=lambda r: (-r[0], r[1]))[:BOARD_LINES], key=lambda r: r[1])
-        left = len(rows) - len(kept)
-        if left:
-            kept = sorted(sorted(kept, key=lambda r: (-r[0], r[1]))[:-1], key=lambda r: r[1])
-            return [r[2] for r in kept] + [_line(f"and {left + 1} more")]
-        return [r[2] for r in kept]
+        shown = len(rows) if len(rows) <= BOARD_LINES else BOARD_LINES - 1  # the last line then counts the rest
+        best = sorted(rows, key=lambda r: (-r[0], r[1]))[:shown]
+        lines = [r[2] for r in sorted(best, key=lambda r: r[1])]
+        return lines + [_line(f"and {len(rows) - shown} more")] if len(rows) > shown else lines
 
     def _reconcile(self, parts: list[PartRun], settled: bool, after: list) -> None:
         sheet = parts[0].output()
@@ -642,7 +640,7 @@ class _Teller:
         part, made = parts[0], parts[0].output()
         refused, pending = part.get("action.refused"), part.get("action.pending")
         again = part.get("action.sent_again")
-        refund = made.get("refund") if made.get("status") == "CANCELLED" else made
+        refund = refund_of(made)
         cancelled = made.get("status") == "CANCELLED"
         amount, wallet = (refund or {}).get("amount_paise"), (refund or {}).get("destination") == "wallet"
         if refused:

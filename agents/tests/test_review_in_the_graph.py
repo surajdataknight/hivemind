@@ -7,21 +7,11 @@ with nothing paid; a revise that strikes an untrue point is looked at once more.
 """
 
 import pytest
-from psycopg.rows import dict_row
 
 from hivemind_agents import replies
-from hivemind_backend import db
 from scripted import draft, issue
 
 pytestmark = [pytest.mark.db]
-
-
-@pytest.fixture
-def rows(test_db_name):
-    def query(sql: str, *args) -> list[dict]:
-        with db.connect("admin", dbname=test_db_name, row_factory=dict_row) as conn:
-            return conn.execute(sql, args).fetchall()
-    return query
 
 
 def claim_with_a_second_issue(chat_as, data, model):

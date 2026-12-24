@@ -130,7 +130,7 @@ def check_parts(parts: list[Any], allowed: dict[str, dict], kind: str, refund_ty
 
 
 def outbox(conn: Conn, module: str, type_: str, subject: str, data: dict, now: datetime,
-           traceparent: str | None) -> None:
+           traceparent: str | None = None) -> None:
     conn.execute(
         "insert into notifications.notifications_outbox (id, source, type, subject, time, data, traceparent) "
         "values (%s, %s, %s, %s, %s, %s, %s)",

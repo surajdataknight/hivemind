@@ -70,10 +70,15 @@ def read_case_token(token: str) -> Caller:
     return Caller(customer_id=claims["sub"], session_id=claims["sid"], scopes=frozenset(scopes))
 
 
-def caller(authorization: Annotated[str | None, Header()] = None) -> Caller:
+def bearer(authorization: str | None, kind: str) -> str:
+    """the token of an `Authorization: Bearer` header."""
     if not authorization or not authorization.startswith("Bearer "):
-        raise unauthenticated("send the case token as `Authorization: Bearer <token>`")
-    return read_case_token(authorization.removeprefix("Bearer "))
+        raise unauthenticated(f"send the {kind} token as `Authorization: Bearer <token>`")
+    return authorization.removeprefix("Bearer ")
+
+
+def caller(authorization: Annotated[str | None, Header()] = None) -> Caller:
+    return read_case_token(bearer(authorization, "case"))
 
 
 def scope(needed: str):
@@ -104,10 +109,9 @@ def issue_console_token(executive_id: str, now: datetime | None = None) -> tuple
 
 def executive(authorization: Annotated[str | None, Header()] = None) -> str:
     """the signed-in executive's id."""
-    if not authorization or not authorization.startswith("Bearer "):
-        raise unauthenticated("send the console token as `Authorization: Bearer <token>`")
+    token = bearer(authorization, "console")
     try:
-        claims = jwt.decode(authorization.removeprefix("Bearer "), signing_key("HM_SESSION_SECRET"),
+        claims = jwt.decode(token, signing_key("HM_SESSION_SECRET"),
                             algorithms=[ALGORITHM], audience=CONSOLE_AUDIENCE, issuer=SESSION_ISSUER,
                             options={"require": ["exp", "iat", "sub", "role"]})
     except jwt.ExpiredSignatureError:
@@ -127,10 +131,9 @@ SERVICE_SUBJECT = "hivemind"
 
 def service(needed: str):
     def check(authorization: Annotated[str | None, Header()] = None) -> str:
-        if not authorization or not authorization.startswith("Bearer "):
-            raise unauthenticated("send the service token as `Authorization: Bearer <token>`")
+        token = bearer(authorization, "service")
         try:
-            claims = jwt.decode(authorization.removeprefix("Bearer "), signing_key("HM_CASE_TOKEN_SECRET"),
+            claims = jwt.decode(token, signing_key("HM_CASE_TOKEN_SECRET"),
                                 algorithms=[ALGORITHM], audience=CASE_AUDIENCE, issuer=CASE_ISSUER,
                                 options={"require": ["exp", "iat", "sub", "svc", "scopes"]})
         except jwt.ExpiredSignatureError:

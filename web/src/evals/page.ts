@@ -863,6 +863,11 @@ export function startScreen(root: HTMLElement, first: Feed, setKey: (key: string
 
   return {
     update(f: Feed) {
+      // the Tests side shows the results and the marks only: news of what runs now leaves it as it is
+      if (!Live.on && f.results.made === R.made && JSON.stringify(f.marks) === JSON.stringify(feed.marks)) {
+        feed = f;
+        return;
+      }
       const was = openCell?.c.key;
       load(f);
       kindsOf.clear();

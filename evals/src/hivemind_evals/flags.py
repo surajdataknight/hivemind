@@ -17,13 +17,12 @@ from dataclasses import dataclass
 
 from psycopg.rows import dict_row
 
-from hivemind_agents import settings, tracing
-from hivemind_agents.backend_client import BackendClient
+from hivemind_agents import tracing
 from hivemind_agents.capabilities import investigators
-from hivemind_agents.capabilities.identity import IdentityVerifier
 from hivemind_agents.capabilities.registry import CheckInput
 from hivemind_agents.contracts import CaseRef, Issue, Task
 from hivemind_backend import db
+from hivemind_evals import harness
 
 CASE_ID = "CASE-000000FLAGS"  # never opened: the checks only read
 FALSE_VARIANTS = ("false_claim", "reused_photo")
@@ -55,16 +54,11 @@ def bands(dbname: str, shop) -> list[Band]:
         false = {r["customer_id"] for r in conn.execute(
             "select customer_id from truth.order_faults where variant = any(%s)", (list(FALSE_VARIANTS),))}
         claims = _claims(conn)
-    verifier = IdentityVerifier(settings.signing_key("HM_SESSION_SECRET"),
-                                settings.signing_key("HM_CASE_TOKEN_SECRET"))
     tracer = tracing.Tracer(tracing.make_provider(None))
     out = []
     for claim in claims:
         customer = claim["customer_id"]
-        session = shop.post("/v1/identity/sessions", json={"customer_id": customer}).json()["session_token"]
-        customer_id, session_id = verifier.verify_session(session)
-        _, token = verifier.mint_case_token(customer_id, session_id, "conv_flags")
-        backend = BackendClient(shop, token, tracer)
+        backend = harness.backend_for(shop, customer, "conv_flags", tracer)
         issue = Issue(case_type="item_missing_or_wrong", order_id=claim["order_id"], items_mentioned=[claim["name"]])
         case = CaseRef(case_id=CASE_ID, case_type=issue.case_type, order_id=issue.order_id, state="INVESTIGATING",
                        opened=True)

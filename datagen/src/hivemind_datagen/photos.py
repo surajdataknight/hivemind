@@ -120,9 +120,10 @@ def _contents(draw: ImageDraw.ImageDraw, window: Box, shape: str, colour: tuple[
     for i in range(count):
         cx, cy = round(x0 + step * (i + 0.5)) + rng.randint(-4, 4), (y0 + y1) // 2 + rng.randint(-4, 4)
         rx, ry = round(step * 0.42), min(round((y1 - y0) * 0.42), 34)
-        if shape in ("round", "egg"):
-            rx = ry = min(rx, ry) if shape == "round" else ry
-            rx = round(ry * 0.8) if shape == "egg" else rx
+        if shape == "round":
+            rx = ry = min(rx, ry)
+        elif shape == "egg":
+            rx = round(ry * 0.8)
         elif shape == "long":
             ry = max(8, ry // 3)
         box = (cx - rx, cy - ry, cx + rx, cy + ry)

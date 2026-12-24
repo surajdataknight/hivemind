@@ -9,20 +9,13 @@ token.
 
 
 import pytest
-from fastapi.testclient import TestClient
 from psycopg.rows import dict_row
 
 from hivemind_backend import db, tickets
-from hivemind_backend.app import app
 from test_contract import (bearer, check_body, check_problem, console, owner, person_case, service,
                            service_token, store_miss)
 
 pytestmark = pytest.mark.db
-
-
-@pytest.fixture(scope="module")
-def client(test_db):
-    return TestClient(app)
 
 
 @pytest.fixture(autouse=True)

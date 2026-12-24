@@ -22,6 +22,7 @@ from hivemind_backend import eligibility, gateway, promotions
 from hivemind_backend.auth import Caller
 from hivemind_backend.db import Conn, found
 from hivemind_backend.gateway import CANCELLABLE_WITH_APPROVAL as CANCELLABLE
+from hivemind_backend.gateway import Refused
 
 # made-up customer care executives for the fake console sign-in (no password, like the customers')
 EXECUTIVES = {"EXEC-01": "Asha Verma (made up)", "EXEC-02": "Rohan Iyer (made up)",
@@ -40,20 +41,10 @@ TICKET_COLUMNS = ("ticket_id, case_id, status, priority, summary, reason, handof
                   "decided_by, created_at, updated_at")
 
 
-class Refused(Exception):
-    def __init__(self, status: int, detail: str):
-        super().__init__(detail)
-        self.status, self.detail = status, detail
-
-
 def add_event(conn: Conn, ticket_id: str, type_: str, payload: dict, by: str, now: datetime) -> None:
     conn.execute("insert into support.ticket_events (event_id, ticket_id, type, payload, at, by_whom) "
                  "values (%s, %s, %s, %s, %s, %s)", ("TE-" + uuid4().hex[:12].upper(), ticket_id, type_,
                                                      Jsonb(payload), now, by))
-
-
-def outbox(conn: Conn, module: str, type_: str, subject: str, data: dict, now: datetime) -> None:
-    gateway.outbox(conn, module, type_, subject, data, now, None)
 
 
 # hivemind's side: open the ticket, and add what the customer says to it
@@ -159,7 +150,7 @@ def claimable(conn: Conn, case: dict, handoff: dict) -> list[dict]:
     named = [c.get("part", "") for c in handoff.get("claims", [])]
     if not named:
         kind = case["issue_type"]
-        if kind in ("item_missing_or_wrong", "quality", "refund"):
+        if kind in eligibility.CLAIM_TYPES:
             named += list(lines)
         if kind in ("payment_failed", "refund"):
             named += [f"capture:{c}" for c in extra] + [f"intent:{i}" for i in debits]
@@ -218,8 +209,8 @@ def decide(conn: Conn, executive_id: str, ticket_id: str, body, now: datetime) -
         conn.execute("update support.tickets set status = %s, decision = %s, decided_by = %s, updated_at = %s "
                      "where ticket_id = %s", (status, Jsonb(decision), executive_id, now, ticket_id))
         add_event(conn, ticket_id, "decided", decision, executive_id, now)
-        outbox(conn, "support", "ticket.updated", case["case_id"],
-               {"ticket_id": ticket_id, "case_id": case["case_id"], **decision}, now)
+        gateway.outbox(conn, "support", "ticket.updated", case["case_id"],
+                       {"ticket_id": ticket_id, "case_id": case["case_id"], **decision}, now)
         return {**row, "status": status, "decision": decision, "decided_by": executive_id, "updated_at": now}
 
 
@@ -279,7 +270,7 @@ def settle_refunds(conn: Conn, now: datetime) -> list[dict]:
                             "and status = 'INITIATED' and idempotency_key is not null "
                             "returning refund_id, order_id, case_id, amount_paise").fetchall()
         for r in sorted(rows, key=lambda r: r["refund_id"]):
-            outbox(conn, "payments", "refund.settled", r["order_id"], dict(r), now)
+            gateway.outbox(conn, "payments", "refund.settled", r["order_id"], dict(r), now)
             settled.append(dict(r))
     return settled
 

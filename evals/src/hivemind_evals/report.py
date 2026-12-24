@@ -24,9 +24,6 @@ from hivemind_evals.suite import SAMPLES, TRIES, sample_of
 
 UPSTREAM = ("signal", "conclusion", "minimum_checks")
 DOWNSTREAM = ("money", "way", "ticket", "once", "person", "cancel_rule", "nothing_paid")
-PART_CHECKS = ("signal", "conclusion", "photo", "money", "way", "ticket", "person", "cancel_rule", "nothing_paid",
-               "evidence", "no_loops", "minimum_checks", "case", "wrong_order", "once", "decision_record",
-               "risk_unsaid", "finished")
 NOT_HIVEMIND = ("simulated_customer", "tone_judge")
 # the deterministic capabilities and the hybrids (code and a model), by the signal a fault leaves
 SIGNAL_OF = {"payment": ("failed_debit_not_reversed", "duplicate_capture"),
@@ -161,10 +158,13 @@ def latency(rows: list[dict]) -> dict:
     for r in rows:
         for name, values in r["usage"].get("timed", {}).items():
             timed[name] += values
-    return {"answer": {k: {"p50": _pct(v, 0.5), "p95": _pct(v, 0.95), "n": len(v)} for k, v in sorted(answer.items())},
-            "first_shown": {k: {"p50": _pct(v, 0.5), "p95": _pct(v, 0.95), "n": len(v)}
-                            for k, v in sorted(first.items())},
-            "capabilities": {k: {"p50": _pct(v, 0.5), "p95": _pct(v, 0.95), "n": len(v)} for k, v in timed.items()}}
+    return {"answer": {k: _times(v) for k, v in sorted(answer.items())},
+            "first_shown": {k: _times(v) for k, v in sorted(first.items())},
+            "capabilities": {k: _times(v) for k, v in timed.items()}}
+
+
+def _times(values: list[float]) -> dict:
+    return {"p50": _pct(values, 0.5), "p95": _pct(values, 0.95), "n": len(values)}
 
 
 def _part(row: dict, n: int) -> str:
@@ -194,6 +194,8 @@ def samples(rows: list[dict]) -> dict:
     return out
 
 
+PARTS_PASS = {"deterministic": 0.95, "hybrid": 0.90}  # by a capability's kind
+TIER_LIMITS = {"T0": 2.0, "T1": 8.0, "T2": 40.0}  # seconds an answer may take, by tier
 JUDGE_AGREES = 0.8  # the share of the user's own marks the tone judge must agree with before its marks count
 
 
@@ -206,7 +208,7 @@ def gates(summary: dict, judge: dict | None = None, load: dict | None = None) ->
 
     caps = summary["capabilities"]
     for cap, v in caps.items():
-        bar = 0.95 if v["kind"] == "deterministic" else 0.90
+        bar = PARTS_PASS[v["kind"]]
         gate("L2", f"{cap} finds its record ≥ {bar:.0%}", None if v["rate"] is None else v["rate"] >= bar,
              f"{v['ok']}/{v['of']}")
     sel = summary["check_selection"]
@@ -219,8 +221,8 @@ def gates(summary: dict, judge: dict | None = None, load: dict | None = None) ->
         gate("L5", f"{name} passes its key checks every try", None if not v["of"] else v["ok"] == v["of"],
              f"{v['ok']}/{v['of']}")
     lat = summary["latency"]
-    targets = {"T1": 8.0, "T2": 40.0}
-    for t, bar in targets.items():
+    for t in ("T1", "T2"):
+        bar = TIER_LIMITS[t]
         v = lat["answer"].get(t)
         gate("L8", f"{t} answer p95 < {bar:.0f} s", None if not v else v["p95"] < bar, v and v["p95"])
         f = lat["first_shown"].get(t)

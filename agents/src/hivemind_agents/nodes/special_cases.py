@@ -2,8 +2,8 @@
 
 from hivemind_agents import replies
 from hivemind_agents.backend_client import ActionRefused, BackendError
-from hivemind_agents.capabilities import case_manager, escalation, intake
-from hivemind_agents.contracts import Problem, Reply, RunState
+from hivemind_agents.capabilities import escalation, intake
+from hivemind_agents.contracts import WITH_A_PERSON, Problem, Reply, RunState
 from hivemind_agents.nodes.run import answer_the_person, claim_words, pending_of, Run, then_ask, words_for_ticket
 
 
@@ -72,7 +72,7 @@ def _case_for_a_person(state: RunState, runtime: Run, scope: str) -> dict:
             asked = row["state"] == "AWAITING_CUSTOMER" and bool(row.get("ticket_id"))  # in a chat they have left
             if asked:  # they hear this at once, whatever they asked
                 answer_the_person(state, ctx, span, row["case_id"], row["ticket_id"], "ESCALATED")
-            if asked or row["state"] in case_manager.WITH_A_PERSON:  # the message joins the case's ticket
+            if asked or row["state"] in WITH_A_PERSON:  # the message joins the case's ticket
                 if row.get("ticket_id") and not asked:
                     ctx.backend.ticket_event(row["ticket_id"], {"type": "customer_followup",
                                                                 "text": words_for_ticket(state, ctx, row["case_id"])})

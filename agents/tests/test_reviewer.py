@@ -5,20 +5,14 @@ import json
 
 import pytest
 
-from hivemind_agents import settings, tracing
+from hivemind_agents import settings
 from hivemind_agents.capabilities import reviewer
 from hivemind_agents.contracts import Decision, FactSheet, Finding, PolicySection, Proposal, ProposedPart
-from hivemind_agents.llm import ModelRouter
-from scripted import ScriptedModel
+from scripted import ScriptedModel, router
 
 CASE = "CASE-00000000TEST"
 POLICY = [PolicySection(policy_id="refund_policy", version="abcd1234", title="Refunds", text="A refund goes back.",
                         evidence_ref="ev_policy")]
-
-
-def router(model) -> ModelRouter:
-    return ModelRouter(settings.load_models(), tracing.Tracer(tracing.make_provider(None)),
-                       {"google": lambda: model, "groq": lambda: model}, busy_waits=(), sleep=lambda s: None)
 
 
 def board() -> list[Finding]:

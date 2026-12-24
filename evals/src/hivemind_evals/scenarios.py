@@ -287,10 +287,7 @@ def said(conn: Conn, customer_id: str, scenario_id: str, scope: str, line: str,
                     message=line)
 
 
-def _scenario(conn: Conn, fault: dict, scenario_id: str, persona: str,
-              names_order_by: str = "id") -> Scenario:
-    name = found(conn.execute("select name from customer.customers where customer_id = %s",
-                              (fault["customer_id"],)).fetchone())["name"]
+def _scenario(conn: Conn, fault: dict, scenario_id: str, persona: str) -> Scenario:
     skus = fault["claim"].get("skus", [])
     items = [{"sku": r["sku"], "name": r["name"]} for r in conn.execute(
         "select sku, name from orders.order_lines where order_id = %s and sku = any(%s) order by line_no",
@@ -299,10 +296,11 @@ def _scenario(conn: Conn, fault: dict, scenario_id: str, persona: str,
     photo = (conn.execute("select data from truth.photos where photo_id = %s", (photo_id,)).fetchone()
              if photo_id else None)
     return Scenario(scenario_id=scenario_id, fault_id=fault["fault_id"], fault_type=fault["fault_type"],
-                    variant=fault["variant"], customer_id=fault["customer_id"], customer_name=name,
+                    variant=fault["variant"], customer_id=fault["customer_id"],
+                    customer_name=_name(conn, fault["customer_id"]),
                     order_id=fault["order_id"], case_type=CASE_TYPE[fault["fault_type"]],
                     summary=fault["claim"]["summary"], items=items, code=fault["claim"].get("code"),
-                    names_order_by=names_order_by, persona=persona, owed_paise=fault["expected"]["owed_paise"],
+                    persona=persona, owed_paise=fault["expected"]["owed_paise"],
                     proven_by_records=fault["expected"]["proven_by_records"], facts=fault["facts"],
                     asks_for=ASKS_FOR.get((fault["fault_type"], fault["variant"]), "check"),
                     wrong_item=fault["fault_type"] == "wrong_item", photo_id=photo_id,

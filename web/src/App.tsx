@@ -2,7 +2,7 @@ import "@fontsource-variable/mona-sans/standard.css";
 import "./styles.css";
 import "./hive.css";
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
-import type { Session } from "./api";
+import { savedSession, type Session } from "./api";
 import { Chat } from "./Chat";
 import { Console } from "./Console";
 import { Hallway } from "./Door";
@@ -26,17 +26,6 @@ function useWide(): boolean {
   return wide;
 }
 
-// the session lives in this browser tab only, so a reload keeps the chat and closing the tab signs out
-function savedSession(): Session | null {
-  try {
-    const raw = sessionStorage.getItem(SESSION_KEY);
-    const session = raw ? (JSON.parse(raw) as Session) : null;
-    return session && new Date(session.expires_at) > new Date() ? session : null;
-  } catch {
-    return null;
-  }
-}
-
 export function App() {
   // /panel is the scenario panel, /console the executive's console; every other path is the customer chat, beside
   // the live map on a wide screen
@@ -47,7 +36,7 @@ export function App() {
 }
 
 function CustomerChat() {
-  const [session, setSession] = useState<Session | null>(savedSession);
+  const [session, setSession] = useState<Session | null>(() => savedSession<Session>(SESSION_KEY));
   const [noMap, setNoMap] = useState(false); // this browser cannot draw it (no webgl)
   const wide = useWide();
   const mapFailed = useCallback(() => setNoMap(true), []);

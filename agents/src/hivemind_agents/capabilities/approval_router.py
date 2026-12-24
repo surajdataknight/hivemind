@@ -78,8 +78,7 @@ def review_gate(band: str | None, sheet: FactSheet | None, several_issues: bool,
 
 def ways(remedies: list[dict]) -> list[str]:
     """the ways of paying allowed for every part, in the rules' order."""
-    allowed = [w for w in remedies[0]["allowed"] if all(w in p["allowed"] for p in remedies)]
-    return allowed
+    return [w for w in remedies[0]["allowed"] if all(w in p["allowed"] for p in remedies)]
 
 
 def photo_flags(board: list[Finding]) -> list[str]:

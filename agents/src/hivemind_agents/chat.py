@@ -22,11 +22,12 @@ from uuid import uuid4
 
 from hivemind_agents import conversation, replies
 from hivemind_agents.backend_client import BackendClient, BackendError, Http, NotFound
+from hivemind_agents.capabilities import action_gateway
 from hivemind_agents.capabilities.identity import IdentityVerifier, NotSignedIn
 from hivemind_agents.capabilities.input_guard import MAX_MESSAGE_CHARS, Finder, PiiVault, guard, known_details
 from hivemind_agents.capabilities.intake import HISTORY_TURNS, PHOTO_TYPES, photo_sent
 from hivemind_agents.case_store import CaseStore
-from hivemind_agents.contracts import Chip, IntentHint, Reply, RunState
+from hivemind_agents.contracts import Chip, IntentHint, Reply, RunState, photo_list
 from hivemind_agents.graph import RECURSION_LIMIT, build_graph
 from hivemind_agents.llm import LLMUnavailable, ModelRouter
 from hivemind_agents.nodes.run import RunContext, photos_left
@@ -73,7 +74,7 @@ def _paid(meta: dict) -> list[dict]:
     """the money a reply tells of, as the business confirmed it: how much, for which order, and where to."""
     paid = []
     for made in [meta.get("action")] + [(p.get("meta") or {}).get("action") for p in meta.get("parts") or []]:
-        refund = (made or {}).get("refund") if (made or {}).get("status") == "CANCELLED" else made
+        refund = action_gateway.refund_of(made)
         if refund and refund.get("amount_paise"):
             paid.append({"order_id": refund["order_id"], "amount_paise": refund["amount_paise"],
                          "to": refund["destination"], "cancelled": refund is not made})
@@ -135,7 +136,7 @@ class ChatService:
                        hint: IntentHint | None, emit: Emit, photos: list[str] | None = None) -> dict:
         """runs one message to its reply. returns the `done` event it also emits."""
         self.check(session_token, conversation_id, text)
-        lock = self._lock(conversation_id)
+        lock = self.lock_for(conversation_id)
         if not lock.acquire(blocking=False):
             raise Busy(conversation_id)
         try:
@@ -168,7 +169,7 @@ class ChatService:
         """runs a customer's message again from the start, when its first run was cut off (its process died) and it
         has no reply; keeps the reply and returns the `done` event. none when the chat is working on a message now,
         or the message has a reply by now. the chat screen finds the reply when it looks for new messages."""
-        lock = self._lock(conversation_id)
+        lock = self.lock_for(conversation_id)
         if not lock.acquire(blocking=False):
             return None
         try:
@@ -214,11 +215,9 @@ class ChatService:
         kept = backend.upload_photo(content_type, data_base64)
         return {"photo_id": kept["attachment_id"], "width": kept["width"], "height": kept["height"]}
 
-    def _lock(self, conversation_id: str) -> threading.Lock:
+    def lock_for(self, conversation_id: str) -> threading.Lock:
         with self._locks_guard:
             return self._locks.setdefault(conversation_id, threading.Lock())
-
-    lock_for = _lock
 
     def _hand_over(self, handovers: list[dict], span, prepared: Set[str] = frozenset()
                    ) -> tuple[dict[str, str], list[str]]:
@@ -307,7 +306,7 @@ class ChatService:
 
                 asked = store.last_assistant_meta(conversation_id, before=kept)
                 state = {"conversation_id": conversation_id, "identity": identity, "raw_text": text, "hint": hint,
-                         "photos": list(dict.fromkeys(photos))[:3],
+                         "photos": photo_list(photos),
                          "history": store.recent_turns(conversation_id, HISTORY_TURNS, before=kept),
                          "chat": store.chat_state(conversation_id, before=kept),
                          "pending": photo_sent(asked.get("pending"), photos),
@@ -331,7 +330,7 @@ class ChatService:
                 if sent_seq is None:
                     sent_seq = keep_customer_message(guard(text, vault, known, deps.finder))  # every find hidden
                 reply = Reply(kind="trouble", text=replies.TROUBLE)
-                waiting = list(dict.fromkeys(photos + store.chat_state(conversation_id, before=kept).photos))[:3]
+                waiting = photo_list(photos, store.chat_state(conversation_id, before=kept).photos)
                 if photos:
                     reply.text += f" {replies.photo_waits(len(photos))}"
                 open_question = state.get("pending")
@@ -362,7 +361,6 @@ class ChatService:
                 reply.meta = {**reply.meta, "tickets": list(opened.values())}
             if no_ticket:
                 reply.meta = {**reply.meta, "no_ticket": no_ticket}
-            reply.llm_calls = llm.calls
             meta = {**reply.meta, "reply_to": sent_seq, "llm_calls": llm.calls, "llm_tokens": llm.tokens,
                     "chips": [c.model_dump() for c in reply.chips]}
             if "intake" in state:
@@ -372,7 +370,7 @@ class ChatService:
                 meta["ran"] = ran
             chat = before = store.chat_state(conversation_id)
             if kept is not None:  # run again: the customer may have written since
-                waiting = list(dict.fromkeys(waiting + [p for p in before.photos if p not in photos]))[:3]
+                waiting = photo_list(waiting, (p for p in before.photos if p not in photos))
             chat = chat.model_copy(update={"photos": waiting})
             for problem in state.get("worked", []):
                 if problem.case_id in opened:

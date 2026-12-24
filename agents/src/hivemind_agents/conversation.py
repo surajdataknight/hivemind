@@ -15,12 +15,10 @@ sent before its problem is clear waits here too.
 from dataclasses import dataclass
 from typing import Any
 
-from hivemind_agents.contracts import CaseRef, ChatState, Issue, Problem, Reply
+from hivemind_agents.contracts import ITEM_CLAIMS, WITH_A_PERSON, CaseRef, ChatState, Issue, Problem, Reply
 from hivemind_agents.wording import rupees
 
 MAX_PROBLEMS = 5
-NAMES_ITEMS = ("item_missing_or_wrong", "quality")  # the claims made line by line
-WITH_A_PERSON = ("AWAITING_HUMAN", "ESCALATED")
 
 
 @dataclass(frozen=True)
@@ -130,7 +128,7 @@ def is_another(chat: ChatState, issue: Issue, claimed: list[str]) -> bool:
     """an item claim on an order this chat has a claim of the same kind on, for other lines only: a new claim, not a
     dispute of the first. read from the lines, whatever the message was read as."""
     before = _alike(chat, issue)
-    return (issue.case_type in NAMES_ITEMS and bool(claimed) and bool(before) and all(p.items for p in before)
+    return (issue.case_type in ITEM_CLAIMS and bool(claimed) and bool(before) and all(p.items for p in before)
             and not any(set(p.items) & set(claimed) for p in before))
 
 

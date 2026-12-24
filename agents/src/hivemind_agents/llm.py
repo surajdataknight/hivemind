@@ -758,6 +758,26 @@ class ModelRouter:
         self.retries += 1
         self._sleep(wait)
 
+    def _after_busy(self, job: Job, order: list[tuple[str, str]], at: int, span, exc: ProviderBusy, tries: int,
+                    deadline: float | None) -> tuple[int, int]:
+        """after a model could not answer for now: the place of the model to ask next, and the tries it has had."""
+        if isinstance(exc, QuotaUsedUp):  # asked again today is no use: the next model, at once
+            return self._past_used_up(job, order, at, span, exc), 0  # the next model gets its own tries
+        if isinstance(exc, MinuteFull):
+            return self._past_full(job, order, at, span, exc, tries, deadline), tries
+        moved = self._next_when_busy(job, order, at, span, exc, deadline)
+        if moved is not None:  # asked at once; the tries go on counting: no more in all
+            return moved, tries
+        self._wait_or_fail(job, span, tries, exc, order[at], deadline)
+        return at, tries
+
+    def _answered_with(self, span, pair: tuple[str, str], done: Completion) -> None:
+        self._local.answered = (*pair, self._local.why)
+        span.set_attribute("hivemind.answered_model", pair[1])
+        set_usage(span, done.input_tokens, done.output_tokens)
+        self._counted_tokens(done)
+        set_output(span, done.text)
+
     def structured(self, job_name: str, system: str, prompt: str, schema: type[T],
                    images: list[Image] | None = None) -> T:
         """the model's answer as a checked object. invalid output gets one repair try, then LLMUnavailable. photos
@@ -787,25 +807,13 @@ class ModelRouter:
                             raise done
                         self._answered(order[at])
                         break
-                    except QuotaUsedUp as exc:  # asked again today is no use: the next model, at once
-                        at = self._past_used_up(job, order, at, span, exc)
-                        tries = 0  # the next model gets its own tries
-                    except MinuteFull as exc:  # our own use, not the model's health: no rest count
-                        at = self._past_full(job, order, at, span, exc, tries, deadline)
                     except ProviderBusy as exc:
-                        self._failed(order[at], span)
-                        moved = self._next_when_busy(job, order, at, span, exc, deadline)
-                        if moved is not None:  # asked at once; the tries go on counting: no more in all
-                            at = moved
-                            continue
-                        self._wait_or_fail(job, span, tries, exc, order[at], deadline)
+                        if not isinstance(exc, (QuotaUsedUp, MinuteFull)):  # a limit of ours is not the model's health
+                            self._failed(order[at], span)
+                        at, tries = self._after_busy(job, order, at, span, exc, tries, deadline)
                     except Exception as exc:
                         raise LLMUnavailable(f"{job_name}: {short_error(exc)}") from exc
-                self._local.answered = (*order[at], self._local.why)
-                span.set_attribute("hivemind.answered_model", order[at][1])
-                set_usage(span, done.input_tokens, done.output_tokens)
-                self._counted_tokens(done)
-                set_output(span, done.text)
+                self._answered_with(span, order[at], done)
                 try:
                     return schema.model_validate_json(done.text)
                 except ValidationError as exc:
@@ -931,11 +939,7 @@ class ModelRouter:
             self._counted_call()
 
             def finished(done: Completion) -> None:
-                self._local.answered = (*order[at], self._local.why)
-                span.set_attribute("hivemind.answered_model", order[at][1])
-                set_usage(span, done.input_tokens, done.output_tokens)
-                self._counted_tokens(done)
-                set_output(span, done.text)
+                self._answered_with(span, order[at], done)
 
             def write(pair: tuple[str, str], on_done: Callable[[Completion], None], limit: float) -> Iterator[str]:
                 return self._client(pair[0]).stream(pair[1], system, prompt, job.temperature, on_done, limit)
@@ -961,17 +965,6 @@ class ModelRouter:
                         self._failed(order[at], span)
                     if sent:  # the customer already saw part of this answer; a new one would not match it
                         raise LLMUnavailable(f"{job_name}: {exc}") from exc
-                    if isinstance(exc, QuotaUsedUp):  # asked again today is no use: the next model, at once
-                        at = self._past_used_up(job, order, at, span, exc)
-                        tries = 0
-                        continue
-                    if isinstance(exc, MinuteFull):
-                        at = self._past_full(job, order, at, span, exc, tries, deadline)
-                        continue
-                    moved = self._next_when_busy(job, order, at, span, exc, deadline)
-                    if moved is not None:
-                        at = moved
-                        continue
-                    self._wait_or_fail(job, span, tries, exc, order[at], deadline)
+                    at, tries = self._after_busy(job, order, at, span, exc, tries, deadline)
                 except Exception as exc:
                     raise LLMUnavailable(f"{job_name}: {short_error(exc)}") from exc

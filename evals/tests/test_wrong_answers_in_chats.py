@@ -16,7 +16,7 @@ from hivemind_agents.capabilities import intake
 from hivemind_agents.capabilities.communicator import RISK_WORDS
 from hivemind_agents.llm import Completion
 from hivemind_evals import harness
-from test_follow_ups import data, rows  # noqa: F401
+from test_follow_ups import data  # noqa: F401
 from test_wrong_readings_in_chats import Says, Wrong
 
 pytestmark = pytest.mark.db

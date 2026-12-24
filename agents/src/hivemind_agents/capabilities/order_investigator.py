@@ -70,5 +70,4 @@ def run(task: Task, check: CheckInput) -> list[Finding]:
 
 
 CAPABILITY = Capability(
-    name="order", description="the order, its lines and their status, and which lines the customer named",
-    params=("order_id",), scopes=frozenset({"orders:read:self"}), run=run, cost="low")
+    name="order", params=("order_id",), scopes=frozenset({"orders:read:self"}), run=run)

@@ -12,7 +12,7 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from hivemind_agents import settings, tracing
+from hivemind_agents import settings
 from hivemind_agents.capabilities import approval_router, intake, planner, resolver, triage
 from hivemind_agents.capabilities import media_analyst as ma
 from hivemind_agents.capabilities import reconciler as rc
@@ -20,7 +20,7 @@ from hivemind_agents.capabilities.identity import SCOPES
 from hivemind_agents.capabilities.registry import Capability, CheckInput
 from hivemind_agents.contracts import CaseRef, Finding, Issue, Task
 from hivemind_agents.llm import Completion, GoogleClient, GroqClient, ModelRouter
-from scripted import ScriptedModel
+from scripted import ScriptedModel, router
 from test_decision_steps import answer, part, sheet
 
 CASE = "CASE-00000000TEST"
@@ -28,11 +28,6 @@ ORDER = "ORD-100001"
 BUTTER, TOMATOES, OTHER = "SKU-0001", "SKU-0002", "SKU-0999"
 LINES = [{"line_no": 1, "sku": BUTTER, "name": "Amul Butter (100 g)", "qty": 1, "unit_paise": 5600},
          {"line_no": 2, "sku": TOMATOES, "name": "Farm Tomatoes (500 g)", "qty": 1, "unit_paise": 3200}]
-
-
-def router(model) -> ModelRouter:
-    return ModelRouter(settings.load_models(), tracing.Tracer(tracing.make_provider(None)),
-                       {"google": lambda: model, "groq": lambda: model}, busy_waits=(), sleep=lambda s: None)
 
 
 def reading(**changed) -> ma.PhotoReading:
@@ -360,7 +355,7 @@ def test_a_damaged_item_paid_says_what_shows_it():
 
 
 def cap(name, params=("order_id",)) -> Capability:
-    return Capability(name=name, description=f"checks {name}", params=params,
+    return Capability(name=name, params=params,
                       scopes=frozenset({"orders:read:self"}), run=lambda task, check: [])
 
 

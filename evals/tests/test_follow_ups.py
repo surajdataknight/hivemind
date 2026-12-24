@@ -210,14 +210,6 @@ def ticket_words(shop_rows, case: Case) -> list[str]:
         "order by seq", ticket["ticket_id"])]
 
 
-@pytest.fixture
-def rows(test_db_name):
-    def query(sql: str, *args) -> list[dict]:
-        with db.connect("admin", dbname=test_db_name, row_factory=dict_row) as conn:
-            return conn.execute(sql, args).fetchall()
-    return query
-
-
 def which_item(s, type_=MISSING):
     """a first message that names no item, so hivemind asks which"""
     said = "Something did not come in my order" if type_ == MISSING else "Something was bad in my order"

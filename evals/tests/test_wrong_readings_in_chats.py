@@ -11,7 +11,7 @@ from hivemind_agents.capabilities import intake, items
 from hivemind_evals import harness
 from hivemind_evals.customer import CustomerTurn
 from scripted import draft, issue
-from test_follow_ups import Reader, data, rows  # noqa: F401
+from test_follow_ups import Reader, data  # noqa: F401
 
 pytestmark = pytest.mark.db
 

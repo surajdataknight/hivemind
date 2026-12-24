@@ -96,6 +96,11 @@ async def validation_problem(request: Request, exc: RequestValidationError) -> J
     return _problem(422, "/problems/invalid-request", "invalid request", detail, request.url.path)
 
 
+@app.exception_handler(gateway.Refused)
+async def refused_problem(request: Request, exc: gateway.Refused) -> JSONResponse:
+    return await http_problem(request, HTTPException(status_code=exc.status, detail=exc.detail))
+
+
 def not_found(what: str) -> HTTPException:
     return HTTPException(status_code=404, detail=what)
 
@@ -407,7 +412,6 @@ def list_order_refunds(order_id: OrderId, conn: DbConn, who: Caller = scope("pay
 # support profile and risk signals: counted from the systems of record on each read, never edited by a model
 # counts only: no other customer's id, no free text
 
-CLAIM_TYPES = ("item_missing_or_wrong", "quality", "refund")
 WindowDays = Annotated[int, Query(ge=1, le=365, description="days back from the business's clock")]
 
 
@@ -421,7 +425,8 @@ def account_age_days(conn: Conn, customer_id: str, now: datetime) -> int:
 @app.get("/v1/me/support-profile", response_model=models.SupportProfileResponse, responses=ERRORS,
          tags=["support"], operation_id="getSupportProfile",
          summary="the token's customer's orders and earlier claims in a window, counted")
-def get_support_profile(conn: DbConn, window_days: WindowDays = 180, who: Caller = scope("history:read:self")):
+def get_support_profile(conn: DbConn, window_days: WindowDays = eligibility.WINDOW_DAYS,
+                        who: Caller = scope("history:read:self")):
     now = sim_now(conn)
     since = now - timedelta(days=window_days)
     age = account_age_days(conn, who.customer_id, now)
@@ -434,7 +439,7 @@ def get_support_profile(conn: DbConn, window_days: WindowDays = 180, who: Caller
         "as refunded, (select t.status from support.tickets t where t.case_id = c.case_id) as ticket "
         "from support.cases c where c.customer_id = %s and c.issue_type = any(%s) and c.created_at >= %s "
         "and c.state in ('RESOLVED', 'CLOSED') order by c.updated_at desc, c.case_id desc",
-        (who.customer_id, list(CLAIM_TYPES), since)).fetchall()
+        (who.customer_id, list(eligibility.CLAIM_TYPES), since)).fetchall()
     open_cases = found(conn.execute(
         "select count(*) as n from support.cases where customer_id = %s and state = any(%s)",
         (who.customer_id, list(cases.OPEN_STATES))).fetchone())["n"]
@@ -448,7 +453,7 @@ def get_support_profile(conn: DbConn, window_days: WindowDays = 180, who: Caller
         "customer_id": who.customer_id, "window_days": window_days, "since": since, "account_age_days": age,
         "orders": orders["orders"], "delivered_orders": orders["delivered"], "claims": len(claims),
         "claims_last_30_days": sum(1 for c in claims if c["created_at"] >= now - timedelta(days=30)),
-        "claims_by_type": {t: sum(1 for c in claims if c["issue_type"] == t) for t in CLAIM_TYPES},
+        "claims_by_type": {t: sum(1 for c in claims if c["issue_type"] == t) for t in eligibility.CLAIM_TYPES},
         "refunded_by_rules": sum(1 for c in claims if outcome(c) == "refunded"),
         "turned_down": sum(1 for c in claims if outcome(c) == "turned_down"),
         "escalated": sum(1 for c in claims if c["ticket"] is not None),
@@ -477,7 +482,7 @@ LINKED = {
 @app.get("/v1/me/risk-signals", response_model=models.RiskSignalsResponse, responses=ERRORS, tags=["risk"],
          operation_id="getRiskSignals",
          summary="how many other accounts share a device, an address or a upi id with the token's customer")
-def get_risk_signals(conn: DbConn, window_days: WindowDays = 180, who: Caller = scope("risk:read")):
+def get_risk_signals(conn: DbConn, window_days: WindowDays = eligibility.WINDOW_DAYS, who: Caller = scope("risk:read")):
     now = sim_now(conn)
     since = now - timedelta(days=window_days)
     links = []
@@ -487,7 +492,7 @@ def get_risk_signals(conn: DbConn, window_days: WindowDays = 180, who: Caller = 
             "count(distinct c.customer_id) as with_claims, count(c.case_id) as claims "
             "from linked l join support.cases c on c.customer_id = l.customer_id "
             "and c.issue_type = any(%(types)s) and c.created_at >= %(since)s",
-            {"me": who.customer_id, "types": list(CLAIM_TYPES), "since": since}).fetchone())
+            {"me": who.customer_id, "types": list(eligibility.CLAIM_TYPES), "since": since}).fetchone())
         links.append({"link_type": link_type, "accounts": row["accounts"], "accounts_with_claims": row["with_claims"],
                       "claims": row["claims"]})
     data = {"customer_id": who.customer_id, "window_days": window_days, "since": since,
@@ -498,14 +503,12 @@ def get_risk_signals(conn: DbConn, window_days: WindowDays = 180, who: Caller = 
 # promotions module
 
 OfferCode = Annotated[str, Path(pattern=r"^[A-Z0-9]{3,20}$", examples=["SAVE10"])]
-fetch_offer = promotions.fetch_offer
-is_first_order = promotions.is_first_order
 
 
 @app.get("/v1/promotions/offers/{code}", response_model=models.OfferResponse, responses=ERRORS,
          tags=["promotions"], operation_id="getOffer", summary="one offer with its terms")
 def get_offer(code: OfferCode, conn: DbConn, who: Caller = scope("promotions:read:self")):
-    offer = fetch_offer(conn, code)
+    offer = promotions.fetch_offer(conn, code)
     if offer is None:
         raise not_found(f"offer {code} does not exist")
     return evidenced(models.Offer, models.OfferResponse, offer)
@@ -537,8 +540,8 @@ def evaluate_promotion(
     who: Caller = scope("promotions:read:self"),
 ):
     order = require_order(conn, order_id, who)
-    offer = fetch_offer(conn, code)
-    first = is_first_order(conn, order)
+    offer = promotions.fetch_offer(conn, code)
+    first = promotions.is_first_order(conn, order)
     due, failed = promotions.evaluate(offer, order["item_total_paise"], order["delivery_fee_paise"], first,
                                       order["placed_at"])
     checkout = conn.execute(
@@ -783,21 +786,10 @@ KeyHeader = Annotated[str, Header(alias="Idempotency-Key", pattern=models.KEY_PA
                                               "the same key with the same request returns the first answer")]
 
 
-def _refused(exc: gateway.Refused) -> HTTPException:
-    return HTTPException(status_code=exc.status, detail=exc.detail)
-
-
-def _key_for(case_id: str, key: str) -> None:
+def _act(request: Request, conn: Conn, case_id: str, key: str, run) -> dict:
     if not key.startswith(case_id + ":"):
         raise HTTPException(status_code=422, detail="the idempotency key must start with the case id")
-
-
-def _act(request: Request, conn: Conn, case_id: str, key: str, run) -> dict:
-    _key_for(case_id, key)
-    try:
-        answer, replayed = run(sim_now(conn), request.headers.get("traceparent"))
-    except gateway.Refused as exc:
-        raise _refused(exc) from None
+    answer, replayed = run(sim_now(conn), request.headers.get("traceparent"))
     return {**answer, "replayed": replayed}
 
 
@@ -837,30 +829,20 @@ def record_outcome(request: Request, body: models.OutcomeRequest, key: KeyHeader
 
 # support: tickets. hivemind opens one per case a person decides, and adds what the customer says
 
-def _ticket_refused(exc: tickets.Refused) -> HTTPException:
-    return HTTPException(status_code=exc.status, detail=exc.detail)
-
-
 TicketIdPath = Annotated[str, Path(pattern=r"^TKT-[0-9A-F]{6,10}$", examples=["TKT-0123456789"])]
 
 
 @app.post("/v1/tickets", response_model=models.OpenedTicket, responses=CASE_ERRORS, tags=["support"],
           operation_id="openTicket", summary="the case's one ticket for a person, opened, updated or opened again")
 def open_ticket(body: models.TicketRequest, conn: DbConn, who: Caller = scope("tickets:write:self")):
-    try:
-        return tickets.open_ticket(conn, who, body, sim_now(conn))
-    except tickets.Refused as exc:
-        raise _ticket_refused(exc) from None
+    return tickets.open_ticket(conn, who, body, sim_now(conn))
 
 
 @app.patch("/v1/tickets/{ticket_id}/words", response_model=models.Ticket, responses=CASE_ERRORS, tags=["support"],
            operation_id="rewordTicket", summary="better words for an open ticket's summary and risk explanation")
 def reword_ticket(ticket_id: TicketIdPath, body: models.TicketWords, conn: DbConn,
                   who: Caller = scope("tickets:write:self")):
-    try:
-        return tickets.reword(conn, who, ticket_id, body)
-    except tickets.Refused as exc:
-        raise _ticket_refused(exc) from None
+    return tickets.reword(conn, who, ticket_id, body)
 
 
 @app.post("/v1/tickets/{ticket_id}/events", response_model=models.Ticket, responses=CASE_ERRORS, tags=["support"],
@@ -868,10 +850,7 @@ def reword_ticket(ticket_id: TicketIdPath, body: models.TicketWords, conn: DbCon
           summary="the customer wrote again or answered, an approved action was refused, or the case was closed")
 def add_ticket_event(ticket_id: TicketIdPath, body: models.TicketEventRequest, conn: DbConn,
                      who: Caller = scope("tickets:write:self")):
-    try:
-        return tickets.customer_event(conn, who, ticket_id, body, sim_now(conn))
-    except tickets.Refused as exc:
-        raise _ticket_refused(exc) from None
+    return tickets.customer_event(conn, who, ticket_id, body, sim_now(conn))
 
 
 # the customer care executive's console: a made-up staff sign-in, the tickets, and the decision on one
@@ -915,10 +894,7 @@ def get_ticket(ticket_id: TicketIdPath, conn: DbConn, executive: Executive):
           tags=["console"], operation_id="decideTicket",
           summary="approve, reject or ask the customer; hivemind carries the decision to the customer")
 def decide_ticket(ticket_id: TicketIdPath, body: models.TicketDecisionRequest, conn: DbConn, executive: Executive):
-    try:
-        return tickets.decide(conn, executive, ticket_id, body, sim_now(conn))
-    except tickets.Refused as exc:
-        raise _ticket_refused(exc) from None
+    return tickets.decide(conn, executive, ticket_id, body, sim_now(conn))
 
 
 # the business's events, in the order they were written, for hivemind's relay (a service token, no customer)

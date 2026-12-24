@@ -4,7 +4,7 @@ of the parts."""
 from hivemind_agents import conversation, replies
 from hivemind_agents.backend_client import BackendError
 from hivemind_agents.capabilities import case_manager, escalation
-from hivemind_agents.contracts import CaseRef, Reply, RunState
+from hivemind_agents.contracts import WITH_A_PERSON, CaseRef, Reply, RunState
 from hivemind_agents.nodes.reading import ALSO
 from hivemind_agents.nodes.run import (case_of, chat_of, decision_meta, issue_of, piece_of, Run, RunContext,
                                        words_for_ticket)
@@ -64,7 +64,7 @@ def close_case_node(state: RunState, runtime: Run) -> dict:
     keep = None  # the action kept for the sweep (sweep.py)
     with ctx.tracer.capability("case_manager") as span:
         if piece.case_state and piece.case_state != case.state:
-            if piece.case_state in case_manager.WITH_A_PERSON and ctx.hand_over is not None:
+            if piece.case_state in WITH_A_PERSON and ctx.hand_over is not None:
                 handover = _handover(state, ctx, case.model_copy(update={"state": piece.case_state}), piece)
                 ctx.hand_over(handover)  # saved first: a process that dies after the move still gets the ticket
                 case = case_manager.move(case, piece.case_state, ctx.backend, _reason(piece))
@@ -80,7 +80,7 @@ def close_case_node(state: RunState, runtime: Run) -> dict:
                     piece = Reply(kind="pending_system", text=replies.PENDING_SYSTEM, case_state=case.state,
                                   meta=decision_meta(state))
                     ctx.out.part_replaced(runtime.stream_writer, piece.text)
-                if case.state in case_manager.WITH_A_PERSON:
+                if case.state in WITH_A_PERSON:
                     update["handovers"] = [_handover(state, ctx, case, piece)]
         if keep is None and case.state == "PENDING_SYSTEM":
             keep = state.get("unconfirmed")

@@ -63,8 +63,12 @@ class Provider:
 @dataclass(frozen=True)
 class ModelSettings:
     jobs: dict[str, Job]
-    key_envs: dict[str, str]  # provider -> environment variable that holds its key
     providers: dict[str, Provider] = field(default_factory=dict)
+
+    @property
+    def key_envs(self) -> dict[str, str]:
+        """provider -> environment variable that holds its key."""
+        return {name: p.key_env for name, p in self.providers.items()}
 
     def job(self, name: str) -> Job:
         if name not in self.jobs:
@@ -128,7 +132,7 @@ def load_models(text: str | None = None) -> ModelSettings:
                          busy_waits=tuple(float(w) for w in row["busy_waits"]) if "busy_waits" in row else None,
                          chain=chains.get(row.get("chain"), ()))
     listed = {name: _provider(name, row) for name, row in providers.items()}
-    return ModelSettings(jobs=jobs, key_envs={name: p.key_env for name, p in listed.items()}, providers=listed)
+    return ModelSettings(jobs=jobs, providers=listed)
 
 
 def env(name: str, default: str | None = None) -> str:

@@ -19,14 +19,13 @@ from collections.abc import Callable
 
 from pydantic import BaseModel, Field
 
-from hivemind_agents.backend_client import ActionRefused, BackendClient, BackendError
+from hivemind_agents.backend_client import BackendClient
+from hivemind_agents.capabilities.action_gateway import retried
 from hivemind_agents.capabilities.risk_investigator import WEIGHTS
 from hivemind_agents.contracts import CaseRef, Decision, FactSheet, Finding, Issue
 from hivemind_agents.llm import LLMUnavailable, ModelRouter
 from hivemind_agents.wording import rupees
 
-TRIES = 3
-WAITS = (0.5, 1.5)
 MAX_SUMMARY = 1500
 MAX_EXPLANATION = 800
 
@@ -286,13 +285,4 @@ def open_ticket(backend: BackendClient, case_id: str, reason: str, summary_text:
     BackendError."""
     body = {"case_id": case_id, "reason": reason, "summary": summary_text, "handoff": case_file,
             "risk_explanation": explanation}
-    for attempt in range(1, TRIES + 1):
-        try:
-            return backend.open_ticket(body)
-        except ActionRefused:
-            raise
-        except BackendError:
-            if attempt == TRIES:
-                raise
-            sleep(WAITS[attempt - 1])
-    raise AssertionError("unreachable")
+    return retried(lambda: backend.open_ticket(body), sleep)

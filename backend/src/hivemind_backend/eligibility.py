@@ -247,9 +247,8 @@ def _items(d: Decider, claims: list[Claim], risk_band: str | None, unclear: bool
         d.add("order", "person", "item.records_unclear", "no_item_named")
         return
     bod_used = 0
-    limits = LIMITS
-    bod_open = (risk_band == "low" and profile["earlier_claims"] <= limits["bod_max_earlier_claims"]
-                and profile["claim_ratio"] < limits["bod_max_claim_ratio"])
+    bod_open = (risk_band == "low" and profile["earlier_claims"] <= LIMITS["bod_max_earlier_claims"]
+                and profile["claim_ratio"] < LIMITS["bod_max_claim_ratio"])
     for c in claims:
         line = lines.get(c.part)
         if line is None:
@@ -266,9 +265,9 @@ def _items(d: Decider, claims: list[Claim], risk_band: str | None, unclear: bool
         elif not bod_open:
             why = ("risk_not_low" if risk_band != "low" else "too_many_earlier_claims")
             d.add(c.part, "person", f"{rules}.to_person", why, name=name)
-        elif bod_used + value > limits["bod_cap_per_claim_paise"]:
+        elif bod_used + value > LIMITS["bod_cap_per_claim_paise"]:
             d.add(c.part, "person", f"{rules}.to_person", "over_the_benefit_of_doubt_cap", name=name)
-        elif usage["bod_today_paise"] + bod_used + value > limits["bod_cap_per_day_paise"]:
+        elif usage["bod_today_paise"] + bod_used + value > LIMITS["bod_cap_per_day_paise"]:
             d.add(c.part, "person", f"{rules}.to_person", "over_the_daily_benefit_of_doubt_cap", name=name)
         else:
             bod_used += value

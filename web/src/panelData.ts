@@ -1,6 +1,6 @@
 // the scenario panel's data: what the agents service's read-only panel api returns, and how a plan is laid out
 
-import { ApiError } from "./api";
+import { bearer, json } from "./api";
 
 export type CaseRow = {
   case_id: string;
@@ -62,18 +62,7 @@ export type CaseDetail = {
 };
 
 async function get<T>(path: string, key: string): Promise<T> {
-  const response = await fetch(`/api${path}`, { headers: { Authorization: `Bearer ${key}` } });
-  if (!response.ok) {
-    let detail = `request failed (${response.status})`;
-    try {
-      const body = await response.json();
-      if (typeof body.detail === "string") detail = body.detail;
-    } catch {
-      // not json; the status line is all there is
-    }
-    throw new ApiError(response.status, detail);
-  }
-  return (await response.json()) as T;
+  return json<T>(await fetch(`/api${path}`, { headers: bearer(key) }));
 }
 
 export const listCases = async (key: string) => (await get<{ cases: CaseRow[] }>("/v1/panel/cases", key)).cases;

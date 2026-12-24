@@ -94,6 +94,4 @@ def run(task: Task, check: CheckInput) -> list[Finding]:
 
 CAPABILITY = Capability(
     name="risk",
-    description="rules over the customer's claims, the claim's size and accounts sharing a device, address or upi "
-                "id; decides only whether hivemind may act alone",
-    params=(), scopes=frozenset({"risk:read", "history:read:self"}), run=run, cost="low")
+    params=(), scopes=frozenset({"risk:read", "history:read:self"}), run=run)

@@ -123,6 +123,19 @@ def test_seed() -> int:
     return TEST_SEED
 
 
+@pytest.fixture
+def rows(test_db_name):
+    """a query on the test database as its owner (for what the business keeps: cases, tickets, refunds)."""
+    from psycopg.rows import dict_row
+
+    from hivemind_backend import db
+
+    def query(sql: str, *args) -> list[dict]:
+        with db.connect("admin", dbname=test_db_name, row_factory=dict_row) as conn:
+            return conn.execute(sql, args).fetchall()
+    return query
+
+
 # the cases a test opened: hivemind opens a case at the business's clock; the generated earlier claims are older
 MADE_IN_TESTS = "select case_id from support.cases where created_at >= (select now from public.sim_clock)"
 

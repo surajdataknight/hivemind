@@ -189,6 +189,6 @@ def act_node(state: RunState, runtime: Run) -> dict:
                                                 issue_of(state).injection_suspect)
         span.set_attribute("hivemind.reply.source", how["source"])
         set_output(span, text)
-    kind = "wallet_credited" if made["destination"] == "wallet" else "refunded"
+    kind = action_gateway.refund_kind(made)
     return {"case": case, "acted": acted, "piece": Reply(kind=kind, text=text, case_state="RESOLVED",
                                                          meta={**meta, "communicator": how})}

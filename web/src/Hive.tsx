@@ -3,27 +3,18 @@
 // saved runs can be watched too: the chat then shows the example's chat, in step with the map.
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ApiError, MAX_PHOTOS, PHOTO_TYPES, type Session } from "./api";
-import { Receipt, Working } from "./ChatParts";
+import { ApiError, type Session } from "./api";
+import { Chips, Composer, LoadError, PhotoTag, Receipt, ShopHeader, Working } from "./ChatParts";
 import type { Message } from "./chatState";
-import { Mark } from "./Mark";
 import { createMap, type LiveMap } from "./map/engine";
 import { EXAMPLES, exampleChat, type Example } from "./map/examples";
-import { PANEL_KEY, loadStories } from "./map/live";
+import { PANEL_KEY, loadStories, savedKey } from "./map/live";
 import type { Story } from "./map/types";
-import { AI_NOTICE, MAX_CHARS, QUICK, useChat } from "./useChat";
+import { AI_NOTICE, useChat } from "./useChat";
 
 const HOLD_MS = 12000; // the longest a reply waits, after it arrived, for its drop to land on the map
 const FIND_MS = 2000; // how long a reply that came before its story waits for the story to show up
 const LOOK_MS = { busy: 400, running: 2000, idle: 4000 };
-
-function savedKey(): string {
-  try {
-    return sessionStorage.getItem(PANEL_KEY) ?? "";
-  } catch {
-    return "";
-  }
-}
 
 // the customer message a reply answers: the nearest one above it
 function askedBy(messages: Message[], i: number): string | null {
@@ -264,21 +255,7 @@ export function Hive({ session, onSignOut, onNoMap }: { session: Session; onSign
       )}
 
       <section className="shop" aria-label="Customer chat">
-        <header>
-          <Mark />
-          <h1>HiveMart support</h1>
-        </header>
-        <p className="who">
-          <span>
-            {session.name} <span className="id">({session.customer_id})</span>
-          </span>
-          <button type="button" className="link" onClick={() => void c.open(true)} disabled={chat.busy}>
-            New chat
-          </button>
-          <button type="button" className="link" onClick={onSignOut}>
-            Sign out
-          </button>
-        </p>
+        <ShopHeader session={session} c={c} onSignOut={onSignOut} />
         {example ? (
           <p className="notice example">
             An example: {example.customer}&apos;s chat, saved from a test run on made-up records, with a scripted model in
@@ -319,18 +296,8 @@ export function Hive({ session, onSignOut, onNoMap }: { session: Session; onSign
               )}
             </>
           )}
-          {!example && c.loadError && (
-            <p className="error" role="alert">
-              {c.loadError}{" "}
-              <button type="button" onClick={() => void c.open(false)}>
-                Retry
-              </button>
-            </p>
-          )}
+          {!example && c.loadError && <LoadError c={c} />}
           {!example && chat.messages.map((m, i) => {
-            const tag = m.photos > 0 && (
-              <span className="tag">{m.photos === 1 ? "Photo attached" : `${m.photos} photos attached`}</span>
-            );
             if (m.role === "customer")
               return m.clientMsgId && told(m.clientMsgId) ? (
                 <button
@@ -342,12 +309,12 @@ export function Hive({ session, onSignOut, onNoMap }: { session: Session; onSign
                   title="Show how HiveMind handled this message"
                 >
                   {m.text}
-                  {tag}
+                  <PhotoTag photos={m.photos} />
                 </button>
               ) : (
                 <div key={m.key} className="b c" data-msg={m.clientMsgId ?? undefined}>
                   {m.text}
-                  {tag}
+                  <PhotoTag photos={m.photos} />
                 </div>
               );
             const asked = askedBy(chat.messages, i);
@@ -363,15 +330,7 @@ export function Hive({ session, onSignOut, onNoMap }: { session: Session; onSign
           {!example && !chat.busy && !lastHeld && lastReply?.withAPerson && (
             <div className="now">Waiting for a person in customer care</div>
           )}
-          {!example && !lastHeld && c.chips.length > 0 && (
-            <div className="chips">
-              {c.chips.map((chip) => (
-                <button key={chip.label} type="button" onClick={() => void c.send(chip.text, chip.intent)}>
-                  {chip.label}
-                </button>
-              ))}
-            </div>
-          )}
+          {!example && !lastHeld && c.chips.length > 0 && <Chips c={c} />}
           {!example && chat.error && (
             <p className="error" role="alert">
               {chat.error}
@@ -379,77 +338,7 @@ export function Hive({ session, onSignOut, onNoMap }: { session: Session; onSign
           )}
         </div>
 
-        <footer className="type" hidden={!!example}>
-          <div className="quick">
-            {QUICK.map((quick) => (
-              <button
-                key={quick.label}
-                type="button"
-                disabled={chat.busy || !conversationId}
-                onClick={() => void c.send(quick.label, quick.intent)}
-              >
-                {quick.label}
-              </button>
-            ))}
-          </div>
-          {c.photos.length > 0 && (
-            <ul className="picked" aria-label="Photos to send">
-              {c.photos.map((photo, i) => (
-                <li key={`${photo.name}-${i}`}>
-                  {photo.name}
-                  <button
-                    type="button"
-                    aria-label={`Remove ${photo.name}`}
-                    onClick={() => c.setPhotos(c.photos.filter((_, j) => j !== i))}
-                  >
-                    ×
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          {c.photoError && (
-            <p className="error" role="alert">
-              {c.photoError}
-            </p>
-          )}
-          <form className="box" onSubmit={c.submit}>
-            <input
-              ref={c.picker}
-              type="file"
-              accept={PHOTO_TYPES.join(",")}
-              multiple
-              hidden
-              onChange={c.pickPhotos}
-              aria-label="Choose photos"
-            />
-            <button
-              type="button"
-              className="add"
-              title="Add photo"
-              aria-label="Add photo"
-              onClick={() => c.picker.current?.click()}
-              disabled={chat.busy || !conversationId || c.photos.length >= MAX_PHOTOS}
-            >
-              +
-            </button>
-            <textarea
-              value={c.draft}
-              onChange={(event) => c.setDraft(event.target.value.slice(0, MAX_CHARS))}
-              onKeyDown={c.onKey}
-              placeholder="Type your message"
-              rows={2}
-              aria-label="Your message"
-            />
-            <button
-              type="submit"
-              className="send"
-              disabled={chat.busy || (!c.draft.trim() && !c.photos.length) || !conversationId}
-            >
-              Send
-            </button>
-          </form>
-        </footer>
+        <Composer c={c} hidden={!!example} />
       </section>
     </div>
   );

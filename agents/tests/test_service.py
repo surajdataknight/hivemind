@@ -123,7 +123,7 @@ def test_the_api_refuses_over_its_limits_before_any_work(service, backend_http, 
     limits.finished(0)
 
     # a message that ends in an error frees its place too
-    lock = service._lock(conversation_id)
+    lock = service.lock_for(conversation_id)
     lock.acquire()
     try:
         assert events_of(send(api, headers, conversation_id, "hi"))[0]["code"] == "busy"
@@ -165,7 +165,7 @@ def test_the_same_message_twice_gets_the_first_reply_and_runs_once(chat_as, data
 
 def test_one_message_at_a_time_per_chat(chat_as, data, service):
     chat = chat_as(data.orders[0]["customer_id"])
-    lock = service._lock(chat.conversation_id)
+    lock = service.lock_for(chat.conversation_id)
     lock.acquire()
     try:
         with pytest.raises(Busy):

@@ -8,11 +8,9 @@ from datetime import datetime, timedelta, UTC
 import jwt
 import psycopg
 import pytest
-from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 
 from hivemind_backend import auth, db, promotions
-from hivemind_backend.app import app
 from hivemind_backend.cli import CONTRACT, contract_text
 from hivemind_backend.evidence import evidence_id
 from hivemind_datagen.generate import SMALL, iso
@@ -320,11 +318,6 @@ PARAMS = {
     "/v1/orders/{order_id}/promotion-evaluation": lambda t: {"code": rejected(t)["code"]},
     "/v1/policy/sections": lambda t: {"issue_type": "item_missing_or_wrong"},
 }
-
-
-@pytest.fixture(scope="module")
-def client(test_db):
-    return TestClient(app)
 
 
 # every operation against the contract

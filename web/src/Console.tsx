@@ -3,7 +3,7 @@
 // tickets every 3 s. hivemind reads the decision from the business's events and carries it to the customer
 
 import { useEffect, useState, type FormEvent } from "react";
-import { ApiError } from "./api";
+import { ApiError, savedSession } from "./api";
 import { Door } from "./Door";
 import { Mark } from "./Mark";
 import "./desk.css";
@@ -45,18 +45,8 @@ const keepIds = (text: string) =>
   text.split(/\b([A-Z]{2,5}-[A-Z0-9]+)\b/).map((part, i) => (i % 2 ? <span key={i} className="id">{part}</span> : part));
 const plainName = (name: string) => name.replace(/ \(made up\)$/, ""); // the sign-in says it once for all of them
 
-function savedSession(): ConsoleSession | null {
-  try {
-    const raw = sessionStorage.getItem(KEY);
-    const session = raw ? (JSON.parse(raw) as ConsoleSession) : null;
-    return session && new Date(session.expires_at) > new Date() ? session : null;
-  } catch {
-    return null;
-  }
-}
-
 export function Console() {
-  const [session, setSession] = useState<ConsoleSession | null>(savedSession);
+  const [session, setSession] = useState<ConsoleSession | null>(() => savedSession<ConsoleSession>(KEY));
 
   useEffect(() => {
     document.title = "HiveMart console";

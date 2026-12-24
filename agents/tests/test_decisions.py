@@ -11,7 +11,6 @@ import random
 
 import httpx
 import pytest
-from psycopg.rows import dict_row
 
 from hivemind_agents import replies
 from hivemind_agents.backend_client import ActionRefused, BackendClient, BackendError
@@ -23,14 +22,6 @@ from hivemind_backend import db
 from scripted import draft, issue
 
 pytestmark = [pytest.mark.db]
-
-
-@pytest.fixture
-def rows(test_db_name):
-    def query(sql: str, *args) -> list[dict]:
-        with db.connect("admin", dbname=test_db_name, row_factory=dict_row) as conn:
-            return conn.execute(sql, args).fetchall()
-    return query
 
 
 def refunds_of(rows, case_id):

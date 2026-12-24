@@ -94,6 +94,4 @@ def run(task: Task, check: CheckInput) -> list[Finding]:
 
 CAPABILITY = Capability(
     name="payment",
-    description="what was paid and captured for the order, a double capture, a failed payment that took money, and "
-                "refunds already made",
-    params=("order_id",), scopes=frozenset({"payments:read:self"}), run=run, cost="low")
+    params=("order_id",), scopes=frozenset({"payments:read:self"}), run=run)

@@ -118,14 +118,10 @@ def run_task(task: Task, capability: Capability, check: CheckInput, sleep: Calla
         attempts += 1
         try:
             findings = _one_try(task, capability, check, seconds)
-        except _TooLate as late:
+        except (_TooLate, BackendError) as exc:
             if not capability.read_only or attempts >= READ_TRIES:
-                return TaskOutcome(task_id=task.task_id, status="timeout", error=str(late), attempts=attempts)
-            sleep(backoff(attempts, rng))
-            continue
-        except BackendError as exc:
-            if not capability.read_only or attempts >= READ_TRIES:
-                return TaskOutcome(task_id=task.task_id, status="error", error=str(exc), attempts=attempts)
+                status = "timeout" if isinstance(exc, _TooLate) else "error"
+                return TaskOutcome(task_id=task.task_id, status=status, error=str(exc), attempts=attempts)
             sleep(backoff(attempts, rng))
             continue
         if any(f.task_id != task.task_id or f.case_id != check.case.case_id for f in findings):

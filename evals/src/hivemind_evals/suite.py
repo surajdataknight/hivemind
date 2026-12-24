@@ -34,7 +34,7 @@ from hivemind_agents import tracing
 from hivemind_backend import db
 from hivemind_evals import harness, planted, runner, scenarios
 from hivemind_evals.customer import ScriptedCustomer, SimulatedCustomer
-from hivemind_evals.grader import grade_scenario, read_records
+from hivemind_evals.grader import Grade, grade_scenario, read_records
 from hivemind_evals.scenarios import Scenario
 
 TRIES = 4
@@ -191,15 +191,15 @@ def planned(seeds: tuple[int, ...], tries: int, only: set[str] | None, dbname: s
                     yield n, s
 
 
-def run(out: Path, llm, customer: str = "simulated", customer_llm=None, finder=None, tries: int = TRIES,
+def run(out: Path, llm, customer: str = "simulated", finder=None, tries: int = TRIES,
         seeds: tuple[int, ...] = scenarios.SUITE_SEEDS, only: set[str] | None = None, limit: int | None = None,
         dbname: str = harness.EVAL_DB, exporter: InMemorySpanExporter | None = None,
-        tracer: tracing.Tracer | None = None, pause_s: float = 0.0, busy_waits: tuple[float, ...] = (120, 600),
+        tracer: tracing.Tracer | None = None, busy_waits: tuple[float, ...] = (120, 600),
         sleep: Callable[[float], None] = time.sleep, say: Callable[[str], None] = lambda line: None,
         make_customer: Callable[[Scenario], harness.Customer] | None = None, screen_dir: Path | None = None,
         load: Callable[[int, str], list[Scenario]] | None = None) -> Outcome:
-    """runs what is missing from `out`, in order, until the end, a used-up quota, or `limit` chats. `llm` (and a
-    simulated customer's model) must use `tracer`, whose spans go to `exporter`: the chat's usage is read there.
+    """runs what is missing from `out`, in order, until the end, a used-up quota, or `limit` chats. `llm` (which
+    plays the simulated customer too) must use `tracer`, whose spans go to `exporter`: the chat's usage is read there.
     `load`: a seed's scenarios, when they are not the suite's own (the unseen set).
     `screen_dir`: where the evaluation screen's files are written as the test goes (none: no files)."""
     if tracer is None or exporter is None:
@@ -223,8 +223,6 @@ def run(out: Path, llm, customer: str = "simulated", customer_llm=None, finder=N
         for n, s in todo:
             if limit is not None and result.ran >= limit:
                 break
-            if result.ran and pause_s:
-                sleep(pause_s)
             if shown is not None:
                 shown.chat_started(s.scenario_id, n)
             for attempt in range(1 + len(busy_waits)):
@@ -233,7 +231,7 @@ def run(out: Path, llm, customer: str = "simulated", customer_llm=None, finder=N
                 service = harness.make_service(shop, llm, tracer=tracer, finder=finder)
                 try:
                     who = (make_customer(s) if make_customer else ScriptedCustomer(s) if customer == "scripted"
-                           else SimulatedCustomer(s, customer_llm or llm))
+                           else SimulatedCustomer(s, llm))
                     t = harness.run_chat(s, who, service, shop)
                 finally:
                     harness.close_service(service)
@@ -262,8 +260,6 @@ def run(out: Path, llm, customer: str = "simulated", customer_llm=None, finder=N
                         prompt_error = f"{type(exc).__name__}: {exc}"
                         say(f"{s.scenario_id} try {n}: no reviewer prompt ({prompt_error})")
             if records is None:
-                from hivemind_evals.grader import Grade
-
                 g = Grade(s.scenario_id, "hivemind")
                 g.check("finished", False, t.error or "no chat")
             else:

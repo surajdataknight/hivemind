@@ -1,10 +1,10 @@
-"""what a check is, and what it runs with. a check has a name, what it is for, the params it needs, the scopes the case
-token must carry, its cost class, and a function that runs it and returns findings. the checks themselves are listed in
-`investigators.py`; only those can run."""
+"""what a check is, and what it runs with. a check has a name, the params it needs, the scopes the case token must
+carry, and a function that runs it and returns findings. the checks themselves are listed in `investigators.py`; only
+those can run."""
 
 import threading
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 from collections.abc import Callable
 
 from hivemind_agents.backend_client import BackendClient
@@ -35,9 +35,7 @@ class CheckInput:
 @dataclass(frozen=True)
 class Capability:
     name: str
-    description: str
     params: tuple[str, ...]          # the params it needs: order_id, photos
     scopes: frozenset[str]           # the scopes the case token must carry
     run: Callable[[Task, CheckInput], list[Finding]]
     read_only: bool = True           # a read-only check may be tried again after a backend error or a timeout
-    cost: Literal["low", "medium", "high"] = "low"  # low: reads only; medium: one model call; high: several

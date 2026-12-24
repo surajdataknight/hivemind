@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from uuid import uuid4
 
 from hivemind_agents import settings, tracing
+from hivemind_agents.backend_client import BackendClient
 from hivemind_agents.capabilities.identity import IdentityVerifier
 from hivemind_agents.chat import ChatService, Deps
 from hivemind_agents.contracts import IntentHint
@@ -40,18 +41,30 @@ def prepare(dbname: str = EVAL_DB, seed: int = SEED) -> None:
     load(generate(seed, SMALL), dbname)
 
 
+def verifier() -> IdentityVerifier:
+    return IdentityVerifier(settings.signing_key("HM_SESSION_SECRET"), settings.signing_key("HM_CASE_TOKEN_SECRET"))
+
+
+def backend_for(shop, customer_id: str, conversation_id: str, tracer: tracing.Tracer) -> BackendClient:
+    """the business as the signed-in customer sees it, outside a chat."""
+    identity = verifier()
+    session = shop.post("/v1/identity/sessions", json={"customer_id": customer_id}).json()["session_token"]
+    customer_id, session_id = identity.verify_session(session)
+    _, token = identity.mint_case_token(customer_id, session_id, conversation_id)
+    return BackendClient(shop, token, tracer)
+
+
 def make_service(shop, llm: ModelRouter, tracer: tracing.Tracer | None = None,
                  reviewer: bool = True, finder=None) -> ChatService:
     """hivemind as it runs, the paused cases included: a case for a person gets its ticket. `finder`: the
     input guard's two local models (loaded once by the caller); none: the patterns alone. close it with
     `close_service`."""
     tracer = tracer or tracing.Tracer(tracing.make_provider(None))
-    verifier = IdentityVerifier(settings.signing_key("HM_SESSION_SECRET"),
-                                settings.signing_key("HM_CASE_TOKEN_SECRET"))
+    identity = verifier()
     store = ChatStore(settings.agent_conninfo())
-    tickets = Tickets(TicketContext(http=shop, store=store, tracer=tracer, verifier=verifier, llm=llm),
+    tickets = Tickets(TicketContext(http=shop, store=store, tracer=tracer, verifier=identity, llm=llm),
                       checkpoint_pool(settings.agent_conninfo()))
-    return ChatService(Deps(http=shop, llm=llm, store=store, tracer=tracer, verifier=verifier, reviewer=reviewer,
+    return ChatService(Deps(http=shop, llm=llm, store=store, tracer=tracer, verifier=identity, reviewer=reviewer,
                             tickets=tickets, finder=finder))
 
 

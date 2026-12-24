@@ -15,7 +15,7 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter
 from opentelemetry.trace import Span, Status, StatusCode
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 
-from hivemind_agents.run_notes import RunNotes
+from hivemind_agents.run_notes import RUN, RunNotes
 
 PROJECT = "hivemind"
 _propagator = TraceContextTextMapPropagator()
@@ -62,7 +62,7 @@ class Tracer:
     @contextmanager
     def run(self, conversation_id: str, customer_id: str, text_in: str) -> Iterator[Span]:
         attributes = {"session.id": conversation_id, "user.id": customer_id, "input.value": text_in}
-        with self.span("case_run", "CHAIN", attributes) as span:
+        with self.span(RUN, "CHAIN", attributes) as span:
             yield span
 
     @contextmanager

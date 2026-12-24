@@ -21,7 +21,7 @@ def task(i: int = 1) -> Task:
 
 
 def capability(run, read_only=True) -> Capability:
-    return Capability(name="order", description="reads the order", params=("order_id",),
+    return Capability(name="order", params=("order_id",),
                       scopes=frozenset({"orders:read:self"}), run=run, read_only=read_only)
 
 

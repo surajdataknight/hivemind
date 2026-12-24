@@ -103,5 +103,4 @@ def _stock_out_before(events: list[dict], packed_at) -> dict | None:
 
 CAPABILITY = Capability(
     name="inventory_store",
-    description="the dark store's pick and pack scans, bags packed, stock-outs and incidents around the order",
-    params=("order_id",), scopes=frozenset({"orders:read:self", "inventory:read"}), run=run, cost="medium")
+    params=("order_id",), scopes=frozenset({"orders:read:self", "inventory:read"}), run=run)

@@ -131,17 +131,6 @@ class Chat:
 
 
 @pytest.fixture
-def rows(test_db_name):
-    """a query on the test database as its owner (for what the business keeps: cases, tickets, refunds)."""
-    from psycopg.rows import dict_row
-
-    def query(sql: str, *args) -> list[dict]:
-        with db.connect("admin", dbname=test_db_name, row_factory=dict_row) as conn:
-            return conn.execute(sql, args).fetchall()
-    return query
-
-
-@pytest.fixture
 def chat_as(service, backend_http):
     return lambda customer_id: Chat(service, backend_http, customer_id)
 

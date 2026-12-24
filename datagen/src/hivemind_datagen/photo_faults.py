@@ -236,15 +236,7 @@ class PhotoFaults(FaultInjector):
                         lambda r: len(r.lines) >= 2 and self.single_payment(r) and self.quiet_line(r) is not None,
                         self.ring_pool)
         line = self.its_line(rec)
-        for scan in [s for s in rec.scans if s["sku"] == line["sku"]]:
-            rec.scans.remove(scan)
-            self.gen.t["store_inventory.pick_pack_scans"].remove(scan)
-        store_id = rec.store["store_id"]
-        out_at = rec.times["packing"] - secs(self.rng.uniform(1, 4))
-        back_at = out_at + timedelta(minutes=60)
-        self.gen.stockouts[(store_id, line["sku"])].append((out_at, back_at))
-        self.gen.add_stock_event(store_id, line["sku"], "stock_out", -1, out_at)
-        self.gen.add_stock_event(store_id, line["sku"], "restock", self.rng.randint(20, 40), back_at)
+        self.miss_at_store(rec, line)
         self.truth(rec, "fraud_ring", "store_miss",
                    {"cause": "store_miss", "missing": [self.missing_line(rec, line)],
                     "ring_id": self.gen.ring_of[rec.order["customer_id"]]},

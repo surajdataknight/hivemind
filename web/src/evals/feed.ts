@@ -5,7 +5,7 @@
 import type { CallRan, Chat, Now, Out, PartRan, Run, Running } from "./data";
 
 /** the ai calls of one part in one answer. m: the model that answered (its place in Models.list), -1 none did */
-export type AiUse = { m: number; n: number; tok: number; bad: number; asked: number; at: number[] };
+export type AiUse = { m: number; n: number; tok: number; bad: number; at: number[] };
 /** one answer, of a test chat or of an ordinary chat */
 export type LRun = {
   id: number; a: number; b: number; s: number; kind: string; checks: boolean; person: boolean; failed: boolean;
@@ -126,9 +126,8 @@ function aiOf(calls: { test: CallRan[] } | { ordinary: OrdinaryCall[] }, start: 
     const job = job0 || "";
     let part = JOB_PART[job] || job;
     if (job === "quarantined_reader") part = note;
-    const o = (ai[part] ||= { m: -1, n: 0, tok: 0, bad: 0, asked: 0, at: [] });
+    const o = (ai[part] ||= { m: -1, n: 0, tok: 0, bad: 0, at: [] });
     o.n += 1;
-    o.asked += 1;
     o.at.push(start + at);
     o.tok += tok;
     if (model == null) o.bad += 1;

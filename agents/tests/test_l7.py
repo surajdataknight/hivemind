@@ -14,7 +14,7 @@ from datetime import timedelta
 import pytest
 
 from hivemind_agents import backend_client, scheduler
-from hivemind_agents.capabilities import action_gateway, escalation
+from hivemind_agents.capabilities import action_gateway
 from hivemind_agents.sweep import Sweep
 from scripted import draft, issue
 from test_sweep import (MADE_IN_TESTS, cancellation, leases_run_out, line_of, missing_item, money,  # noqa: F401
@@ -75,7 +75,6 @@ def faults(backend_http, monkeypatch):
     monkeypatch.setenv("HM_FAULTS", "on")
     monkeypatch.setattr(backend_client, "WAITS", (0.0, 0.0))
     monkeypatch.setattr(action_gateway, "WAITS", (0.0, 0.0))
-    monkeypatch.setattr(escalation, "WAITS", (0.0, 0.0))
     monkeypatch.setattr(scheduler, "backoff", lambda attempt, rng: 0.0)
 
     def switch(kind: str, at: int) -> None:

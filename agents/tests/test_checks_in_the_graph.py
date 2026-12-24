@@ -32,7 +32,7 @@ def reading(name: str, fail: bool = False, slow: bool = False) -> Capability:
                         type=f"{name}.checked", claim=f"{name} read the order", evidence_refs=[body["evidence_id"]],
                         confidence="high")]
 
-    return Capability(name=name, description=f"reads the order for {name}", params=("order_id",),
+    return Capability(name=name, params=("order_id",),
                       scopes=frozenset({"orders:read:self"}), run=run)
 
 

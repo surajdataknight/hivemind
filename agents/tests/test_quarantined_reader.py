@@ -5,15 +5,8 @@ import json
 
 import pytest
 
-from hivemind_agents import settings, tracing
 from hivemind_agents.capabilities import quarantined_reader as qr
-from hivemind_agents.llm import ModelRouter
-from scripted import ScriptedModel
-
-
-def router(model) -> ModelRouter:
-    return ModelRouter(settings.load_models(), tracing.Tracer(tracing.make_provider(None)),
-                       {"google": lambda: model, "groq": lambda: model}, busy_waits=(), sleep=lambda s: None)
+from scripted import ScriptedModel, router
 
 
 def test_the_note_is_quoted_as_data_and_cannot_close_its_quotes():

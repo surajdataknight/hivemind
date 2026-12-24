@@ -20,12 +20,11 @@ import json
 import re
 import time
 
-from hivemind_agents import settings, tracing
-from hivemind_agents.backend_client import BackendClient
+from hivemind_agents import tracing
 from hivemind_agents.capabilities import policy_provider, reviewer
-from hivemind_agents.capabilities.identity import IdentityVerifier
 from hivemind_agents.contracts import FactSheet, Finding, Proposal
 from hivemind_agents.llm import LLMUnavailable, ModelRouter
+from hivemind_evals import harness
 
 KINDS = ("amount_over", "unsupported_part", "false_point")
 PROPOSAL = re.compile(r"^the proposal: pay to (\S+), (\d+) paise in all;", re.M)
@@ -51,12 +50,8 @@ def captured_prompt(conn, shop, spans, case: dict, customer_id: str) -> str | No
     board = [Finding.model_validate(r) for r in conn.execute(
         "select finding_id, case_id, task_id, capability, type, claim, evidence_refs, confidence, confidence_basis, "
         "facts from agent.findings where case_id = %s order by seq", (case["case_id"],)).fetchall()]
-    verifier = IdentityVerifier(settings.signing_key("HM_SESSION_SECRET"),
-                                settings.signing_key("HM_CASE_TOKEN_SECRET"))
-    session = shop.post("/v1/identity/sessions", json={"customer_id": customer_id}).json()["session_token"]
-    _, session_id = verifier.verify_session(session)
-    _, token = verifier.mint_case_token(customer_id, session_id, "conv_reviewer_check")
-    backend = BackendClient(shop, token, tracing.Tracer(tracing.make_provider(None)))
+    backend = harness.backend_for(shop, customer_id, "conv_reviewer_check",
+                                  tracing.Tracer(tracing.make_provider(None)))
     policy = policy_provider.sections_for(case["issue_type"], backend)
     return reviewer.build_prompt(case["issue_type"], sheet, board, answers[0], Proposal.model_validate(proposals[0]),
                                  policy, backend.clock()["now"])

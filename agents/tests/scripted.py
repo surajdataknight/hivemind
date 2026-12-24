@@ -3,8 +3,15 @@
 import json
 import re
 
+from hivemind_agents import settings, tracing
 from hivemind_agents.capabilities import escalation, injection_check, media_analyst, quarantined_reader, reviewer
-from hivemind_agents.llm import Completion
+from hivemind_agents.llm import Completion, ModelRouter
+
+
+def router(model) -> ModelRouter:
+    """the job settings as they ship, every provider answered by `model`, with no waiting."""
+    return ModelRouter(settings.load_models(), tracing.Tracer(tracing.make_provider(None)),
+                       {"google": lambda: model, "groq": lambda: model}, busy_waits=(), sleep=lambda s: None)
 
 
 class ScriptedModel:

@@ -1,7 +1,8 @@
 // the executive console's data: the business's console api (through /shop) and the decision form, as plain
 // functions so they can be tested without a screen
 
-import { ApiError } from "./api";
+import { ApiError, bearer, rupees } from "./api";
+export { rupees };
 
 export type Executive = { executive_id: string; name: string };
 export type ConsoleSession = { console_token: string; executive_id: string; name: string; expires_at: string };
@@ -136,8 +137,6 @@ async function json<T>(response: Response): Promise<T> {
   return (await response.json()) as T;
 }
 
-const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
-
 export async function executives(): Promise<Executive[]> {
   return (await json<{ executives: Executive[] }>(await fetch("/shop/v1/console/executives"))).executives;
 }
@@ -185,11 +184,6 @@ export async function decideTicket(token: string, ticketId: string, body: Decisi
     body: JSON.stringify(body),
   });
   return json<TicketView>(response);
-}
-
-// money in paise, shown as rupees: 14900 -> ₹149, 1250 -> ₹12.50
-export function rupees(paise: number): string {
-  return paise % 100 === 0 ? `₹${paise / 100}` : `₹${(paise / 100).toFixed(2)}`;
 }
 
 export const time = (iso: string) =>

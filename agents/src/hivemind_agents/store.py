@@ -20,6 +20,7 @@ Conn = psycopg.Connection[dict[str, Any]]  # rows come as dicts
 
 # what a person's decision changes in a problem, as the chat where it was written keeps it
 DECIDED = ("stands", "ticket_id", "amount_paise", "paid_to", "settled", "reason")
+MESSAGE_COLUMNS = "seq, role, text, kind, case_id, client_msg_id, meta, created_at"
 
 
 class ChatStore:
@@ -51,7 +52,7 @@ class ChatStore:
     def messages(self, conversation_id: str) -> list[dict]:
         with self._connect() as conn:
             return conn.execute(
-                "select seq, role, text, kind, case_id, client_msg_id, meta, created_at from agent.messages "
+                f"select {MESSAGE_COLUMNS} from agent.messages "
                 "where conversation_id = %s order by seq", (conversation_id,)).fetchall()
 
     def recent_turns(self, conversation_id: str, limit: int, before: int | None = None) -> list[Turn]:
@@ -134,7 +135,7 @@ class ChatStore:
     def message(self, conversation_id: str, seq: int) -> dict | None:
         with self._connect() as conn:
             return conn.execute(
-                "select seq, role, text, kind, case_id, client_msg_id, meta, created_at from agent.messages "
+                f"select {MESSAGE_COLUMNS} from agent.messages "
                 "where conversation_id = %s and seq = %s", (conversation_id, seq)).fetchone()
 
     # a customer's message whose run was cut off (its process died) has no reply: the sweep runs it again
@@ -198,7 +199,7 @@ class ChatStore:
         row = conn.execute(
             "insert into agent.messages (conversation_id, seq, role, text, kind, case_id, client_msg_id, meta, "
             "created_at) select %s, coalesce(max(seq), 0) + 1, %s, %s, %s, %s, %s, %s, %s from agent.messages "
-            "where conversation_id = %s returning seq, role, text, kind, case_id, client_msg_id, meta, created_at",
+            f"where conversation_id = %s returning {MESSAGE_COLUMNS}",
             (conversation_id, role, text, kind, case_id, client_msg_id, Jsonb(meta or {}),
              datetime.now(UTC), conversation_id)).fetchone()
         assert row is not None  # what `returning` gives

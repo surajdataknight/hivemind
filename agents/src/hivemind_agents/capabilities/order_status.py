@@ -7,9 +7,9 @@ it: the store (packing took long) or the delivery (the partner stood still on th
 from hivemind_agents.backend_client import BackendClient
 from hivemind_agents.capabilities.checking import at
 from hivemind_agents.capabilities.delivery_investigator import longest_stop
+from hivemind_agents.contracts import LIVE
 from hivemind_agents.wording import minutes_between, when
 
-LIVE = ("PLACED", "CONFIRMED", "PACKING", "PACKED", "OUT_FOR_DELIVERY")
 # what held a late order up: packing this long, or a stop this long on the way, that makes up half the delay. in the
 # generated data a usual order is packed in under 6 minutes and its partner stands still for 1 at most
 LONG_PACKING_MIN = 10

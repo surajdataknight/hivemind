@@ -6,19 +6,12 @@ import base64
 import io
 
 import pytest
-from fastapi.testclient import TestClient
 from PIL import Image
 
 from hivemind_backend import photos
-from hivemind_backend.app import app
 from test_contract import bearer, check_body, check_problem, fault
 
 pytestmark = pytest.mark.db
-
-
-@pytest.fixture(scope="module")
-def client(test_db):
-    return TestClient(app)
 
 
 @pytest.fixture(autouse=True)

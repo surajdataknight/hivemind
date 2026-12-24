@@ -20,7 +20,7 @@ def issue(order_id=ORDER, photo_ids=(), case_type="item_missing_or_wrong") -> Is
 
 
 def cap(name, params=("order_id",), scopes=("orders:read:self",)) -> Capability:
-    return Capability(name=name, description=f"checks {name}", params=params, scopes=frozenset(scopes),
+    return Capability(name=name, params=params, scopes=frozenset(scopes),
                       run=lambda task, check: [])
 
 

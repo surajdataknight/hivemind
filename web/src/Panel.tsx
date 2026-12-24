@@ -3,6 +3,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { ApiError } from "./api";
+import { PANEL_KEY, savedKey } from "./map/live";
 import {
   listCases,
   loadCase,
@@ -14,19 +15,10 @@ import {
   type Task,
 } from "./panelData";
 
-const KEY = "hivemind.panelKey";
 const EVERY_MS = 2000;
 
 const words = (value: string) => value.replace(/_/g, " ");
 const time = (iso: string) => new Date(iso).toLocaleTimeString();
-
-function savedKey(): string {
-  try {
-    return sessionStorage.getItem(KEY) ?? "";
-  } catch {
-    return "";
-  }
-}
 
 export function Panel() {
   const [key, setKey] = useState(savedKey);
@@ -51,7 +43,7 @@ export function Panel() {
       } catch (exc) {
         if (stopped) return;
         if (exc instanceof ApiError && exc.status === 401) {
-          sessionStorage.removeItem(KEY);
+          sessionStorage.removeItem(PANEL_KEY);
           setKey("");
         }
         setError(exc instanceof Error ? exc.message : "the panel could not reach the agents service");
@@ -69,7 +61,7 @@ export function Panel() {
     event.preventDefault();
     const value = typed.trim();
     if (!value) return;
-    sessionStorage.setItem(KEY, value);
+    sessionStorage.setItem(PANEL_KEY, value);
     setKey(value);
     setTyped("");
   };
@@ -102,7 +94,7 @@ export function Panel() {
           <button
             type="button"
             onClick={() => {
-              sessionStorage.removeItem(KEY);
+              sessionStorage.removeItem(PANEL_KEY);
               setKey("");
             }}
           >

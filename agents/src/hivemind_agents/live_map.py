@@ -21,8 +21,8 @@ from opentelemetry.trace import StatusCode
 
 from hivemind_agents import live_steps
 from hivemind_agents.live_steps import PartRun, RunSeen
+from hivemind_agents.run_notes import RUN
 
-RUN = "case_run"  # the name of a run's outer span (Tracer.run)
 KEEP_RUNS = 100
 KEEP_NS = 24 * 3600 * 10**9  # a run older than a day is dropped when the next one starts
 log = logging.getLogger("hivemind_agents")

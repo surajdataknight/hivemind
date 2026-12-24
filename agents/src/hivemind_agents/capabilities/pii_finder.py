@@ -37,7 +37,7 @@ MODELS = (NAMES, ADDRESSES)
 
 # a find that is only an order id or a code with digits in it ("ORD-100324", "SAVE10") is not a name
 _CODE = re.compile(r"(?:ORD-\d+|[A-Z]+\d+[A-Z\d]*)")
-_EDGE = " \t\r\n.,;:!?'\"()"
+EDGE = " \t\r\n.,;:!?'\"()"
 _NAME_GAP = re.compile(r"[ \t]+")  # "Rudra" and "Kanda": one name
 _ADDRESS_GAP = re.compile(r"[\s,]*")  # "84, Rastogi" and "Silchar": one address
 
@@ -63,9 +63,9 @@ def tidy(text: str, raw: Raw, labels: dict[str, str]) -> list[Find]:
     for start, end, label, score in raw:
         if label not in labels or score < THRESHOLD:
             continue
-        while start < end and text[start] in _EDGE:
+        while start < end and text[start] in EDGE:
             start += 1
-        while end > start and text[end - 1] in _EDGE:
+        while end > start and text[end - 1] in EDGE:
             end -= 1
         value = text[start:end]
         if re.search(r"[A-Za-z]", value) and not _CODE.fullmatch(value):

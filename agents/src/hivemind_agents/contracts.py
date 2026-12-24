@@ -1,5 +1,6 @@
 """the typed contracts between capabilities. nothing passes from one capability to the next except these."""
 
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Annotated, Any, Literal, TypedDict
 from uuid import uuid4
@@ -9,6 +10,16 @@ from pydantic import BaseModel, Field
 CaseType = Literal["where_is_my_order", "item_missing_or_wrong", "quality", "cancellation", "refund",
                    "payment_failed", "delivery_partner_behaviour", "offers_coupons"]
 Scope = Literal["in_scope", "out_of_scope", "safety", "legal", "small_talk"]
+ITEM_CLAIMS = ("item_missing_or_wrong", "quality")  # the claims about particular items, made line by line
+WITH_A_PERSON = ("AWAITING_HUMAN", "ESCALATED")  # case states: a person decides next; hivemind does not touch it
+LIVE = ("PLACED", "CONFIRMED", "PACKING", "PACKED", "OUT_FOR_DELIVERY")  # order states: not yet delivered
+MAX_PHOTOS = 3  # with one message, and so on one problem
+
+
+def photo_list(*groups: Iterable[str]) -> list[str]:
+    """the photos of the groups, first seen first, each once, at most MAX_PHOTOS."""
+    return list(dict.fromkeys(photo for group in groups for photo in group))[:MAX_PHOTOS]
+
 
 
 # the customer's session
@@ -48,7 +59,7 @@ class Issue(BaseModel):
         default=None, description="where the customer asked for money owed to go; None: they did not say")
     wrong_item: bool = Field(default=False, description="a different item came instead of one ordered (an "
                                                         "item_missing_or_wrong issue)")
-    photo_ids: list[str] = Field(default_factory=list, max_length=3,
+    photo_ids: list[str] = Field(default_factory=list, max_length=MAX_PHOTOS,
                                  description="the photos the customer sent for this problem (the business's ids)")
     photo_asked: bool = Field(default=False, description="we asked once for a photo; never again for this problem")
     injection_suspect: str | None = Field(
@@ -329,7 +340,6 @@ class Reply(BaseModel):
     chips: list[Chip] = []
     case_id: str | None = None
     case_state: str | None = None
-    llm_calls: int = 0
     meta: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -405,15 +415,7 @@ def add_to_boards(left: dict[str, list[Finding]] | None,
     return boards
 
 
-def add_pieces(left: list[Reply] | None, right: list[Reply] | None) -> list[Reply]:
-    return (left or []) + (right or [])
-
-
-def add_problems(left: list[Problem] | None, right: list[Problem] | None) -> list[Problem]:
-    return (left or []) + (right or [])
-
-
-def add_handovers(left: list[dict] | None, right: list[dict] | None) -> list[dict]:
+def concat(left: list | None, right: list | None) -> list:
     return (left or []) + (right or [])
 
 
@@ -458,11 +460,11 @@ class RunState(TypedDict, total=False):
     unconfirmed: dict | None          # the action the business did not confirm (operation, key, body, parts)
     acted: dict | None                # the action the business answered (operation, key, body, parts, made)
     # what the run adds up
-    pieces: Annotated[list[Reply], add_pieces]
-    worked: Annotated[list[Problem], add_problems]  # the chat's problems this run worked or left, in order
+    pieces: Annotated[list[Reply], concat]
+    worked: Annotated[list[Problem], concat]  # the chat's problems this run worked or left, in order
     boards: Annotated[dict[str, list[Finding]], add_to_boards]
     outcomes: Annotated[dict[str, TaskOutcome], add_outcomes]   # keys: "<case id>/<check id>"
     # cases this run handed to a person: the chat service opens their tickets once the run is done (ticket_graph),
     # outside this graph, so a paused case never pauses the chat's own run
-    handovers: Annotated[list[dict], add_handovers]
+    handovers: Annotated[list[dict], concat]
     reply: Reply

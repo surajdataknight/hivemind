@@ -40,7 +40,7 @@ def time_now(at: str | None) -> str:
     not told takes a date of its own, and calls a day-old order months old. empty when the case has no time."""
     if not at:
         return ""
-    now = datetime.fromisoformat(at.replace("Z", "+00:00"))
+    now = datetime.fromisoformat(at)
     return (f"the time now: {at} ({clock(now)} on {day_with_year(now)} in india). the records were read at this time. "
             "judge what is late, overdue, old or new by it, and by no other date.\n")
 
