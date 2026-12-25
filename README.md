@@ -69,6 +69,10 @@ is given). Then run `docker compose up -d` and open `http://127.0.0.1:18080/`.
    `/console` and pick a name: the ticket is on top, under "Waiting for you". Choose Approve and "Cancel the order", and
    save. The answer comes back in the chat.
 
+To stop it and keep the data: `docker compose down`. To start over with fresh data: `docker compose down -v`, then
+`docker compose up -d` (deletes every chat, case and trace). If Docker says a port is not available, set another one
+in `.env`: `HM_WEB_PORT`, `HM_PHOENIX_PORT` or `POSTGRES_PORT`.
+
 ## More
 
 - [How it works](docs/architecture.md): both graphs, where the LLMs stop, trust boundaries, retries and crashes, models,
