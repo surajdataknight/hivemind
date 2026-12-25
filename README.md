@@ -1,8 +1,9 @@
 # HiveMind
 
-A multi-agent customer-support system for a simulated quick-commerce grocery business, built on LangGraph, FastAPI,
-Postgres and free-tier hosted models. LLMs read, judge and write. Plain code plans the checks, decides what is allowed
-and makes every money or order change, once, under an idempotency key.
+HiveMind is an AI customer-support agent: a fixed workflow of 24 parts, 8 of which use an LLM. It serves a simulated
+quick-commerce grocery business and is built on LangGraph, FastAPI, Postgres and free-tier hosted models. LLMs read,
+judge and write. Plain code plans the checks, decides what is allowed and makes every money or order change, once,
+under an idempotency key.
 
 The business, its data and its faults are made up, and nothing here is meant for real customers.
 
@@ -33,7 +34,7 @@ OpenAPI contract (`backend/openapi.json`), so a real system could take its place
 
 98 chats HiveMind had never met (new customers, orders and ways of writing), run once by each of two designs:
 
-| | 8 LLM agents (current design) | 10 LLM agents (earlier design) |
+| | 8 LLM parts (current design) | 10 LLM parts (earlier design) |
 |---|---|---|
 | Chats right on every check | **95 of 98** | 94 of 98 |
 | Payments right | 74 of 74 | 72 of 74 |

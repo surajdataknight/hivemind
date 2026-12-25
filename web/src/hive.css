@@ -31,10 +31,10 @@
   clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); color: #e9f3ea;
   transition: color .3s, opacity .5s; outline: none;
 }
-.hive .cell.agent { color: var(--ink); }
+.hive .cell.llm { color: var(--ink); }
 .hive .run .cell { color: #86ae9d; }
-.hive .run .cell.agent { color: #dcb55b; }
-.hive .run .cell.lit, .hive .run .cell.agent.lit { color: var(--ink); }
+.hive .run .cell.llm { color: #dcb55b; }
+.hive .run .cell.lit, .hive .run .cell.llm.lit { color: var(--ink); }
 .hive .cell[data-id=comm] { font-size: 20px; }
 .hive .cell.man {
   border-radius: 50%; clip-path: circle(50%); height: 128px; color: var(--coral); font-size: 18px; font-weight: 650;

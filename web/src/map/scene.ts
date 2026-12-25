@@ -10,7 +10,7 @@ import { BOARD, IDS, MAN, MAX_DROPS, mix, place, type Cell, type Picture, type P
 const C = (h: string) => new THREE.Color(h);
 const INK = {
   code: { idle: C("#2f7159"), off: C("#1b5542"), done: C("#d9e6d2"), on: C("#fffdf7"), rim: C("#000") },
-  agent: { idle: C("#f7b52c"), off: C("#24513a"), done: C("#f5ae1f"), on: C("#ffc648"), rim: C("#c98b12") },
+  llm: { idle: C("#f7b52c"), off: C("#24513a"), done: C("#f5ae1f"), on: C("#ffc648"), rim: C("#c98b12") },
   man: { idle: C("#1a4e3d"), off: C("#1a4e3d"), done: C("#8a4a3a"), on: C("#ff8468"), rim: C("#ff8468") },
 };
 type Ink = keyof typeof INK;
@@ -260,13 +260,13 @@ export function createScene(canvas: HTMLCanvasElement) {
     const step = Math.min(dt, 1 / 30);
     for (const id of [...IDS, "man"]) {
       const n = nodes[id], c = (id === "man" ? s.man : s.cells?.[id]) || idle, k = n.k;
-      const run = running, lit = Math.max(c.on, c.done), agent = id !== "man" && P[id][3] === "agent";
-      const done = agent && !c.ai && lit > 0 ? INK.code.done : k.done, on = agent && !c.ai && lit > 0 ? INK.code.on : k.on;
+      const run = running, lit = Math.max(c.on, c.done), hasLlm = id !== "man" && P[id][3] === "llm";
+      const done = hasLlm && !c.ai && lit > 0 ? INK.code.done : k.done, on = hasLlm && !c.ai && lit > 0 ? INK.code.on : k.on;
       n.u.uBase.value.copy(k.idle).lerp(k.off, run).lerp(done, c.done * run);
       n.u.uOn.value.copy(on);
       n.u.uFlood.value = c.on * run;
       n.u.uRimOn.value = mix(id === "man" ? 0.8 : 0, (1 - lit) * (id === "man" ? 0.8 : 0.5), run) * n.rise;
-      n.u.uWarm.value = agent ? mix(0.55, c.ai ? 0.5 * c.done + 0.9 * c.on : 0, run) : id === "man" ? c.on * 0.4 : 0;
+      n.u.uWarm.value = hasLlm ? mix(0.55, c.ai ? 0.5 * c.done + 0.9 * c.on : 0, run) : id === "man" ? c.on * 0.4 : 0;
       let ring = 0;
       if (s.ring) {
         const q = Math.hypot(n.x - s.ring.at[0], n.z - s.ring.at[1]) - s.ring.q * 13;
@@ -288,10 +288,10 @@ export function createScene(canvas: HTMLCanvasElement) {
       const shine = Math.max(lit * run, 1 - run);
       n.m.clearcoat = 0.04 + 0.38 * shine;
       n.m.specularIntensity = 0.25 + 0.75 * shine;
-      n.u.uHover.value = n.hover * (lit > 0.5 ? 0.25 : 0.5) + c.on * run * (agent ? 0.55 : 0.3);
+      n.u.uHover.value = n.hover * (lit > 0.5 ? 0.25 : 0.5) + c.on * run * (hasLlm ? 0.55 : 0.3);
       n.mesh.position.y = n.y;
-      const w = mix(agent ? 0.8 : 0, lit * (c.ai ? 1 : 0.55) + c.on * 0.5, run) * n.rise;
-      fu.uGlow.value[g++].set(n.x, n.z, id === "man" ? c.on * 1.4 : w, (agent && (c.ai || !run)) || id === "man" ? 1 : 0);
+      const w = mix(hasLlm ? 0.8 : 0, lit * (c.ai ? 1 : 0.55) + c.on * 0.5, run) * n.rise;
+      fu.uGlow.value[g++].set(n.x, n.z, id === "man" ? c.on * 1.4 : w, (hasLlm && (c.ai || !run)) || id === "man" ? 1 : 0);
     }
     const az = -2.25 + (s.sun || 0) * Math.PI * 2, low = Math.sin((s.sun || 0) * Math.PI);
     sun.position.set(Math.cos(az) * (6 + 3 * low), 10 - 5.5 * low, Math.sin(az) * (6 + 3 * low));

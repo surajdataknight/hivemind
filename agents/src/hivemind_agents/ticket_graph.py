@@ -387,7 +387,7 @@ class Tickets:
         with self.ctx.tracer.run(values["conversation_id"], values["customer_id"], "") as run_span:
             run_span.set_attribute("hivemind.case_id", case_id)
             run_span.set_attribute("hivemind.ticket.rewords", True)
-            with self.ctx.tracer.capability("escalation_ticketing", uses_llm=True) as span:
+            with self.ctx.tracer.capability("escalation_ticketing") as span:
                 span.set_attribute("hivemind.case_id", case_id)
                 risk = values.get("risk")
                 text = escalation.summary(values["case_file"], llm)

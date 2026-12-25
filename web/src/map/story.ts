@@ -2,7 +2,7 @@
 // arrived; t = 3.4 is 40% of the way into step 4. no dom and no webgl here, so the same t always gives the same
 // picture: a story can be played, scrubbed and run backwards, and grow at the end while it runs.
 
-import { P, isAgent } from "./parts";
+import { P, usesLlm } from "./parts";
 import type { Step } from "./types";
 
 export type Point = [number, number];
@@ -85,7 +85,7 @@ export function build(steps: Step[]): Built {
     for (const id of cellsOf(s)) {
       const lands = flows[i].filter((f) => f.to === id).map((f) => f.b);
       visit(id, { in: i + (lands.length ? Math.max(...lands) : 0.5), out: i === steps.length - 1 ? 1e9 : i + 1.04,
-        ai: isAgent(id) && s.ai.includes(id) });
+        ai: usesLlm(id) && s.ai.includes(id) });
     }
     for (const id of s.also) if (P[id]) visit(id, { in: i + 0.3, out: i + 1.04, ai: false });
   });

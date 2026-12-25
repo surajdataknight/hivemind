@@ -37,7 +37,7 @@ def policy_node(state: RunState, runtime: Run) -> dict:
 def communicator_node(state: RunState, runtime: Run) -> dict:
     ctx, finding, policy = runtime.context, state["finding"], state["policy"] or []
     assert finding is not None  # the step before this one
-    with ctx.tracer.capability("customer_communicator", uses_llm=True) as span:
+    with ctx.tracer.capability("customer_communicator") as span:
         text, record = communicator.compose(state["guard"].sanitised_text, finding, policy, ctx.llm,
                                             ctx.out.writer(runtime.stream_writer), issue_of(state).injection_suspect)
         span.set_attribute("hivemind.reply.source", record["source"])

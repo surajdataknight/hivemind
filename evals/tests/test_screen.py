@@ -69,7 +69,7 @@ def test_a_photo_not_read_is_said_only_when_the_finding_says_so():
     row = checks(signal="the photo read as damaged")
     assert "should have been read as damaged" in screen.wrong_words(row)["say"][0][1]
     row["cases"] = {"c1": {"findings": [{"type": "media.photo", "facts": {"read": "unread"}}]}}
-    assert screen.wrong_words(row)["say"][0][1] == "The photo was not read: the AI that reads photos gave no answer."
+    assert screen.wrong_words(row)["say"][0][1] == "The photo was not read: the LLM that reads photos gave no answer."
 
 
 def test_every_chat_has_a_plain_name():
@@ -138,7 +138,7 @@ def test_all_asks_again_and_enter_keeps_a_mark(tmp_path):
     said = []
     screen.ask_causes(tmp_path, answers(""), said.append, again=True)
     assert marks(tmp_path) == {("s42/delay/store_delay/FLT-0000", 1, "t1"): "model"}
-    assert any("Marked now: An AI model" in s for s in said)
+    assert any("Marked now: An LLM" in s for s in said)
 
 
 def test_a_chat_run_again_is_asked_about_again_and_its_old_mark_goes(tmp_path):

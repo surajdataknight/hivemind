@@ -1,15 +1,15 @@
-// hivemind's 24 parts on the map: 8 ai agents (a part that calls an ai model) and 16 plain-code parts
+// hivemind's 24 parts on the map: 8 use an llm and 16 are plain code
 
-export type Kind = "agent" | "code";
+export type Kind = "llm" | "code";
 
-export const KIND: Record<Kind, string> = { agent: "An AI agent.", code: "Not an agent: plain code, no AI." };
+export const KIND: Record<Kind, string> = { llm: "Uses an LLM.", code: "Plain code, no LLM." };
 
 // id: [column, row, name lines, kind, what it does]
 export const P: Record<string, [number, number, string[], Kind, string]> = {
   identity: [-5, 0, ["Identity", "check"], "code", "Makes sure the customer is signed in and the order is theirs."],
-  guard: [-4.5, -1, ["Input", "guard"], "agent",
-    "Hides private details with rules and small models on this machine, then asks an AI whether the message tries to give HiveMind orders."],
-  intake: [-3.5, -1, ["Intake", "& triage"], "agent", "Its AI reads what the problem is, which order and which items."],
+  guard: [-4.5, -1, ["Input", "guard"], "llm",
+    "Hides private details with rules and small models on this machine, then asks an LLM whether the message tries to give HiveMind orders."],
+  intake: [-3.5, -1, ["Intake", "& triage"], "llm", "Its LLM reads what the problem is, which order and which items."],
   manager: [-4, 0, ["Case", "manager"], "code", "Opens the case and keeps its state."],
   plan: [-3, 0, ["Check", "planner"], "code", "Lists the checks this kind of problem always gets."],
   progress: [0, 2, ["Progress", "reporter"], "code",
@@ -17,11 +17,11 @@ export const P: Record<string, [number, number, string[], Kind, string]> = {
   scheduler: [-2, 0, ["Scheduler"], "code", "Starts every check as soon as what it needs is ready, side by side."],
   order: [-1.5, -1, ["Order"], "code", "Reads the order, its items and any swap the store made."],
   payment: [-1, -2, ["Payment"], "code", "Reads what was charged and what was already refunded."],
-  store: [0, -2, ["Inventory", "& store"], "agent",
-    "Reads the packing scans and stock-outs at the dark store. Its AI reads the incident notes."],
-  delivery: [1, -2, ["Delivery"], "agent", "Reads the trip and the handover. Its AI reads the partner's note."],
-  media: [1.5, -1, ["Media", "analyst"], "agent",
-    'Its AI looks at a photo and answers a fixed list of questions. "Can\'t tell" never counts against the customer.'],
+  store: [0, -2, ["Inventory", "& store"], "llm",
+    "Reads the packing scans and stock-outs at the dark store. Its LLM reads the incident notes."],
+  delivery: [1, -2, ["Delivery"], "llm", "Reads the trip and the handover. Its LLM reads the partner's note."],
+  media: [1.5, -1, ["Media", "analyst"], "llm",
+    'Its LLM looks at a photo and answers a fixed list of questions. "Can\'t tell" never counts against the customer.'],
   history: [-1.5, 1, ["Customer", "history"], "code", "Reads the customer's past orders and claims."],
   risk: [-1, 2, ["Risk", "& fraud"], "code", "Rates a claim by fixed rules. It can only bring in a person, never refuse a claim."],
   promo: [1, 2, ["Promotions"], "code", "Checks an offer's terms against the order."],
@@ -33,14 +33,14 @@ export const P: Record<string, [number, number, string[], Kind, string]> = {
     "Decides who may say yes: HiveMind alone, after a second look, or a person."],
   planner: [4, 0, ["Resolution", "planner"], "code",
     "Works out how to put it right: how much, and which way the money goes back."],
-  reviewer: [3.5, 1, ["Independent", "reviewer"], "agent", "An AI that took no part in the case checks the payment, on risky cases only."],
+  reviewer: [3.5, 1, ["Independent", "reviewer"], "llm", "An LLM that took no part in the case checks the payment, on risky cases only."],
   gateway: [4.5, 1, ["Action", "gateway"], "code",
     "The only part that can change an order or move money, and each change happens once."],
-  ticket: [4.5, -1, ["Escalation", "& ticket"], "agent",
-    "Hands the case file to a person and carries their decision back. Its AI writes the summary."],
-  comm: [5, 0, ["Customer", "communicator"], "agent",
+  ticket: [4.5, -1, ["Escalation", "& ticket"], "llm",
+    "Hands the case file to a person and carries their decision back. Its LLM writes the summary."],
+  comm: [5, 0, ["Customer", "communicator"], "llm",
     "Writes the reply. Code checks every amount and promise in it before it is shown."],
 };
 
-export const isAgent = (id: string) => P[id]?.[3] === "agent";
+export const usesLlm = (id: string) => P[id]?.[3] === "llm";
 export const nameOf = (id: string) => (P[id] ? P[id][2].join(" ") : id);

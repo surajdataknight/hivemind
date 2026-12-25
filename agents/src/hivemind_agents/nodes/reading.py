@@ -29,7 +29,7 @@ def guard_node(state: RunState, runtime: Run) -> dict:
 
 
 def _injection_check(ctx: RunContext, cleaned: str, written: str) -> tuple[str, str]:
-    with ctx.tracer.capability("input_guard", uses_llm=True) as span:
+    with ctx.tracer.capability("input_guard") as span:
         label, source = injection_check.check(cleaned, written, ctx.llm)
         span.set_attribute("hivemind.injection.label", label)
         span.set_attribute("hivemind.injection.source", source)
@@ -51,7 +51,7 @@ def intake_node(state: RunState, runtime: Run) -> dict:
         pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="injection")
         asked = pool.submit(contextvars.copy_context().run, _injection_check, ctx, cleaned, written)
     try:
-        with ctx.tracer.capability("intake_triage", uses_llm=True) as span:
+        with ctx.tracer.capability("intake_triage") as span:
             recent = triage.recent_orders(ctx.backend)
             try:
                 result = intake.intake(cleaned, hint, pending, state.get("history", []), recent, ctx.llm,

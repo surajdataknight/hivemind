@@ -61,7 +61,7 @@ export function createMap(root: HTMLElement, hooks: Hooks): LiveMap | null {
 
   // names on the cells
   const count = (k: string) => IDS.filter((i) => P[i][3] === k).length;
-  $(".key").innerHTML = `<span class="y">${count("agent")} AI agents</span><span>${count("code")} plain-code parts</span>`;
+  $(".key").innerHTML = `<span class="y">${count("llm")} parts use an LLM</span><span>${count("code")} plain-code parts</span>`;
   $(".names").innerHTML =
     [["Understand", -4, -1.95], ["Check", 0, -2.95], ["Decide and act", 3.5, -1.95]]
       .map(([t, x, y]) => `<p class="lobe" data-x="${x}" data-z="${(y as number) * H}">${t}</p>`).join("")
@@ -120,7 +120,7 @@ export function createMap(root: HTMLElement, hooks: Hooks): LiveMap | null {
     const took = $(".took");
     took.hidden = !st || st.took_ms === null || t < N() || !!pick;
     if (st && st.took_ms !== null)
-      took.textContent = `HiveMind answered in ${secs(st.took_ms)}, ` + (st.asked ? `with ${st.asked} call${st.asked > 1 ? "s" : ""} to a cloud AI.` : "with no cloud AI.");
+      took.textContent = `HiveMind answered in ${secs(st.took_ms)}, ` + (st.asked ? `with ${st.asked} call${st.asked > 1 ? "s" : ""} to a cloud LLM.` : "with no cloud LLM.");
     if (s) $(".more").innerHTML = `<button class="link shut">Close</button><h3>${esc(s.title)}</h3>`
       + (s.detail ? `<p>${esc(s.detail)}</p>` : "") + (s.state === "done" || s.state === "failed" ? `<p><b>${esc(s.by)}.</b></p>` : "")
       + s.asks.map(([x, y]) => `<p><b>${esc(nameOf(x))}:</b> ${esc(y)}</p>`).join("")

@@ -85,7 +85,7 @@ def usage(spans) -> dict:
             else:
                 model = a.get("hivemind.answered_model") or a.get("llm.model_name", "?")
                 job["models"][model] = job["models"].get(model, 0) + 1
-        name = a.get("gen_ai.agent.name")
+        name = a.get("hivemind.part")
         if name in TIMED and span.end_time and span.start_time:
             timed.setdefault(name, []).append(round((span.end_time - span.start_time) / 1e9, 3))
     return {"jobs": jobs, "all_used_up": all_used_up, "used_up_models": sorted(used_up), "timed": timed,

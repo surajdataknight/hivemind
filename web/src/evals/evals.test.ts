@@ -106,7 +106,7 @@ describe("the metrics' sentences", () => {
     r.measured = { tone: { of: 30, empathy: 26, clarity: 30, at: "" }, agreement: { agreement: 0.9, marked: 42, at: "" } };
     const m = find(metrics(r, chatsOf(r)), "tone");
     expect([m.val, m.short, m.none]).toEqual(["26 of 30", true, undefined]);
-    expect(m.say).toBe("chats had replies an AI judge calls kind.");
+    expect(m.say).toBe("chats had replies an LLM judge calls kind.");
     expect([m.own, m.bars]).toEqual(["apart", [{ name: "Kind", n: 26, of: 30 }, { name: "Clear", n: 30, of: 30 }]]);
     r.measured.agreement!.agreement = 0.7;
     expect(find(metrics(r, chatsOf(r)), "tone").none).toBe(1);

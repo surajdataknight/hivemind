@@ -48,7 +48,7 @@ class Tracer:
 
     @contextmanager
     def span(self, name: str, kind: str, attributes: dict[str, Any] | None = None) -> Iterator[Span]:
-        """kind is the openinference span kind: CHAIN, AGENT, LLM or TOOL."""
+        """kind is the openinference span kind: CHAIN, LLM or TOOL."""
         with self._tracer.start_as_current_span(name, record_exception=True, set_status_on_exception=True) as span:
             span.set_attribute("openinference.span.kind", kind)
             for key, value in (attributes or {}).items():
@@ -66,9 +66,8 @@ class Tracer:
             yield span
 
     @contextmanager
-    def capability(self, name: str, uses_llm: bool = False, **attributes: Any) -> Iterator[Span]:
-        base = {"gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": name, **attributes}
-        with self.span(name, "AGENT" if uses_llm else "CHAIN", base) as span:
+    def capability(self, name: str, **attributes: Any) -> Iterator[Span]:
+        with self.span(name, "CHAIN", {"hivemind.part": name, **attributes}) as span:
             yield span
 
     @contextmanager

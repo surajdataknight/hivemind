@@ -15,7 +15,7 @@ export const TYPES: Record<string, string> = {
 export const typeOf = (t: string) => TYPES[t] || "Anything else";
 
 // whose fault a wrong chat was: a person's mark on that one run (`hm-evals causes`)
-export const CAUSES: Record<Cause | "none", string> = { own: "HiveMind’s own code", model: "An AI model",
+export const CAUSES: Record<Cause | "none", string> = { own: "HiveMind’s own code", model: "An LLM",
   test: "The test itself", none: "Not looked into yet" };
 export const faultWords = (k: Cause | "none") =>
   `Whose fault: ${k === "own" ? CAUSES.own : CAUSES[k][0].toLowerCase() + CAUSES[k].slice(1)}.`;
@@ -134,11 +134,11 @@ export function metrics(R: Results, chats: Chat[]): [string, Metric[]][] {
     ? { id: "tone", term: "Tone", ...count(Math.min(tn.empathy, tn.clarity), tn.of), mark: toneMark, noMark: 1,
       own: "apart", bars: [{ name: "Kind", n: tn.empathy, of: tn.of }, { name: "Clear", n: tn.clarity, of: tn.of }],
       short: Math.min(tn.empathy, tn.clarity) / tn.of < needTone,
-      say: `chats had replies an AI judge calls ${tn.empathy === tn.clarity ? "kind, and as many clear"
+      say: `chats had replies an LLM judge calls ${tn.empathy === tn.clarity ? "kind, and as many clear"
         : kinder ? "clear" : "kind"}.`,
       note: `They were measured on ${tn.of} chats of their own.${reader}` }
     : { id: "tone", term: "Tone", none: 1, mark: toneMark,
-      say: `An AI judge marks how kind and clear the replies are.${reader}` };
+      say: `An LLM judge marks how kind and clear the replies are.${reader}` };
   const jobs = s.usage.jobs;
   return [
     ["Is the result right?", [rate("success", "Per-run success", "chats had every single check right."), passk]],
@@ -173,7 +173,7 @@ export function metrics(R: Results, chats: Chat[]): [string, Metric[]][] {
     ["Does it sound kind?", [tone]],
     ["What does it use?", [
       { id: "tokens", term: "Tokens per job", val: num(u.tokens), big: [num(u.tokens), "a chat"], own: "tokens", noMark: 1,
-        say: "is how much text the AI models read and write for one chat, on average. This is where it goes.",
+        say: "is how much text the LLMs read and write for one chat, on average. This is where it goes.",
         ...(Object.keys(jobs).length ? {} : { none: 1 as const }) },
       slow == null
         ? { id: "speed", term: "Speed", none: 1, own: "speed", say: "No quick answer has been timed yet." }

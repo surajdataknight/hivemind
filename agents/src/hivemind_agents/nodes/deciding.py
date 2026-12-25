@@ -54,7 +54,7 @@ def review_node(state: RunState, runtime: Run) -> dict:
     ctx, case, decision = runtime.context, case_of(state), decision_of(state)
     board_now = list(state.get("boards", {}).get(case.case_id, []))
     runtime.stream_writer(progress_reporter.event("review", "started"))
-    with ctx.tracer.capability("independent_reviewer", uses_llm=True) as span:
+    with ctx.tracer.capability("independent_reviewer") as span:
         policy = policy_provider.sections_for(case.case_type, ctx.backend)
         result, proposal = reviewer.review(case.case_type, state.get("fact_sheet"), board_now, decision, policy,
                                            ctx.llm, decision.why, now=case.at)
@@ -182,7 +182,7 @@ def act_node(state: RunState, runtime: Run) -> dict:
         return {"case": case, "acted": acted,
                 "piece": Reply(kind="cancelled", text=replies.cancelled(case.order, made["refund"]),
                                case_state="RESOLVED", meta=meta)}
-    with ctx.tracer.capability("customer_communicator", uses_llm=True) as span:
+    with ctx.tracer.capability("customer_communicator") as span:
         text, how = communicator.compose_refund(state["guard"].sanitised_text, made, parts,
                                                 proposal.explanation_points, ctx.llm,
                                                 ctx.out.writer(runtime.stream_writer),

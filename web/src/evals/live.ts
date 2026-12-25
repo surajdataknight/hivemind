@@ -256,7 +256,7 @@ export function makeLive(sh: Shared): LiveSide {
     count("early", "early mistakes that reached the end", "early mistakes … went on to a wrong payment or a wrong "
       + "decision. The others were caught on the way.",
       { n: ch => (ch.run.early ? [ch.run.early === 2 ? 0 : 1, 1] : null) }),
-    rate("tokens", "text the AI read and wrote, chat by chat", "is how much text the AI models read and write for one "
+    rate("tokens", "text the LLMs read and wrote, chat by chat", "is how much text the LLMs read and write for one "
       + "chat …, on average.", { n: ch => [ch.tok, 1],
       val: () => num(S!.res.tokens[0] / Math.max(1, S!.res.tokens[1])),
       big: () => [num(S!.res.tokens[0] / Math.max(1, S!.res.tokens[1])), "a chat"], draw: heights }),
@@ -284,15 +284,15 @@ export function makeLive(sh: Shared): LiveSide {
         + `${S!.person.length} went to a person, and ${S!.failed.length || "none"} got no answer.`,
       per: () => through(S!.win), hive: "Messages each part worked on", text: num, draw: columns, n: () => null,
       items: () => S!.win.map((r): [number, number, number] => [r.b, r.failed ? 2 : r.person ? 1 : 0, 1]) },
-    { id: "errors", name: "AI calls that failed", term: "AI calls that failed", val: () => num(badSum()),
+    { id: "errors", name: "LLM calls that failed", term: "LLM calls that failed", val: () => num(badSum()),
       late: () => badSum(), sub: () => [["", `every ${every()}`]],
       big: () => [num(badSum()), testing ? "" : `of ${num(S!.asked)}`],
-      say: () => (badSum() ? `AI calls got no answer from any model ${when()}. Then plain code or a person takes over, `
-        + "or the customer is asked to try again." : `Every AI call got its answer ${when()}. A call that a backup `
+      say: () => (badSum() ? `LLM calls got no answer from any model ${when()}. Then plain code or a person takes over, `
+        + "or the customer is asked to try again." : `Every LLM call got its answer ${when()}. A call that a backup `
         + "model saves does not count as failed."),
       per: () => S!.bad, hive: "Failed calls by part", red: 1, text: num, draw: columns, n: () => null,
       items: () => S!.win.flatMap(r => failsOf(r).map((t): [number, number, number] => [t, 2, 1])) },
-    { id: "models", name: "AI models", term: "AI models",
+    { id: "models", name: "LLMs", term: "LLMs",
       val: () => (outs().length ? `${outs().length} of ${MODELS().length} out` : "all answering"),
       late: () => outs().length, words: 1,
       sub: () => {
@@ -527,13 +527,13 @@ export function makeLive(sh: Shared): LiveSide {
     if (!testing && !sh.feed().running) return { to: "models", big: "Not followed now", say: "" };
     const reads = ASKS().intake || [];
     const both = reads.length > 1 && reads.slice(0, 2).every(m => S!.out[m]);
-    if (both && out0 && out1) return { red: 1, to: "models", big: "Can’t answer", say: "Both AI models that read "
+    if (both && out0 && out1) return { red: 1, to: "models", big: "Can’t answer", say: "Both LLMs that read "
       + `messages have stopped, so customers are asked to try again.${wait(out0.b < out1.b ? out0 : out1)}` };
-    if (o.length) return { red: 1, to: "models", big: "An AI model has stopped",
+    if (o.length) return { red: 1, to: "models", big: "An LLM has stopped",
       say: `${short(o[0][0])} ${o[0][1].why}. Its backup does the work.${wait(o[0][1])}` };
-    if (n > 2) return { red: 1, to: "errors", big: "AI calls are failing", say: `${n} got no answer in ${span1}.` };
-    return { to: before ? "errors" : "models", big: "Running well", say: `No AI model has stopped. ${n
-      ? `${many(n, "AI call")} failed in ${span1}.` : before ? `${many(before, "AI call")} failed earlier `
+    if (n > 2) return { red: 1, to: "errors", big: "LLM calls are failing", say: `${n} got no answer in ${span1}.` };
+    return { to: before ? "errors" : "models", big: "Running well", say: `No LLM has stopped. ${n
+      ? `${many(n, "LLM call")} failed in ${span1}.` : before ? `${many(before, "LLM call")} failed earlier `
         + `${testing ? "in this test" : "today"}.` : ""}` };
   }
   function status() {
@@ -661,7 +661,7 @@ export function makeLive(sh: Shared): LiveSide {
       []), ...box1(testing ? "Is it running well?" : "Is it running well? Now", testing ? RUNS
       : RUNS.filter(x => x !== "tokens"), [...(today ? [["answered", "Answered by HiveMind today"], ["handed",
       "Handed to a person today"]] as [string, string][] : []), ...(testing || today ? [["calls", testing
-      ? "AI calls" : "AI calls today"]] as [string, string][] : []), ["cost", "Cost"]]), note];
+      ? "LLM calls" : "LLM calls today"]] as [string, string][] : []), ["cost", "Cost"]]), note];
   }
   const spoilt = (id: string) => !!(G[id].late && G[id].late!());
   const where = (r: LRun) => {
@@ -1350,7 +1350,7 @@ export function makeLive(sh: Shared): LiveSide {
     }
     if (g.id === "models") {
       const o = [...new Set(ch!.runs.flatMap(r => ticksOf(r).map(x => x[0])))].sort();
-      says.push(o.length ? `It used ${and(o.map(short))}.` : "It used no AI model.");
+      says.push(o.length ? `It used ${and(o.map(short))}.` : "It used no LLM.");
     }
     tip2(`Chat ${ch!.i + 1}: ${ch!.c.title}`, says, F!.left + Math.min(g.p.x1, XU(g, u1!)),
       g.draw === shares ? F!.top + g.p.y1 - 10 : F!.top + g.p.y0 - 6, g.draw === shares ? 2 : 1);
@@ -1375,7 +1375,7 @@ export function makeLive(sh: Shared): LiveSide {
       says.push(n ? `${many(n, "message")} being answered` : "Nothing being answered");
     } else says.push(!l.length ? "No messages" : k.length === 1 ? `${many(l.length, "message")}, ${l.length > 1 ? "all "
       : ""}${k[0][1]}` : `${many(l.length, "message")}: ${and(k.map(z => z.join(" ")))}`);
-    if (bad) says.push(`${many(bad, "AI call")} failed`);
+    if (bad) says.push(`${many(bad, "LLM call")} failed`);
     if (out.length) says.push(`${and(out.map(short))} ${out.length > 1 ? "were" : "was"} out`);
     tip2(name[0].toUpperCase() + name.slice(1), says, F!.left + (look!.u1 != null ? Math.min(g.p.x1, XU(g, look!.u1))
       : g.draw === columns ? Math.min(g.p.x1, X(g, e)) : X(g, t)), F!.top + g.p.y0 - 6, 1);
@@ -1415,7 +1415,7 @@ export function makeLive(sh: Shared): LiveSide {
     }
     return f;
   }
-  const notRead = (r: LRun) => `Both AI models that read messages were ${r.s < 4 ? "out" : "too slow"}, so the customer `
+  const notRead = (r: LRun) => `Both LLMs that read messages were ${r.s < 4 ? "out" : "too slow"}, so the customer `
     + "was asked to try again.";
   const facts = (l: [string, string | number][]) => {
     const d = el("dl");
@@ -1431,7 +1431,7 @@ export function makeLive(sh: Shared): LiveSide {
   };
   function openPart(p: string, still: boolean, x: number, y: number) {
     card = { p };
-    const f = sheet(nameOf(p), `${P[p]?.[3] === "agent" ? "An AI agent." : "Plain code, no AI."} ${P[p]?.[4] || ""}`,
+    const f = sheet(nameOf(p), `${P[p]?.[3] === "llm" ? "Uses an LLM." : "Plain code, no LLM."} ${P[p]?.[4] || ""}`,
       still, x, y, !!state(p));
     fillPart(f);
     hash2();
@@ -1457,7 +1457,7 @@ export function makeLive(sh: Shared): LiveSide {
     const ai = S!.all.filter(r => r.ai[p]);
     if (a || ai.length) {
       const c = total(S!.all, r => (r.ai[p] ? r.ai[p].n : 0)), b = total(S!.all, r => (r.ai[p] ? r.ai[p].bad : 0));
-      l.push(["AI calls" + day1, b ? `${c}, ${b} failed` : c], ["Tokens" + day1, num(total(S!.all, r => (r.ai[p]
+      l.push(["LLM calls" + day1, b ? `${c}, ${b} failed` : c], ["Tokens" + day1, num(total(S!.all, r => (r.ai[p]
         ? r.ai[p].tok : 0)))]);
       if (a) l.push(["Its model", short(a[0])], ["Its backup", a[1] === undefined ? "none" : short(a[1])]);
     }
@@ -1520,7 +1520,7 @@ export function makeLive(sh: Shared): LiveSide {
       + " together."));
     if (!r.parts.length) g.append(el("p", "", "How its time was shared between the parts was not saved."));
     kids.push(g);
-    if (done) kids.push(facts([["AI calls", r.calls || "none"], ["Tokens", r.calls ? num(r.tok) : "none"],
+    if (done) kids.push(facts([["LLM calls", r.calls || "none"], ["Tokens", r.calls ? num(r.tok) : "none"],
       ["Ended with", r.failed ? "no answer" : r.person ? "a person" : "HiveMind’s answer"]]));
     const said = r.ch?.run.turns;
     if (said && r.turn >= 0 && said[r.turn]) {
@@ -1548,7 +1548,7 @@ export function makeLive(sh: Shared): LiveSide {
       + `${c.good} checks passed.`) : block(0, `Right: all ${c.good} checks passed`));
     const of = sh.feed().now?.of || R.plan.length || TESTS().length;
     f.append(facts([["Chat", `${ch.i + 1} of ${of}`], ["Last answer", (c.s ?? 0) > LIMIT[c.tier]
-      ? `${sec(c.s ?? 0)}, may take ${LIMIT[c.tier]} s` : sec(c.s ?? 0)], ["AI calls", ch.bad
+      ? `${sec(c.s ?? 0)}, may take ${LIMIT[c.tier]} s` : sec(c.s ?? 0)], ["LLM calls", ch.bad
       ? `${ch.calls}, ${ch.bad} failed` : ch.calls || "none"], ["Tokens", num(ch.tok)]]));
     const d = el("div", "words2");
     c.turns.forEach(t => {
@@ -1576,7 +1576,7 @@ export function makeLive(sh: Shared): LiveSide {
     if (testing) return chatRows();
     const d = el("div"), t = el("table"), h = el("tr");
     d.id = "rows";
-    ["Message", "Answered at", "Took", "AI calls", "Failed calls", "Ended with"].forEach(x => {
+    ["Message", "Answered at", "Took", "LLM calls", "Failed calls", "Ended with"].forEach(x => {
       const q = el("th", "", x);
       q.scope = "col";
       h.append(q);

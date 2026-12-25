@@ -35,7 +35,7 @@ FALSE_POINT = "The delivery partner admitted taking the item."
 
 def _outputs(spans, capability: str) -> list[dict]:
     return [json.loads(sp.attributes["output.value"]) for sp in spans
-            if (sp.attributes or {}).get("gen_ai.agent.name") == capability and "output.value" in sp.attributes]
+            if (sp.attributes or {}).get("hivemind.part") == capability and "output.value" in sp.attributes]
 
 
 def captured_prompt(conn, shop, spans, case: dict, customer_id: str) -> str | None:

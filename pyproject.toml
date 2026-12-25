@@ -1,7 +1,7 @@
 [project]
 name = "hivemind"
 version = "0.0.0"
-description = "multi-agent customer support for a simulated quick-commerce grocery business"
+description = "AI customer-support agent for a simulated quick-commerce grocery business"
 requires-python = "==3.12.*"
 dependencies = ["hivemind-backend", "hivemind-datagen", "hivemind-agents", "hivemind-evals"]
 

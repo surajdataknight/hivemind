@@ -259,7 +259,7 @@ export function Hive({ session, onSignOut, onNoMap }: { session: Session; onSign
         {example ? (
           <p className="notice example">
             An example: {example.customer}&apos;s chat, saved from a test run on made-up records, with a scripted model in
-            place of the cloud AI.{" "}
+            place of the cloud LLM.{" "}
             <button type="button" className="link" onClick={() => setExample(null)}>
               Back to your chat
             </button>

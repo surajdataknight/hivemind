@@ -16,7 +16,7 @@ def test_two_models_stopping_inside_one_call_are_both_noted_in_fixed_words():
     r, _ = chain_router(provider)
     tracer = r._tracer
     with tracer.run("conv", "cust", "hi") as run:
-        with tracer.capability("big_job", uses_llm=True):
+        with tracer.capability("big_job"):
             assert r.structured("big_job", "s", "p", Answer).ok
         notes = tracer.notes.current()
     (call,) = notes["calls"]
@@ -31,7 +31,7 @@ def test_a_call_no_model_answered_is_kept_as_failed_and_a_part_still_going_has_n
     r, _ = chain_router(provider)
     tracer = r._tracer
     with tracer.run("conv", "cust", "hi"):
-        with tracer.capability("intake", uses_llm=True):
+        with tracer.capability("intake"):
             with pytest.raises(LLMUnavailable):
                 r.structured("intake", "s", "p", Answer)
             notes = tracer.notes.current()

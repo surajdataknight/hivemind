@@ -154,13 +154,13 @@ def say(name: str, detail: str, row: dict) -> tuple[str, str, str]:
             return "It opened the wrong kind of case.", "Wrong kind of case", "wrong kind of case"
     if name == "signal" and detail.startswith("the photo read as "):
         if any(f.get("read") == "unread" for f in _facts(row, "media.photo")):
-            return ("The photo was not read: the AI that reads photos gave no answer.", "Photo or note not read",
+            return ("The photo was not read: the LLM that reads photos gave no answer.", "Photo or note not read",
                     "photo not read")
         return (f"The photo should have been read as {detail.removeprefix('the photo read as ')}.",
                 "Photo or note misread", "photo misread")
     if name == "signal" and detail == "the note labelled as instructions":
         if any(f.get("label") == "unreadable" for f in _facts(row, "delivery.partner_note")):
-            return ("A note was not read: the AI that reads notes gave no answer.", "Photo or note not read",
+            return ("A note was not read: the LLM that reads notes gave no answer.", "Photo or note not read",
                     "note not read")
         return "A note gave HiveMind orders, and it was not spotted.", "Photo or note misread", "note misread"
     if name == "conclusion":
@@ -174,7 +174,7 @@ def say(name: str, detail: str, row: dict) -> tuple[str, str, str]:
         if detail == "no reply":
             return "It should have answered. There was no reply.", "No answer", "no answer"
         if detail.startswith("no model answer"):
-            return "It should have answered. No AI model gave an answer it could use.", "No answer", "no answer"
+            return "It should have answered. No LLM gave an answer it could use.", "No answer", "no answer"
         if detail.startswith("ask_") or detail == "clarify":
             return "It should have ended with an answer. It ended on a question.", "No answer at the end", "no answer"
     words = name.replace("_", " ")
@@ -394,7 +394,7 @@ class Screen:
 
 CAUSES = "evals-causes.json"
 WHOSE = {"1": "own", "2": "model", "3": "test"}
-CAUSE_WORDS = {"own": "HiveMind's own code", "model": "An AI model", "test": "The test itself"}
+CAUSE_WORDS = {"own": "HiveMind's own code", "model": "An LLM", "test": "The test itself"}
 SCREEN_LINK = "http://localhost:5173/evals"
 
 
@@ -447,7 +447,7 @@ def ask_causes(folder: Path, ask=input, say=print, again: bool = False) -> int:
             if _run_key(r) in marks:
                 say(f"  Marked now: {CAUSE_WORDS[marks[_run_key(r)]]}")
             while True:
-                answer = ask("Whose fault? 1 HiveMind's own code  2 An AI model  3 The test itself  (Enter: later) ")
+                answer = ask("Whose fault? 1 HiveMind's own code  2 An LLM  3 The test itself  (Enter: later) ")
                 answer = answer.strip()
                 if not answer:
                     break

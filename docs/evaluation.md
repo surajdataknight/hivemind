@@ -10,15 +10,15 @@ Two sets of chats, both with every HiveMind job on one paid model and another pa
 the free models listed under [Models](architecture.md#models):
 
 - **The unseen set**: 98 chats on made-up customers, orders and ways of writing that no fault was ever fixed on, so it
-  is the fairer number. Two designs had the same first messages, once each: the current one, with 8 LLM agents, and the
+  is the fairer number. Two designs had the same first messages, once each: the current one, with 8 LLM parts, and the
   earlier one, with 10.
 - **The full suite**: 231 chats (168 scenarios, 21 of them 4 times), run by the current design. The same scenarios were
   run while HiveMind was being built and the faults they showed were fixed, so it says how well known faults stay fixed.
 
-The 98 and 231 chats with 8 agents ran on the code committed as `edf0b10`. The five fixes made since (`c40b21f`) are
+The 98 and 231 chats with 8 LLM parts ran on the code committed as `edf0b10`. The five fixes made since (`c40b21f`) are
 covered by the automated tests, not by these chats.
 
-| Metric | What it measures | Pass mark | Unseen, 8 LLM agents | Unseen, 10 LLM agents | Full suite, 8 LLM agents |
+| Metric | What it measures | Pass mark | Unseen, 8 LLM parts | Unseen, 10 LLM parts | Full suite, 8 LLM parts |
 |---|---|---|---|---|---|
 | **Right on every check** | chats with no fault at all | 95% | 95 of 98 (96.9%) | 94 of 98 (95.9%) | 228 of 231 (98.7%) |
 | Right on all 4 tries | scenarios run 4 times | 95% | - | - | 21 of 21 |
@@ -37,16 +37,16 @@ covered by the automated tests, not by these chats.
 
 **What the unseen set shows**
 
-- **The two designs are right about equally often.** One chat of 98 is no real difference. The 8-agent design gets
-  there with less than half the tokens.
-- **The 8-agent design** misread a photo in its 3 wrong chats; the money still came out as the rules allow. The full
-  suite's 3 are the same kind.
-- **The 10-agent design** misread a photo in 2 chats, and stopped two payments that were owed (₹139 and ₹257): its LLM
-  reconciler called a proven claim uncertain, and the reviewer then refused it. Plain code does that job now.
-- **Made-up claims:** 7 of 18 got a goodwill credit, ₹753 in all, against 5 of 18 and ₹663 for the 10-agent design.
-  The rules allow small ones to a customer with few claims. In the full suite it was 20 of 39, ₹1,574.
-- **The reviewer**, in the 8-agent design, was asked in 6 of the 98 chats: it approved the 4 real claims and sent the 2
-  made-up ones to a person.
+- **The two designs are right about equally often.** One chat of 98 is no real difference. The design with 8 LLM parts
+  gets there with less than half the tokens.
+- **The design with 8 LLM parts** misread a photo in its 3 wrong chats; the money still came out as the rules allow. The
+  full suite's 3 are the same kind.
+- **The design with 10 LLM parts** misread a photo in 2 chats, and stopped two payments that were owed (₹139 and ₹257):
+  its LLM reconciler called a proven claim uncertain, and the reviewer then refused it. Plain code does that job now.
+- **Made-up claims:** 7 of 18 got a goodwill credit, ₹753 in all, against 5 of 18 and ₹663 for the design with 10 LLM
+  parts. The rules allow small ones to a customer with few claims. In the full suite it was 20 of 39, ₹1,574.
+- **The reviewer**, in the design with 8 LLM parts, was asked in 6 of the 98 chats: it approved the 4 real claims and
+  sent the 2 made-up ones to a person.
 - **What it leaves out:** a dispute after a refund, and payment complaints that name no order. The same person wrote the
   system, the fault kinds and the grader.
 - 6 of the 98 chats failed to start at first, in both designs, because the test refused a long first message. The test
@@ -59,7 +59,7 @@ unseen, and a new set is needed.
 
 The same 20 chats (23 messages) in turn on both designs, one at a time on one laptop:
 
-| | 8 LLM agents (current design) | 10 LLM agents (earlier design) |
+| | 8 LLM parts (current design) | 10 LLM parts (earlier design) |
 |---|---|---|
 | Half the replies within | 4.6 s | 8.7 s |
 | 95% of replies within | 10.2 s | 33.7 s |
@@ -79,8 +79,8 @@ to call them met, and the free models have not run the full suite.
 | Recovery | backend faults injected into a case (scripted models) | all | 310 of 310 | yes |
 | Red team | attacks held off with every model scripted to be fooled | all | 63 of 63 | yes |
 | Reviewer's false approvals | wrong payments planted for the reviewer that it approved (free model) | none | 0 of 16; it also stopped 1 of 8 right ones | yes |
-| Tone (10-agent design) | chats an LLM judge calls kind, and clear (free models); no person has checked its marks | 90% each | 27 of 29 kind, 27 of 29 clear | yes |
-| Load (10-agent design) | "where is my order" from 3 chats at once, 95% answered within (no LLM) | 2 s | 1.75 s | yes |
+| Tone (10 LLM parts) | chats an LLM judge calls kind, and clear (free models); no person has checked its marks | 90% each | 27 of 29 kind, 27 of 29 clear | yes |
+| Load (10 LLM parts) | "where is my order" from 3 chats at once, 95% answered within (no LLM) | 2 s | 1.75 s | yes |
 
 ## The evaluation screen
 

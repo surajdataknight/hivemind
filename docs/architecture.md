@@ -101,7 +101,7 @@ wrong-item and quality cases.
 ## Where the LLMs stop
 
 - **No model plans, and none weighs the evidence.** Each case type has a fixed list of checks, and code puts their
-  findings together. In the earlier design, with 10 LLM agents, an LLM planner and an LLM reconciler did these two jobs.
+  findings together. In the earlier design, with 10 LLM parts, an LLM planner and an LLM reconciler did these two jobs.
   Over 162 saved cases the planner added one check in 159, always one that changed nothing, and the reconciler agreed
   with the code beside it on 130 of 131 items. The two used 53% of all tokens, so both were taken out.
 - **Rules decide, models read.** Eligibility, approval limits, benefit of doubt (low risk, few past claims, caps per

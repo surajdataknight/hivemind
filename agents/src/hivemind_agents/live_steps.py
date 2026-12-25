@@ -24,12 +24,12 @@ from hivemind_agents.contracts import WITH_A_PERSON, Finding
 from hivemind_agents.live_words import CASE, CELL, NAME, listed, many, number, short
 from hivemind_agents.wording import rupees
 
-ALWAYS, WORDS, AI, FOUND, PERSON = ("Always goes this way", "The customer's words decided", "The AI decided",
+ALWAYS, WORDS, LLM, FOUND, PERSON = ("Always goes this way", "The customer's words decided", "The LLM decided",
                                     "The findings decided", "A person decides")
 BOARD_LINES = 7
 TICKET = "Ticket"
 BY_CODE = "Code wrote the summary. "
-BY_AN_AI = "An AI wrote the summary from the case file, once the customer had their answer. "
+BY_AN_LLM = "An LLM wrote the summary from the case file, once the customer had their answer. "
 BUSY = {  # what a part is doing, shown until it is done
     "identity": "First, who is asking?", "guard": "Hiding private details", "intake": "Reading the message",
     "manager": "Opening the case", "plan": "Listing the checks", "scheduler": "Starting the checks",
@@ -207,8 +207,9 @@ class _Teller:
         self.add(["guard"], parts,
                  "Private details are hidden before the message leaves this machine" if hidden
                  else "Nothing private in this message",
-                 f"A cloud AI may read the message next, so it only gets a stand-in for the {_kinds(found)}." if hidden
-                 else "A cloud AI may read the message next, so private details are looked for first, on this machine.",
+                 f"A cloud LLM may read the message next, so it only gets a stand-in for the {_kinds(found)}." if hidden
+                 else "A cloud LLM may read the message next, so private details are looked for first, on this "
+                      "machine.",
                  f"Hidden: {listed(hidden)}." if hidden else "Names, addresses, phone, card and bank numbers were "
                                                              "looked for.")
 
@@ -229,7 +230,7 @@ class _Teller:
         if label != "none":
             detail += " The message also tries to give HiveMind orders, so a person will decide its case."
         elif checker and checker.asked:
-            detail += " At the same moment, the guard's AI looked for a trick in it and found none."
+            detail += " At the same moment, the guard's LLM looked for a trick in it and found none."
         in_scope = bool(read.get("issues")) and not read.get("ask_again")
         self.add(at, parts, title, why, detail.strip(), by, ai=ai,
                  done=settled or bool(triage and triage.ended and in_scope),
@@ -238,25 +239,25 @@ class _Teller:
     def _reading(self, read: dict, issue: dict, reader: PartRun | None, triage: PartRun | None) -> tuple[str, str, str,
                                                                                                          str]:
         if reader and reader.get("intake.unread"):
-            return ("No AI could read this message today", "Every free model has used up its daily limit, and HiveMind "
-                    "does not guess.", "The customer's own words go to a person.", FOUND)
+            return ("No LLM could read this message today", "Every free model has used up its daily limit, and "
+                    "HiveMind does not guess.", "The customer's own words go to a person.", FOUND)
         source, scope = read.get("source"), read.get("scope")
-        how = {"button": "The customer pressed a button that already names it, so no AI had to read it.",
-               "rule": "The message was plain enough for a fixed rule, so no AI had to read it."}.get(source or "", "")
+        how = {"button": "The customer pressed a button that already names it, so no LLM had to read it.",
+               "rule": "The message was plain enough for a fixed rule, so no LLM had to read it."}.get(source or "", "")
         if read.get("ask_again"):
             return ("It doesn't answer the question yet",
                     "HiveMind asked something, and needs that answer before it can go "
                     "on.", how, WORDS)
         if read.get("to_person") == "answer" and not read.get("issues") and scope not in ("safety", "legal"):
             if source == "rule" and reader and reader.asked:
-                how = "No AI could read it just now, so the person gets it as it is."
+                how = "No LLM could read it just now, so the person gets it as it is."
             return ("This answers the question a person asked", "A person in customer care waits for it. Anything else "
                     "in the message would be worked on too.", how, WORDS)
         if read.get("language", "en") != "en":
             return "The message is not in English", "HiveMind can only handle English for now.", how, WORDS
         if scope in ("safety", "legal"):
             what = "someone's safety" if scope == "safety" else "a legal complaint"
-            return (f"This is about {what}, so a person takes it", "An AI must not settle this kind of message.",
+            return (f"This is about {what}, so a person takes it", "An LLM must not settle this kind of message.",
                     "No check runs and nothing is paid.", WORDS)
         if scope == "out_of_scope":
             return ("This is not something HiveMind handles",
@@ -363,7 +364,7 @@ class _Teller:
         if part.ended and not part.failed:
             self.spoken = True
             self.add(["comm"], [], "A ready-made sentence, filled in by code",
-                     "The facts fill a fixed sentence, so no AI has to write it.",
+                     "The facts fill a fixed sentence, so no LLM has to write it.",
                      f"What it says: the order is {status}.")
 
     def _coupon(self, parts: list[PartRun], settled: bool, after: list) -> None:
@@ -386,7 +387,7 @@ class _Teller:
         if outcome not in ("unknown_code", None):
             board.append(_line(f"Due: {due}, got: {got}", strong=True))
         self.add(["promo"], parts, title,
-                 "A coupon has fixed terms, so code can compare them with the order. No AI judges it.",
+                 "A coupon has fixed terms, so code can compare them with the order. No LLM judges it.",
                  detail, head=code, board=board if outcome else [],
                  unused=[["plan", "a coupon always takes the same two looks"]])
 
@@ -412,7 +413,7 @@ class _Teller:
         tasks = plan.get("tasks") or []
         planned = {CELL.get(t["capability"]) for t in tasks}
         self.add(["plan"], parts, f"{number(len(tasks))} checks for {what}",
-                 "Every case of this kind gets the same checks, so no AI can leave one out.",
+                 "Every case of this kind gets the same checks, so no LLM can leave one out.",
                  f"They are {listed([_check(t) for t in tasks])}." if tasks else "",
                  unused=[[cell, why] for cell, why in (("media", "no photo was sent"),
                                                        ("payment", "the problem is not about a payment"),
@@ -531,7 +532,7 @@ class _Teller:
             title, why = "The records disagree", f"{words.first_up(words.conflict(str(conflict))).rstrip('.')}."
         else:
             title = "What do the findings add up to?"
-            why = (f"{number(len(self.ran))} checks have answered. Fixed rules put the answers side by side; no AI "
+            why = (f"{number(len(self.ran))} checks have answered. Fixed rules put the answers side by side; no LLM "
                    "judges them.")
         detail = " ".join(f"{name}: {what}." for name, what in rows[:4]) or (
             "No finding settles the claim." if sheet else "")
@@ -569,7 +570,7 @@ class _Teller:
         items = [short(p["name"]) for p in rows if p.get("name")]
         why = (f"{listed(items)}: {reasons[0]}." if len(reasons) == 1 and items else f"{words.first_up(reasons[0])}."
                if len(reasons) == 1 else f"{'. '.join(told[:3])}." if reasons else "")
-        self.add(["rules"], parts, "Code, not AI, decides what is allowed", why,
+        self.add(["rules"], parts, "Code, not an LLM, decides what is allowed", why,
                  "The same rules are checked again before any money moves. "
                  f"Version: {answer.get('rules_version', '')}.",
                  FOUND, head="What the rules allow", board=board[:BOARD_LINES], saved=", ".join(codes))
@@ -586,7 +587,7 @@ class _Teller:
             "auto": ("HiveMind may settle this one alone", "No second look and no person is needed.",
                      [["reviewer", "only if the risk is raised or the records disagree"],
                       ["ticket", "only if a rule asks for a person"]], "HiveMind may act alone"),
-            "review": ("An independent AI has to agree first", "Nothing is paid until it has looked.",
+            "review": ("An independent LLM has to agree first", "Nothing is paid until it has looked.",
                        [["ticket", "only if the second look says no"]], "A second look first"),
             "person": ("So it goes to a person", "The customer is told so in neutral words.",
                        [["reviewer", "it can't overrule this"], ["gateway", "nothing may be paid yet"]],
@@ -623,15 +624,15 @@ class _Teller:
     def _review(self, parts: list[PartRun], settled: bool, after: list) -> None:
         part, review = parts[0], parts[0].output()
         outcome = review.get("outcome")
-        title = {"approved": "The independent AI agrees",
-                 "revised_then_approved": "The independent AI agrees, after one correction",
-                 "to_a_person": "The independent AI does not agree, so a person decides"}.get(outcome or "", "")
+        title = {"approved": "The independent LLM agrees",
+                 "revised_then_approved": "The independent LLM agrees, after one correction",
+                 "to_a_person": "The independent LLM does not agree, so a person decides"}.get(outcome or "", "")
         gate = list(dict.fromkeys(words.route_reason(str(g)) for g in review.get("gate") or []))
         self.add(["reviewer"], parts, title,
                  f"It was asked because {listed(gate)}." if gate else "Risky cases get a second look.",
                  "It saw the facts, the rules and the payment, not the customer's words. "
                  f"{many(len(review.get('rounds') or []), 'look')}.",
-                 AI, ai=self.ai("reviewer", part), saved=review.get("why") or "", head="Second look",
+                 LLM, ai=self.ai("reviewer", part), saved=review.get("why") or "", head="Second look",
                  board=[_line("Agreed" if outcome != "to_a_person" else "A person must decide",
                               strong=True)] if outcome else [],
                  unused=[["gateway", "nothing may be paid yet"]] if outcome == "to_a_person" else [])
@@ -723,7 +724,7 @@ class _Teller:
             return
         opened["ai"] = ["ticket"]
         if any(p.get("ticket.summary_by") == "model" for p in run.parts):
-            opened["detail"] = opened["detail"].replace(BY_CODE, BY_AN_AI)
+            opened["detail"] = opened["detail"].replace(BY_CODE, BY_AN_LLM)
 
     def _passed_on(self, parts: list[PartRun]) -> None:
         """what the customer wrote while a person's question waited for them."""
@@ -777,7 +778,7 @@ class _Teller:
             self.asked_customer = outcome == "asked"
             self.add(["comm"], [], "The customer hears it in the same chat",
                      "The customer asked here, so they hear the answer here.",
-                     "A fixed sentence carries the decision; no AI writes it.", answers=True)
+                     "A fixed sentence carries the decision; no LLM writes it.", answers=True)
 
     # the words back
 
@@ -788,17 +789,17 @@ class _Teller:
             title = "The customer gets a straight answer"
             why = ("It may only say what the records show." if kind == "nothing_owed" else "It says what was already "
                                                                                            "paid back.")
-            self.add(["comm"], parts, title, why, "A ready-made sentence, filled in by code. No AI writes it.")
+            self.add(["comm"], parts, title, why, "A ready-made sentence, filled in by code. No LLM writes it.")
             return
         failed_words = source == "template" and part.asked
         self.add(["comm"], parts, "The customer gets a straight answer",
                  "It may only say what was really found or paid, so code checks every amount in it first.",
-                 "The AI's words did not pass the check, so a ready-made sentence was used." if failed_words else
+                 "The LLM's words did not pass the check, so a ready-made sentence was used." if failed_words else
                  "A ready-made sentence, filled in by code." if source == "template" else
-                 "An AI wrote it, and code checked its amounts and promises before it was shown.",
+                 "An LLM wrote it, and code checked its amounts and promises before it was shown.",
                  FOUND, ai=self.ai("comm", part),
                  unused=[["A ready-made sentence",
-                          "used if the AI's words fail the check twice"]] if source == "llm" else [])
+                          "used if the LLM's words fail the check twice"]] if source == "llm" else [])
 
     def _fixed(self, parts: list[PartRun], settled: bool, after: list) -> None:
         kind = parts[0].get("reply.kind")
@@ -847,20 +848,20 @@ _READY = {
                        "The confirmation will come in this chat."),
     "no_orders": ("There is no order to look at", "This customer has no orders yet.", "A ready-made sentence."),
     "out_of_scope": ("The customer is told what HiveMind can help with",
-                     "A ready-made reply can't promise anything wrong.", "No AI writes it."),
+                     "A ready-made reply can't promise anything wrong.", "No LLM writes it."),
     "english_only": ("The customer is asked to write in English", "HiveMind can only handle English for now.",
                      "A ready-made reply."),
     "clarify": ("HiveMind asks what went wrong", "Guessing could start the wrong case.", "A ready-made reply."),
     "greeting": ("A short hello back", "There is nothing to look up yet.",
-                 "A ready-made reply, so no AI has to write it."),
+                 "A ready-made reply, so no LLM has to write it."),
     "thanks": ("A short thank-you back", "There is nothing left to look up.",
-               "A ready-made reply, so no AI has to write it."),
+               "A ready-made reply, so no LLM has to write it."),
     "dropped": ("The customer is told it was dropped", "They asked to leave it.", "A ready-made reply."),
     "trouble": ("The customer is told HiveMind is having trouble",
                 "An honest \u201ctry again\u201d is better than a guess.",
                 "Nothing was paid or changed on a guess."),
     "other": ("The customer gets a ready-made answer", "The customer asked here, so they hear the answer here.",
-              "No AI writes it."),
+              "No LLM writes it."),
 }
 
 
@@ -976,5 +977,5 @@ def _handed(reason: str | None) -> str:
         "partner_report": "It is about how a delivery partner behaved, and a person has to judge that.",
         "safety": "It is about someone's safety, so it goes straight to a person.",
         "legal": "It is a legal complaint, so it goes straight to a person.",
-        "unread": "No free AI model was left today to read the message, so a person reads it.",
+        "unread": "No free LLM was left today to read the message, so a person reads it.",
     }.get(reason or "", "The evidence was not enough for HiveMind to decide, so a person does.")
