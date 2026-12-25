@@ -81,4 +81,5 @@ in `.env`: `HM_WEB_PORT`, `HM_PHOENIX_PORT` or `POSTGRES_PORT`.
 - [Running it](docs/running.md): daily commands, working on the code, the screens, the tests
 - [Evaluation](docs/evaluation.md): how it is tested, every number, the wrong chats
 
-MIT License. See [LICENSE](LICENSE).
+Copyright (c) 2026 surajdataknight. Licensed under the [GNU Affero General Public License v3.0](LICENSE): if you share
+a changed version, or run one as a service for others, you must give them its source under the same license.
